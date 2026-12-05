@@ -141,6 +141,7 @@ from astrakeys_ui.hotkey_settings import HotkeySettingsDialog as _HotkeySettings
 from astrakeys_ui.play_history import PlayHistoryDialog as _PlayHistoryDialog
 from astrakeys_ui.custom_theme import CustomThemeDialog as _CustomThemeDialog
 from astrakeys_ui.pedal_settings import PedalSettingsDialog as _PedalSettingsDialog
+from astrakeys_ui.song_profile import SongProfileDialog as _SongProfileDialog
 
 WINDOWS_BACKEND = WindowsWindowBackend()
 from astrakeys_core.update_manager import (
@@ -2095,72 +2096,19 @@ class CustomThemeDialog(_CustomThemeDialog):
 #                     SONG PROFILE DIALOG
 # ═══════════════════════════════════════════════════════════════════
 
-class SongProfileDialog(QtWidgets.QDialog):
+class SongProfileDialog(_SongProfileDialog):
+    """Compatibility wrapper injecting application profile helpers."""
+
     def __init__(self, bot, song_name, parent=None):
-        super().__init__(parent)
-        self.bot = bot
-        self.song_name = song_name
-        self.setWindowTitle(tr('profile.title'))
-        self.setMinimumSize(360, 260)
-        v = QtWidgets.QVBoxLayout(self)
-        self.use_chk = QtWidgets.QCheckBox(tr('profile.use'))
-        v.addWidget(self.use_chk)
-        form = QtWidgets.QFormLayout()
-        self.mode_cb = QtWidgets.QComboBox()
-        self.mode_cb.addItems([tr('settings.mode1'), tr('settings.mode2')])
-        form.addRow(tr('settings.mode_label'), self.mode_cb)
-        self.bpm = QtWidgets.QSpinBox()
-        self.bpm.setRange(1, 1000)
-        self.bpm_label = QtWidgets.QLabel(tr('settings.bpm'))
-        form.addRow(self.bpm_label, self.bpm)
-        bpm_visible = bool(getattr(bot, "auto_play_no_pedal", True))
-        self.bpm_label.setVisible(bpm_visible)
-        self.bpm.setVisible(bpm_visible)
-        self.speed = QtWidgets.QDoubleSpinBox()
-        self.speed.setRange(0.5, 2.0); self.speed.setSingleStep(0.05); self.speed.setDecimals(2)
-        form.addRow(tr('settings.speed'), self.speed)
-        v.addLayout(form)
-        v.addStretch()
-        row = QtWidgets.QHBoxLayout()
-        save_btn = HoverButton(tr('profile.save'))
-        save_btn.setProperty("role", "primary")
-        save_btn.clicked.connect(self._save)
-        row.addWidget(save_btn)
-        del_btn = HoverButton(tr('profile.delete'))
-        del_btn.setProperty("role", "danger")
-        del_btn.clicked.connect(self._delete)
-        row.addWidget(del_btn)
-        row.addStretch()
-        v.addLayout(row)
-        self._load()
-
-    def _load(self):
-        p = self.bot.song_profiles.get(self.song_name)
-        if p:
-            self.use_chk.setChecked(True)
-            self.mode_cb.setCurrentIndex(max(0, min(1, p.get("mode", 1) - 1)))
-            self.bpm.setValue(normalize_bpm(p.get("bpm", self.bot.bpm)))
-            self.speed.setValue(p.get("speed", self.bot.speed))
-        else:
-            self.bpm.setValue(self.bot.bpm)
-            self.speed.setValue(self.bot.speed)
-
-    def _save(self):
-        if self.use_chk.isChecked():
-            self.bot.song_profiles[self.song_name] = {
-                "mode": self.mode_cb.currentIndex() + 1,
-                "bpm": self.bpm.value(),
-                "speed": self.speed.value(),
-            }
-        else:
-            self.bot.song_profiles.pop(self.song_name, None)
-        save_profiles(self.bot.song_profiles)
-        self.accept()
-
-    def _delete(self):
-        self.bot.song_profiles.pop(self.song_name, None)
-        save_profiles(self.bot.song_profiles)
-        self.accept()
+        super().__init__(
+            bot,
+            song_name,
+            translate=tr,
+            button_factory=HoverButton,
+            normalize_bpm=normalize_bpm,
+            save_callback=save_profiles,
+            parent=parent,
+        )
 
 # ═══════════════════════════════════════════════════════════════════
 #                            BOT CORE
