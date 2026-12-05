@@ -4,7 +4,6 @@ from PyQt6 import QtWidgets
 
 from astrakeys_ui.hotkey_settings import HotkeySettingsDialog
 
-
 DEFAULTS = {
     "toggle_play": "f1",
     "restart": "f2",

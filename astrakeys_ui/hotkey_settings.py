@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
-from typing import Any
+from typing import Any, ClassVar
 
 from PyQt6 import QtCore, QtWidgets
 
@@ -11,7 +11,7 @@ from PyQt6 import QtCore, QtWidgets
 class HotkeySettingsDialog(QtWidgets.QDialog):
     """Capture key combinations and edit the bot's hotkey mapping."""
 
-    ACTIONS = [
+    ACTIONS: ClassVar[list[tuple[str, str]]] = [
         ("toggle_play", "F1 play/pause"),
         ("restart", "F2 restart"),
         ("skip_fwd", "F3 +25"),
