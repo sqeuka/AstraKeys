@@ -98,6 +98,7 @@ from astrakeys_core.playback import (
     should_wait_for_timed_event,
 )
 from astrakeys_core.audio import synthesize_audio_block
+from astrakeys_platform.audio import AUDIO_AVAILABLE as HAS_AUDIO, AudioNotePlayer
 from astrakeys_core.converter import convert_notes
 from astrakeys_core.playlist_library import (
     allocate_unique_song_name,
@@ -119,6 +120,31 @@ from astrakeys_core.shared_catalog import (
     load_shared_catalog,
 )
 from astrakeys_core.build_config import BUILD_FLAVOR as _BUILD_FLAVOR
+from astrakeys_platform.paths import AppPaths
+from astrakeys_platform.settings import get_settings_store
+from astrakeys_platform.playlist_store import PlaylistStore
+from astrakeys_platform.hotkeys import HotkeyStore
+from astrakeys_platform.local_state import (
+    DraftStore,
+    PlaybackHistoryStore,
+    SongProfileStore,
+)
+from astrakeys_platform.backups import PlaylistBackupStore
+from astrakeys_platform.pedal import PedalStore
+from astrakeys_core.recording_session import RecordingSession
+from astrakeys_platform.keyboard import KeyboardBackend, PynputKeyboardBackend
+from astrakeys_platform.midi import MidiOutputService
+from astrakeys_platform.recordings import RecordingIndexStore
+from astrakeys_platform.recording_files import RecordingFileStore
+from astrakeys_platform.windows import WindowsKeyStateBackend, WindowsWindowBackend
+from astrakeys_ui.hotkey_settings import HotkeySettingsDialog as _HotkeySettingsDialog
+from astrakeys_ui.play_history import PlayHistoryDialog as _PlayHistoryDialog
+from astrakeys_ui.custom_theme import CustomThemeDialog as _CustomThemeDialog
+from astrakeys_ui.pedal_settings import PedalSettingsDialog as _PedalSettingsDialog
+from astrakeys_ui.song_profile import SongProfileDialog as _SongProfileDialog
+from astrakeys_ui.widgets import HoverButton
+
+WINDOWS_BACKEND = WindowsWindowBackend()
 from astrakeys_core.update_manager import (
     FLAVORS as UPDATE_FLAVORS,
     MAX_UPDATE_ASSET_BYTES,
@@ -141,24 +167,8 @@ except ImportError:
     mido = None
     HAS_MIDI_OUT = False
 
-try:
-    import win32gui, win32con
-except Exception:
-    win32gui = win32con = None
 
-try:
-    from pynput.keyboard import Controller, Key, Listener
-except Exception:
-    Controller = Key = Listener = None
 
-try:
-    import numpy as np
-    import sounddevice as sd
-    HAS_AUDIO = True
-except Exception:
-    np = None
-    sd = None
-    HAS_AUDIO = False
 
 
 # ═══════════════════════════════════════════════════════════════════
@@ -203,68 +213,76 @@ def _get_application_path():
 
 APP_EXECUTABLE_PATH = _get_application_path()
 APP_DIR = os.path.dirname(APP_EXECUTABLE_PATH)
-APP_DATA_DIR = os.path.join(
-    os.environ.get("APPDATA") or os.path.join(os.path.expanduser("~"), "AppData", "Roaming"),
-    "AstraKeys",
+# One path policy is shared by the desktop app and integrated converter.
+# Windows keeps the historical %APPDATA%/AstraKeys location; macOS and Linux
+# use their native per-user data directories.
+# Resolve the application filesystem layout once. AppPaths itself is side-effect
+# free; this module preserves legacy startup behaviour by explicitly creating
+# the user-data directory and migrating pre-1.3.2 files here.
+# Path resolution is safe during import; filesystem setup is performed by main().
+APP_PATHS = AppPaths.resolve(
+    APP_DIR,
+    source_dir=os.path.dirname(os.path.abspath(__file__)),
 )
-try:
-    os.makedirs(APP_DATA_DIR, exist_ok=True)
-except OSError:
-    APP_DATA_DIR = os.path.join(APP_DIR, "data")
-    os.makedirs(APP_DATA_DIR, exist_ok=True)
+
+
+def _refresh_path_constants():
+    """Refresh legacy string aliases after the data directory is finalized."""
+    global APP_DATA_DIR, LOG_FILE, PLAYLIST_FILE, BUNDLED_PLAYLIST_FILE
+    global SETTINGS_FILE, PEDAL_FILE, RECORDINGS_INDEX, OVERLAY_FILE
+    global WINDOW_FILE, DRAFT_FILE, HOTKEYS_FILE, HISTORY_FILE
+    global SONG_PROFILES_FILE, RECORDINGS_DIR, BACKUP_DIR
+
+    APP_DATA_DIR = str(APP_PATHS.data_dir)
+    LOG_FILE = str(APP_PATHS.log_file)
+    PLAYLIST_FILE = str(APP_PATHS.playlist_file)
+    BUNDLED_PLAYLIST_FILE = str(APP_PATHS.bundled_playlist_file)
+    SETTINGS_FILE = str(APP_PATHS.settings_file)
+    PEDAL_FILE = str(APP_PATHS.pedal_file)
+    RECORDINGS_INDEX = str(APP_PATHS.recordings_index_file)
+    OVERLAY_FILE = str(APP_PATHS.overlay_file)
+    WINDOW_FILE = str(APP_PATHS.window_file)
+    DRAFT_FILE = str(APP_PATHS.draft_file)
+    HOTKEYS_FILE = str(APP_PATHS.hotkeys_file)
+    HISTORY_FILE = str(APP_PATHS.history_file)
+    SONG_PROFILES_FILE = str(APP_PATHS.song_profiles_file)
+    RECORDINGS_DIR = str(APP_PATHS.recordings_dir)
+    BACKUP_DIR = str(APP_PATHS.backup_dir)
+
+
+_refresh_path_constants()
 
 
 def _migrate_legacy_data():
     """Copy user files from pre-1.3.2 installations without deleting originals."""
-    legacy_items = (
-        "astrakeys.log", "playlist.json", "app_settings.json",
-        "pedal_settings.json", "recordings_index.json", "overlay_settings.json",
-        "window_state.json", "draft.txt", "hotkeys.json", "play_history.json",
-        "song_profiles.json", "recordings", "backups",
-    )
-    for item in legacy_items:
-        source = os.path.join(APP_DIR, item)
-        destination = os.path.join(APP_DATA_DIR, item)
-        if os.path.normcase(source) == os.path.normcase(destination):
-            continue
-        if os.path.exists(destination) or not os.path.exists(source):
-            continue
-        try:
-            if os.path.isdir(source):
-                shutil.copytree(source, destination)
-            else:
-                shutil.copy2(source, destination)
-        except Exception as exc:
-            print(f"Could not migrate {item}: {exc}", file=sys.stderr)
+    APP_PATHS.migrate_legacy_data()
 
 
-_migrate_legacy_data()
-
-LOG_FILE = os.path.join(APP_DATA_DIR, "astrakeys.log")
-PLAYLIST_FILE = os.path.join(APP_DATA_DIR, "playlist.json")
-BUNDLED_PLAYLIST_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets", "bundled_playlist.json.gz")
-SETTINGS_FILE = os.path.join(APP_DATA_DIR, "app_settings.json")
-PEDAL_FILE = os.path.join(APP_DATA_DIR, "pedal_settings.json")
-RECORDINGS_INDEX = os.path.join(APP_DATA_DIR, "recordings_index.json")
-OVERLAY_FILE = os.path.join(APP_DATA_DIR, "overlay_settings.json")
-WINDOW_FILE = os.path.join(APP_DATA_DIR, "window_state.json")
-DRAFT_FILE = os.path.join(APP_DATA_DIR, "draft.txt")
-HOTKEYS_FILE = os.path.join(APP_DATA_DIR, "hotkeys.json")
-HISTORY_FILE = os.path.join(APP_DATA_DIR, "play_history.json")
-SONG_PROFILES_FILE = os.path.join(APP_DATA_DIR, "song_profiles.json")
-RECORDINGS_DIR = os.path.join(APP_DATA_DIR, "recordings")
-BACKUP_DIR = os.path.join(APP_DATA_DIR, "backups")
-
-logging.basicConfig(
-    level=logging.INFO,
-    format='%(asctime)s - %(levelname)s - %(message)s',
-    handlers=[
-        logging.FileHandler(LOG_FILE, encoding='utf-8'),
-        logging.StreamHandler(sys.stdout),
-    ],
-)
 logger = logging.getLogger("AstraKeys")
-logger.info(f"Starting AstraKeys v{CURRENT_VERSION}")
+
+
+def _initialize_application_environment():
+    """Create the user profile, migrate legacy data and configure application logs."""
+    global APP_PATHS
+
+    APP_PATHS = APP_PATHS.ensure_data_dir()
+    _refresh_path_constants()
+    _migrate_legacy_data()
+
+    logging.basicConfig(
+        level=logging.INFO,
+        format='%(asctime)s - %(levelname)s - %(message)s',
+        handlers=[
+            logging.FileHandler(LOG_FILE, encoding='utf-8'),
+            logging.StreamHandler(sys.stdout),
+        ],
+    )
+    logger.info("Starting AstraKeys v%s", CURRENT_VERSION)
+
+    # Translator is constructed during import with the side-effect-free path.
+    # Reload after migration (and after a possible fallback-path change).
+    tr_obj.settings_store = get_settings_store(SETTINGS_FILE)
+    tr_obj.load()
 
 
 # ═══════════════════════════════════════════════════════════════════
@@ -289,25 +307,13 @@ DEFAULT_HOTKEYS = {
 
 
 def load_hotkeys():
-    hk = dict(DEFAULT_HOTKEYS)
-    try:
-        if os.path.exists(HOTKEYS_FILE):
-            with open(HOTKEYS_FILE, "r", encoding="utf-8") as f:
-                data = json.load(f)
-            for k, v in data.items():
-                if k in hk:
-                    hk[k] = v
-    except Exception as e:
-        logger.error(f"load_hotkeys: {e}")
-    return hk
+    """Compatibility facade for the extracted hotkey persistence service."""
+    return HotkeyStore(HOTKEYS_FILE, DEFAULT_HOTKEYS).load()
 
 
 def save_hotkeys(hk):
-    try:
-        with open(HOTKEYS_FILE, "w", encoding="utf-8") as f:
-            json.dump(hk, f, indent=2, ensure_ascii=False)
-    except Exception as e:
-        logger.error(f"save_hotkeys: {e}")
+    """Compatibility facade for the extracted hotkey persistence service."""
+    HotkeyStore(HOTKEYS_FILE, DEFAULT_HOTKEYS).save(hk)
 
 
 # ═══════════════════════════════════════════════════════════════════
@@ -1246,13 +1252,12 @@ LANG_LABELS = {'ru': 'Русский', 'en': 'English'}
 class Translator:
     def __init__(self):
         self.lang = 'ru'
+        self.settings_store = get_settings_store(SETTINGS_FILE)
         self.load()
 
     def load(self):
         try:
-            if os.path.exists(SETTINGS_FILE):
-                with open(SETTINGS_FILE, 'r', encoding='utf-8') as f:
-                    self.lang = json.load(f).get('lang', 'ru')
+            self.lang = self.settings_store.load().get('lang', 'ru')
         except Exception:
             pass
         if self.lang not in SUPPORTED_LANGS:
@@ -1260,15 +1265,7 @@ class Translator:
 
     def save(self):
         try:
-            s = {}
-            if os.path.exists(SETTINGS_FILE):
-                try:
-                    with open(SETTINGS_FILE, 'r', encoding='utf-8') as f:
-                        s = json.load(f)
-                except Exception:
-                    s = {}
-            s['lang'] = self.lang
-            atomic_write_json(SETTINGS_FILE, s)
+            self.settings_store.update({'lang': self.lang})
         except Exception as e:
             logger.error(f"save lang: {e}")
 
@@ -1311,35 +1308,13 @@ def _to_bool(v, default=False):
 
 
 def find_roblox_window():
-    if not win32gui:
-        return None
-    try:
-        found = None
-        def cb(hwnd, _):
-            nonlocal found
-            try:
-                if not win32gui.IsWindowVisible(hwnd):
-                    return
-                title = win32gui.GetWindowText(hwnd).lower()
-                if "roblox" in title and "studio" not in title and found is None:
-                    found = hwnd
-            except Exception:
-                pass
-        win32gui.EnumWindows(cb, None)
-        return found
-    except Exception:
-        return None
+    """Return the Roblox player window when the native backend supports it."""
+    return WINDOWS_BACKEND.find_roblox_window()
+
 
 def activate_roblox_window():
-    hwnd = find_roblox_window()
-    if hwnd:
-        try:
-            win32gui.ShowWindow(hwnd, win32con.SW_RESTORE)
-            win32gui.SetForegroundWindow(hwnd)
-            return True
-        except Exception:
-            pass
-    return False
+    """Restore and focus the Roblox player window when supported."""
+    return WINDOWS_BACKEND.activate_window(WINDOWS_BACKEND.find_roblox_window())
 
 
 def _wait_for_update_resume(pause_event=None, cancel_event=None):
@@ -1527,246 +1502,47 @@ def version_tuple(v):
 
 # ─── AUTO TRANSPOSE ───
 def load_draft():
-    try:
-        if os.path.exists(DRAFT_FILE):
-            with open(DRAFT_FILE, "r", encoding="utf-8") as f:
-                return f.read()
-    except Exception:
-        pass
-    return ""
+    """Compatibility facade for the extracted draft persistence service."""
+    return DraftStore(DRAFT_FILE).load()
 
 
 def save_draft(text):
-    try:
-        if text and text.strip():
-            with open(DRAFT_FILE, "w", encoding="utf-8") as f:
-                f.write(text)
-        else:
-            if os.path.exists(DRAFT_FILE):
-                os.remove(DRAFT_FILE)
-    except Exception as e:
-        logger.error(f"save_draft: {e}")
+    """Compatibility facade for the extracted draft persistence service."""
+    DraftStore(DRAFT_FILE).save(text)
 
 
 # ─── PLAYLIST BACKUPS ───
 def backup_playlist():
-    try:
-        if not os.path.exists(PLAYLIST_FILE):
-            return
-        os.makedirs(BACKUP_DIR, exist_ok=True)
-        ts = datetime.now().strftime("%Y%m%d_%H%M%S")
-        dst = os.path.join(BACKUP_DIR, f"playlist_{ts}.json")
-        shutil.copy2(PLAYLIST_FILE, dst)
-        files = sorted(os.listdir(BACKUP_DIR))
-        files = [f for f in files if f.startswith("playlist_")]
-        for f in files[:-20]:
-            try:
-                os.remove(os.path.join(BACKUP_DIR, f))
-            except Exception:
-                pass
-    except Exception as e:
-        logger.error(f"backup_playlist: {e}")
+    """Compatibility facade for playlist backup and rotation."""
+    PlaylistBackupStore(BACKUP_DIR).backup(PLAYLIST_FILE)
 
 
 # ─── HISTORY ───
 def load_history():
-    try:
-        if os.path.exists(HISTORY_FILE):
-            with open(HISTORY_FILE, "r", encoding="utf-8") as f:
-                data = json.load(f)
-                if isinstance(data, list):
-                    return data
-    except Exception:
-        pass
-    return []
+    """Compatibility facade for playback history persistence."""
+    return PlaybackHistoryStore(HISTORY_FILE).load()
 
 
 def save_history(hist):
-    try:
-        with open(HISTORY_FILE, "w", encoding="utf-8") as f:
-            json.dump(hist[-500:], f, indent=2, ensure_ascii=False)
-    except Exception as e:
-        logger.error(f"save_history: {e}")
+    """Compatibility facade for playback history persistence."""
+    PlaybackHistoryStore(HISTORY_FILE).save(hist)
 
 
 # ─── SONG PROFILES ───
 def load_profiles():
-    try:
-        if os.path.exists(SONG_PROFILES_FILE):
-            with open(SONG_PROFILES_FILE, "r", encoding="utf-8") as f:
-                profiles = json.load(f)
-            changed = False
-            if isinstance(profiles, dict):
-                for profile in profiles.values():
-                    if isinstance(profile, dict) and "transpose" in profile:
-                        profile.pop("transpose", None)
-                        changed = True
-                if changed:
-                    save_profiles(profiles)
-                return profiles
-    except Exception as exc:
-        logger.warning("Could not load song profiles: %s", exc)
-    return {}
+    """Compatibility facade for song profile persistence."""
+    return SongProfileStore(SONG_PROFILES_FILE).load()
 
 
 def save_profiles(p):
-    try:
-        with open(SONG_PROFILES_FILE, "w", encoding="utf-8") as f:
-            json.dump(p, f, indent=2, ensure_ascii=False)
-    except Exception as e:
-        logger.error(f"save_profiles: {e}")
+    """Compatibility facade for song profile persistence."""
+    SongProfileStore(SONG_PROFILES_FILE).save(p)
 
 
 # ═══════════════════════════════════════════════════════════════════
 #                         ANIMATED BUTTONS
 # ═══════════════════════════════════════════════════════════════════
-
-class HoverButton(QtWidgets.QPushButton):
-    _HOVER_OPACITY = 0.82
-    _DURATION = 140
-
-    def __init__(self, text="", parent=None):
-        super().__init__(text, parent)
-        self._hover_effect = QtWidgets.QGraphicsOpacityEffect(self)
-        self._hover_effect.setOpacity(1.0)
-        self.setGraphicsEffect(self._hover_effect)
-        self._hover_anim = QtCore.QPropertyAnimation(self._hover_effect, b"opacity")
-        self._hover_anim.setDuration(self._DURATION)
-        self._hover_anim.setEasingCurve(QtCore.QEasingCurve.Type.OutCubic)
-
-    def _animate_opacity(self, target):
-        self._hover_anim.stop()
-        self._hover_anim.setStartValue(self._hover_effect.opacity())
-        self._hover_anim.setEndValue(target)
-        self._hover_anim.start()
-
-    def enterEvent(self, event):
-        self._animate_opacity(self._HOVER_OPACITY)
-        super().enterEvent(event)
-
-    def leaveEvent(self, event):
-        self._animate_opacity(1.0)
-        super().leaveEvent(event)
-# ═══════════════════════════════════════════════════════════════════
 #                         AUDIO PLAYER
-# ═══════════════════════════════════════════════════════════════════
-
-class AudioNotePlayer:
-    SAMPLE_RATE = 44100
-    BLOCK_SIZE = 256
-    MAX_VOICES = 32
-
-    def __init__(self, volume=0.7):
-        self.ok = HAS_AUDIO
-        self.sample_rate = self.SAMPLE_RATE
-        self.volume = max(0.0, min(1.0, volume))
-        self._voices_lock = threading.Lock()
-        self._voices = {}
-        self._frame = 0
-        self._stream = None
-        self._stream_lock = threading.Lock()
-
-    def _ensure_stream(self):
-        if not self.ok:
-            return False
-        if self._stream is not None:
-            return True
-        with self._stream_lock:
-            if self._stream is not None:
-                return True
-            try:
-                self._stream = sd.OutputStream(
-                    samplerate=self.sample_rate, channels=2, dtype="float32",
-                    blocksize=self.BLOCK_SIZE, callback=self._callback)
-                self._stream.start()
-                return True
-            except Exception as e:
-                logger.error(f"Audio stream init failed: {e}")
-                self.ok = False
-                return False
-
-    def set_volume(self, volume):
-        self.volume = max(0.0, min(1.0, float(volume)))
-
-    def note_on(self, note, velocity=100):
-        if not self.ok or note is None:
-            return
-        try:
-            note = int(note)
-        except Exception:
-            return
-        if not self._ensure_stream():
-            return
-        freq = 440.0 * (2.0 ** ((note - 69) / 12.0))
-        vel = max(0.0, min(127.0, float(velocity))) / 127.0
-        with self._voices_lock:
-            if len(self._voices) >= self.MAX_VOICES and note not in self._voices:
-                oldest = min(self._voices.items(),
-                                key=lambda kv: kv[1]["start_frame"])[0]
-                self._voices.pop(oldest, None)
-            self._voices[note] = {"freq": freq, "start_frame": self._frame,
-                                    "release_frame": None, "velocity": vel}
-
-    def note_off(self, note):
-        if not self.ok or note is None:
-            return
-        try:
-            note = int(note)
-        except Exception:
-            return
-        with self._voices_lock:
-            v = self._voices.get(note)
-            if v and v["release_frame"] is None:
-                v["release_frame"] = self._frame
-
-    def all_notes_off(self):
-        if not self.ok:
-            return
-        with self._voices_lock:
-            for v in self._voices.values():
-                if v["release_frame"] is None:
-                    v["release_frame"] = self._frame
-
-    def close(self):
-        try:
-            if self._stream:
-                self._stream.stop()
-                self._stream.close()
-                self._stream = None
-        except Exception:
-            pass
-
-    def _callback(self, outdata, frames, time_info, status):
-        try:
-            if not self.ok or np is None:
-                outdata.fill(0.0)
-                return
-            with self._voices_lock:
-                current_frame = self._frame
-                voices_snapshot = dict(self._voices)
-            stereo, remove_notes = synthesize_audio_block(
-                voices_snapshot, current_frame, frames, self.sample_rate, self.volume, np
-            )
-            with self._voices_lock:
-                for note in remove_notes:
-                    self._voices.pop(note, None)
-                self._frame += frames
-            if stereo is None:
-                outdata.fill(0.0)
-            else:
-                outdata[:, :] = stereo
-        except Exception as e:
-            logger.error(f"Audio callback error: {e}")
-            try:
-                outdata.fill(0.0)
-            except Exception:
-                pass
-
-
-# ═══════════════════════════════════════════════════════════════════
-#                          OVERLAY WINDOW
-# ═══════════════════════════════════════════════════════════════════
-
 class NoteOverlayWindow(QtWidgets.QWidget):
     def __init__(self, bot=None, parent_gui=None):
         # Keep the overlay as an independent top-level window so it remains
@@ -2044,9 +1820,7 @@ class NoteOverlayWindow(QtWidgets.QWidget):
         super().mouseReleaseEvent(e)
 
     def _visible_windows(self):
-        """Return titled, visible top-level windows, excluding AstraKeys itself."""
-        if win32gui is None:
-            return []
+        """Return titled, visible top-level windows excluding AstraKeys itself."""
         own_handles = set()
         try:
             own_handles.add(int(self.winId()))
@@ -2057,37 +1831,11 @@ class NoteOverlayWindow(QtWidgets.QWidget):
                 own_handles.add(int(self.parent_gui.winId()))
             except Exception:
                 pass
-
-        windows = []
-
-        def collect(hwnd, _extra):
-            try:
-                if hwnd in own_handles or not win32gui.IsWindowVisible(hwnd):
-                    return True
-                title = win32gui.GetWindowText(hwnd).strip()
-                if not title:
-                    return True
-                # Ignore tool windows and unnamed shell surfaces where possible.
-                try:
-                    class_name = win32gui.GetClassName(hwnd)
-                    if class_name in {"Shell_TrayWnd", "Progman", "WorkerW"}:
-                        return True
-                except Exception:
-                    pass
-                windows.append((title, int(hwnd)))
-            except Exception:
-                pass
-            return True
-
-        try:
-            win32gui.EnumWindows(collect, None)
-        except Exception as exc:
-            logger.warning("Could not enumerate application windows: %s", exc)
-        return sorted(windows, key=lambda item: (item[0].casefold(), item[1]))
+        return WINDOWS_BACKEND.list_visible_windows(exclude_handles=own_handles)
 
     def select_target_window(self):
         """Choose the application window the floating notes should follow."""
-        if win32gui is None:
+        if not WINDOWS_BACKEND.available:
             QtWidgets.QMessageBox.information(
                 self,
                 tr("overlay.select_title"),
@@ -2167,37 +1915,16 @@ class NoteOverlayWindow(QtWidgets.QWidget):
             self.show()
 
     def _resolve_target_hwnd(self):
-        if win32gui is None or not self.target_title:
-            return None
-        try:
-            if self.target_hwnd and win32gui.IsWindow(self.target_hwnd):
-                return self.target_hwnd
-        except Exception:
-            pass
-
-        matches = []
-
-        def collect(hwnd, _extra):
-            try:
-                if (
-                    win32gui.IsWindowVisible(hwnd)
-                    and win32gui.GetWindowText(hwnd).strip() == self.target_title
-                ):
-                    matches.append(int(hwnd))
-            except Exception:
-                pass
-            return True
-
-        try:
-            win32gui.EnumWindows(collect, None)
-        except Exception:
-            pass
-        self.target_hwnd = matches[0] if matches else None
+        """Resolve the selected target by its saved native handle or title."""
+        self.target_hwnd = WINDOWS_BACKEND.resolve_window(
+            self.target_title,
+            preferred_handle=self.target_hwnd,
+        )
         return self.target_hwnd
 
     def _track_target_window(self):
         """Keep the overlay attached to the selected app without stealing focus."""
-        if not self.target_title or self.user_hidden or win32gui is None:
+        if not self.target_title or self.user_hidden or not WINDOWS_BACKEND.available:
             return
         hwnd = self._resolve_target_hwnd()
         if hwnd is None:
@@ -2205,18 +1932,22 @@ class NoteOverlayWindow(QtWidgets.QWidget):
                 self.hide()
             return
 
+        state = WINDOWS_BACKEND.get_window_state(hwnd)
+        if state is None:
+            if self._target_was_available:
+                self.hide()
+            return
+
         self._target_was_available = True
         try:
-            current_title = win32gui.GetWindowText(hwnd).strip()
-            if current_title and current_title != self.target_title:
-                self.target_title = current_title
+            if state.title and state.title != self.target_title:
+                self.target_title = state.title
                 self.save_settings()
-            if not win32gui.IsWindowVisible(hwnd) or win32gui.IsIconic(hwnd):
+            if not state.visible or state.minimized:
                 self.hide()
                 return
-            left, top, right, bottom = win32gui.GetWindowRect(hwnd)
-            width = max(1, int(right - left))
-            height = max(1, int(bottom - top))
+
+            left, top, right, bottom = state.bounds
             margin = 14
             own_width = self.width()
             own_height = self.height()
@@ -2269,349 +2000,88 @@ class NoteOverlayWindow(QtWidgets.QWidget):
 #                        PEDAL DIALOG
 # ═══════════════════════════════════════════════════════════════════
 
-class PedalSettingsDialog(QtWidgets.QDialog):
+class PedalSettingsDialog(_PedalSettingsDialog):
+    """Compatibility wrapper injecting AstraKeys defaults and pedal storage."""
+
     def __init__(self, bot, parent=None):
-        super().__init__(parent)
-        self.bot = bot
-        self.setWindowTitle(tr('pedal.title'))
-        self.setMinimumSize(320, 420)
-        v = QtWidgets.QVBoxLayout(self)
-        self.list = QtWidgets.QListWidget()
-        for k in sorted(self.bot.pedal_keys):
-            self.list.addItem(k)
-        v.addWidget(self.list)
-        row = QtWidgets.QHBoxLayout()
-        self.inp = QtWidgets.QLineEdit()
-        self.inp.setMaxLength(1)
-        self.inp.setPlaceholderText(tr('pedal.placeholder'))
-        row.addWidget(self.inp)
-        add = HoverButton(tr('pedal.add'))
-        add.setProperty("role", "primary")
-        add.clicked.connect(self._add)
-        row.addWidget(add)
-        v.addLayout(row)
-        row2 = QtWidgets.QHBoxLayout()
-        rem = HoverButton(tr('pedal.remove')); rem.clicked.connect(self._rem)
-        row2.addWidget(rem)
-        rst = HoverButton(tr('pedal.reset')); rst.clicked.connect(self._reset)
-        row2.addWidget(rst)
-        v.addLayout(row2)
-        bb = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.StandardButton.Ok |
-                                            QtWidgets.QDialogButtonBox.StandardButton.Cancel)
-        bb.button(QtWidgets.QDialogButtonBox.StandardButton.Ok).setText(tr('ui.ok'))
-        bb.button(QtWidgets.QDialogButtonBox.StandardButton.Cancel).setText(tr('ui.cancel'))
-        bb.accepted.connect(self.accept)
-        bb.rejected.connect(self.reject)
-        v.addWidget(bb)
-
-    def _add(self):
-        c = self.inp.text().strip()
-        if c and len(c) == 1 and c not in self.bot.pedal_keys:
-            self.bot.pedal_keys.add(c); self.list.addItem(c)
-            self.inp.clear(); self._save()
-
-    def _rem(self):
-        r = self.list.currentRow()
-        if r >= 0:
-            k = self.list.takeItem(r).text()
-            self.bot.pedal_keys.discard(k); self._save()
-
-    def _reset(self):
-        self.bot.pedal_keys = set(DEFAULT_PEDAL_KEYS)
-        self.list.clear()
-        for k in sorted(self.bot.pedal_keys):
-            self.list.addItem(k)
-        self._save()
-
-    def _save(self):
-        try:
-            json.dump(list(self.bot.pedal_keys), open(PEDAL_FILE, "w", encoding="utf-8"))
-        except Exception:
-            pass
-
-    def accept(self):
-        self._save(); super().accept()
+        super().__init__(
+            bot,
+            translate=tr,
+            button_factory=HoverButton,
+            default_keys=DEFAULT_PEDAL_KEYS,
+            save_callback=bot.pedal_store.save,
+            parent=parent,
+        )
 
 
 # ═══════════════════════════════════════════════════════════════════
 #                     HOTKEY SETTINGS DIALOG
 # ═══════════════════════════════════════════════════════════════════
 
-class HotkeySettingsDialog(QtWidgets.QDialog):
-    ACTIONS = [
-        ('toggle_play', 'F1 play/pause'),
-        ('restart', 'F2 restart'),
-        ('skip_fwd', 'F3 +25'),
-        ('skip_back', 'F4 -25'),
-        ('pause_playback', 'F5 pause'),
-        ('freeze', 'F6 freeze'),
-        ('next_mode', 'F7 mode'),
-        ('next_song', 'F8 song'),
-        ('stop', 'F9 stop'),
-        ('last_rec', 'F10 last rec'),
-        ('record', 'F12 record'),
-        ('speed_up', 'Ctrl+Up speed +'),
-        ('speed_down', 'Ctrl+Down speed -'),
-    ]
+class HotkeySettingsDialog(_HotkeySettingsDialog):
+    """Compatibility wrapper injecting AstraKeys theme, hotkeys and callbacks."""
 
     def __init__(self, bot, parent=None):
-        super().__init__(parent)
-        self.bot = bot
-        self.setWindowTitle(tr('hotkeys.title'))
-        self.setMinimumSize(460, 520)
-        self._capturing = None
-        v = QtWidgets.QVBoxLayout(self)
-        self.table = QtWidgets.QTableWidget()
-        self.table.setColumnCount(3)
-        self.table.setHorizontalHeaderLabels([tr('hotkeys.action'), tr('hotkeys.key'), ''])
-        self.table.horizontalHeader().setStretchLastSection(False)
-        self.table.horizontalHeader().setSectionResizeMode(0, QtWidgets.QHeaderView.ResizeMode.Stretch)
-        self.table.horizontalHeader().setSectionResizeMode(1, QtWidgets.QHeaderView.ResizeMode.ResizeToContents)
-        self.table.horizontalHeader().setSectionResizeMode(2, QtWidgets.QHeaderView.ResizeMode.ResizeToContents)
-        self.table.verticalHeader().setVisible(False)
-        self.table.setRowCount(len(self.ACTIONS))
-        for i, (action, label) in enumerate(self.ACTIONS):
-            l = QtWidgets.QTableWidgetItem(label)
-            l.setFlags(l.flags() & ~QtCore.Qt.ItemFlag.ItemIsEditable)
-            self.table.setItem(i, 0, l)
-            k = QtWidgets.QTableWidgetItem(self.bot.hotkeys.get(action, ""))
-            k.setFlags(k.flags() & ~QtCore.Qt.ItemFlag.ItemIsEditable)
-            self.table.setItem(i, 1, k)
-            b = HoverButton(tr('hotkeys.change'))
-            b.clicked.connect(lambda _, a=action, row=i: self._start_capture(a, row))
-            self.table.setCellWidget(i, 2, b)
-        v.addWidget(self.table)
-        row = QtWidgets.QHBoxLayout()
-        rst = HoverButton(tr('hotkeys.reset'))
-        rst.clicked.connect(self._reset)
-        row.addWidget(rst)
-        row.addStretch()
-        v.addLayout(row)
-        bb = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.StandardButton.Ok |
-                                            QtWidgets.QDialogButtonBox.StandardButton.Cancel)
-        bb.button(QtWidgets.QDialogButtonBox.StandardButton.Ok).setText(tr('ui.ok'))
-        bb.button(QtWidgets.QDialogButtonBox.StandardButton.Cancel).setText(tr('ui.cancel'))
-        bb.accepted.connect(self.accept)
-        bb.rejected.connect(self.reject)
-        v.addWidget(bb)
-        self.setFocusPolicy(QtCore.Qt.FocusPolicy.StrongFocus)
-
-    def _start_capture(self, action, row):
-        self._capturing = (action, row)
-        self.grabKeyboard()
-
-    def keyPressEvent(self, e):
-        if self._capturing is None:
-            super().keyPressEvent(e)
-            return
-        key = e.key()
-        mods = e.modifiers()
-        parts = []
-        if mods & QtCore.Qt.KeyboardModifier.ControlModifier:
-            parts.append("ctrl")
-        if mods & QtCore.Qt.KeyboardModifier.AltModifier:
-            parts.append("alt")
-        if mods & QtCore.Qt.KeyboardModifier.ShiftModifier:
-            parts.append("shift")
-        name = None
-        if QtCore.Qt.Key.Key_F1 <= key <= QtCore.Qt.Key.Key_F35:
-            name = f"f{key - QtCore.Qt.Key.Key_F1 + 1}"
-        elif key == QtCore.Qt.Key.Key_Up: name = "up"
-        elif key == QtCore.Qt.Key.Key_Down: name = "down"
-        elif key == QtCore.Qt.Key.Key_Left: name = "left"
-        elif key == QtCore.Qt.Key.Key_Right: name = "right"
-        elif key == QtCore.Qt.Key.Key_Space: name = "space"
-        elif key == QtCore.Qt.Key.Key_Escape:
-            self.releaseKeyboard(); self._capturing = None; return
-        elif QtCore.Qt.Key.Key_A <= key <= QtCore.Qt.Key.Key_Z:
-            name = chr(key).lower()
-        elif QtCore.Qt.Key.Key_0 <= key <= QtCore.Qt.Key.Key_9:
-            name = chr(key)
-        if name:
-            combo = "+".join(parts + [name]) if parts else name
-            action, row = self._capturing
-            self.bot.hotkeys[action] = combo
-            self.table.item(row, 1).setText(combo)
-            self._capturing = None
-            self.releaseKeyboard()
-
-    def _reset(self):
-        self.bot.hotkeys = dict(DEFAULT_HOTKEYS)
-        for i, (action, _) in enumerate(self.ACTIONS):
-            self.table.item(i, 1).setText(self.bot.hotkeys.get(action, ""))
-
-    def accept(self):
-        save_hotkeys(self.bot.hotkeys)
-        super().accept()
+        super().__init__(
+            bot,
+            translate=tr,
+            default_hotkeys=DEFAULT_HOTKEYS,
+            button_factory=HoverButton,
+            save_callback=save_hotkeys,
+            parent=parent,
+        )
 
 
 # ═══════════════════════════════════════════════════════════════════
 #                     PLAY HISTORY DIALOG
 # ═══════════════════════════════════════════════════════════════════
 
-class PlayHistoryDialog(QtWidgets.QDialog):
+class PlayHistoryDialog(_PlayHistoryDialog):
+    """Compatibility wrapper injecting AstraKeys translation and persistence."""
+
     def __init__(self, bot, parent=None):
-        super().__init__(parent)
-        self.bot = bot
-        self.setWindowTitle(tr('history.title'))
-        self.setMinimumSize(560, 480)
-        v = QtWidgets.QVBoxLayout(self)
-        self.list = QtWidgets.QListWidget()
-        v.addWidget(self.list)
-        row = QtWidgets.QHBoxLayout()
-        clr = HoverButton(tr('history.clear'))
-        clr.setProperty("role", "danger")
-        clr.clicked.connect(self._clear)
-        row.addWidget(clr)
-        row.addStretch()
-        v.addLayout(row)
-        bb = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.StandardButton.Close)
-        bb.button(QtWidgets.QDialogButtonBox.StandardButton.Close).setText(tr('ui.close'))
-        bb.rejected.connect(self.reject)
-        v.addWidget(bb)
-        self._refresh()
-
-    def _refresh(self):
-        self.list.clear()
-        for entry in reversed(self.bot.play_history[-300:]):
-            name = entry.get("name", "?")
-            start = entry.get("start", "")
-            dur = entry.get("duration", 0)
-            try:
-                dt = datetime.fromisoformat(start)
-                ts = dt.strftime("%d.%m %H:%M")
-            except Exception:
-                ts = start
-            if dur > 0:
-                text = f"{ts} — {name}  ·  {tr('history.stopped_after')} {int(dur)}с"
-            else:
-                text = f"{ts} — {name}"
-            self.list.addItem(text)
-        if self.list.count() == 0:
-            self.list.addItem(tr('history.empty'))
-
-    def _clear(self):
-        self.bot.play_history = []
-        save_history(self.bot.play_history)
-        self._refresh()
+        super().__init__(
+            bot,
+            translate=tr,
+            button_factory=HoverButton,
+            save_callback=save_history,
+            parent=parent,
+        )
 
 
 # ═══════════════════════════════════════════════════════════════════
 #                     CUSTOM THEME DIALOG
 # ═══════════════════════════════════════════════════════════════════
 
-class CustomThemeDialog(QtWidgets.QDialog):
+class CustomThemeDialog(_CustomThemeDialog):
+    """Compatibility wrapper injecting AstraKeys translation and Qt helpers."""
+
     def __init__(self, parent=None):
-        super().__init__(parent)
-        self.setWindowTitle(tr('theme_custom.title'))
-        self.setMinimumSize(360, 240)
-        v = QtWidgets.QVBoxLayout(self)
-        form = QtWidgets.QFormLayout()
-        self.acc_btn = self._color_button("#d4af37")
-        self.bg_btn = self._color_button("#0a0a0a")
-        self.text_btn = self._color_button("#f5f3f1")
-        form.addRow(tr('theme_custom.accent'), self.acc_btn)
-        form.addRow(tr('theme_custom.bg'), self.bg_btn)
-        form.addRow(tr('theme_custom.text'), self.text_btn)
-        v.addLayout(form)
-        v.addStretch()
-        bb = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.StandardButton.Ok |
-                                            QtWidgets.QDialogButtonBox.StandardButton.Cancel)
-        bb.button(QtWidgets.QDialogButtonBox.StandardButton.Ok).setText(tr('theme_custom.apply'))
-        bb.button(QtWidgets.QDialogButtonBox.StandardButton.Cancel).setText(tr('ui.cancel'))
-        bb.accepted.connect(self.accept)
-        bb.rejected.connect(self.reject)
-        v.addWidget(bb)
-
-    def _color_button(self, initial):
-        b = HoverButton(initial)
-        b._color = initial
-        b.clicked.connect(lambda: self._pick(b))
-        b.setStyleSheet(f"background: {initial}; color: {initial}; min-height: 28px;")
-        return b
-
-    def _pick(self, btn):
-        c = QtWidgets.QColorDialog.getColor(QtGui.QColor(btn._color), self)
-        if c.isValid():
-            hx = c.name()
-            btn._color = hx
-            btn.setText(hx)
-            btn.setStyleSheet(f"background: {hx}; color: {hx}; min-height: 28px;")
-
-    def get_colors(self):
-        return self.acc_btn._color, self.bg_btn._color, self.text_btn._color
+        super().__init__(
+            translate=tr,
+            button_factory=HoverButton,
+            color_picker=QtWidgets.QColorDialog.getColor,
+            parent=parent,
+        )
 
 
 # ═══════════════════════════════════════════════════════════════════
 #                     SONG PROFILE DIALOG
 # ═══════════════════════════════════════════════════════════════════
 
-class SongProfileDialog(QtWidgets.QDialog):
+class SongProfileDialog(_SongProfileDialog):
+    """Compatibility wrapper injecting application profile helpers."""
+
     def __init__(self, bot, song_name, parent=None):
-        super().__init__(parent)
-        self.bot = bot
-        self.song_name = song_name
-        self.setWindowTitle(tr('profile.title'))
-        self.setMinimumSize(360, 260)
-        v = QtWidgets.QVBoxLayout(self)
-        self.use_chk = QtWidgets.QCheckBox(tr('profile.use'))
-        v.addWidget(self.use_chk)
-        form = QtWidgets.QFormLayout()
-        self.mode_cb = QtWidgets.QComboBox()
-        self.mode_cb.addItems([tr('settings.mode1'), tr('settings.mode2')])
-        form.addRow(tr('settings.mode_label'), self.mode_cb)
-        self.bpm = QtWidgets.QSpinBox()
-        self.bpm.setRange(1, 1000)
-        self.bpm_label = QtWidgets.QLabel(tr('settings.bpm'))
-        form.addRow(self.bpm_label, self.bpm)
-        bpm_visible = bool(getattr(bot, "auto_play_no_pedal", True))
-        self.bpm_label.setVisible(bpm_visible)
-        self.bpm.setVisible(bpm_visible)
-        self.speed = QtWidgets.QDoubleSpinBox()
-        self.speed.setRange(0.5, 2.0); self.speed.setSingleStep(0.05); self.speed.setDecimals(2)
-        form.addRow(tr('settings.speed'), self.speed)
-        v.addLayout(form)
-        v.addStretch()
-        row = QtWidgets.QHBoxLayout()
-        save_btn = HoverButton(tr('profile.save'))
-        save_btn.setProperty("role", "primary")
-        save_btn.clicked.connect(self._save)
-        row.addWidget(save_btn)
-        del_btn = HoverButton(tr('profile.delete'))
-        del_btn.setProperty("role", "danger")
-        del_btn.clicked.connect(self._delete)
-        row.addWidget(del_btn)
-        row.addStretch()
-        v.addLayout(row)
-        self._load()
-
-    def _load(self):
-        p = self.bot.song_profiles.get(self.song_name)
-        if p:
-            self.use_chk.setChecked(True)
-            self.mode_cb.setCurrentIndex(max(0, min(1, p.get("mode", 1) - 1)))
-            self.bpm.setValue(normalize_bpm(p.get("bpm", self.bot.bpm)))
-            self.speed.setValue(p.get("speed", self.bot.speed))
-        else:
-            self.bpm.setValue(self.bot.bpm)
-            self.speed.setValue(self.bot.speed)
-
-    def _save(self):
-        if self.use_chk.isChecked():
-            self.bot.song_profiles[self.song_name] = {
-                "mode": self.mode_cb.currentIndex() + 1,
-                "bpm": self.bpm.value(),
-                "speed": self.speed.value(),
-            }
-        else:
-            self.bot.song_profiles.pop(self.song_name, None)
-        save_profiles(self.bot.song_profiles)
-        self.accept()
-
-    def _delete(self):
-        self.bot.song_profiles.pop(self.song_name, None)
-        save_profiles(self.bot.song_profiles)
-        self.accept()
+        super().__init__(
+            bot,
+            song_name,
+            translate=tr,
+            button_factory=HoverButton,
+            normalize_bpm=normalize_bpm,
+            save_callback=save_profiles,
+            parent=parent,
+        )
 
 # ═══════════════════════════════════════════════════════════════════
 #                            BOT CORE
@@ -2620,9 +2090,18 @@ class SongProfileDialog(QtWidgets.QDialog):
 class RobloxPianoBot(QtCore.QObject):
     state_changed = QtCore.pyqtSignal()
 
-    def __init__(self, playlist_with_names):
+    def __init__(
+        self,
+        playlist_with_names,
+        *,
+        keyboard_backend: KeyboardBackend | None = None,
+        audio_player: AudioNotePlayer | None = None,
+        midi_service: MidiOutputService | None = None,
+    ):
         super().__init__()
-        self.keyboard = Controller() if Controller else None
+        self.settings_store = get_settings_store(SETTINGS_FILE)
+        self.keyboard_backend = keyboard_backend or PynputKeyboardBackend()
+        self.keyboard = self.keyboard_backend.controller
         self.lock = threading.Lock()
         self.playlist = []
         for name, song in playlist_with_names:
@@ -2659,11 +2138,7 @@ class RobloxPianoBot(QtCore.QObject):
         self.max_note_delay = 10
         self.pending_timers = []
         self._timers_lock = threading.Lock()
-        self.is_recording = False
-        self._recording_lock = threading.RLock()
-        self.recording_events = []
-        self.recording_start_time = None
-        self.recording_song_name = ""
+        self.recording_session = RecordingSession()
         self.is_playback = False
         self.playback_events = []
         self.playback_start_index = 0
@@ -2678,16 +2153,19 @@ class RobloxPianoBot(QtCore.QObject):
         self.overlay_window = None
         self.progress = 0
         self.check_updates_on_start = False
+        self.midi_service = (
+            midi_service if midi_service is not None else MidiOutputService()
+        )
         self.midi_out_enabled = False
-        self.midi_port = None
         self.midi_port_name = ""
-        self._midi_lock = threading.Lock()
-        self._midi_note_counts = {}
-        self.audio_player = AudioNotePlayer() if HAS_AUDIO else None
+        self.audio_player = audio_player if audio_player is not None else (
+            AudioNotePlayer() if HAS_AUDIO else None
+        )
         self.audio_enabled = False
         self.audio_volume = 0.7
         self.auto_play_no_pedal = True
         self.pedal_keys = set(DEFAULT_PEDAL_KEYS)
+        self.pedal_store = PedalStore(PEDAL_FILE, DEFAULT_PEDAL_KEYS)
 
         # Ctrl-маркер '~'
         self._ctrl_pending = False
@@ -2711,238 +2189,136 @@ class RobloxPianoBot(QtCore.QObject):
         self._micro_desync_ms = 12
 
         self.load_pedal_settings()
-        self.recordings_index = []
+        self.recording_index_store = RecordingIndexStore(RECORDINGS_INDEX)
+        self.recording_file_store = RecordingFileStore(RECORDINGS_DIR, self.recording_index_store)
         self.load_recordings_index()
         self.load_app_settings()
         self.current_transpose = self.initial_transpose
 
         logger.info(f"Bot initialized. auto_play_no_pedal={self.auto_play_no_pedal}")
-        if Listener:
+        if self.keyboard_backend.listener_available:
             threading.Thread(target=self.listen_keys, daemon=True).start()
-        threading.Thread(target=self._pedal_watchdog, daemon=True).start()
+        self.key_state_backend = WindowsKeyStateBackend()
+        if self.key_state_backend.available:
+            threading.Thread(target=self._pedal_watchdog, daemon=True).start()
+
+    @property
+    def midi_port(self):
+        """Compatibility view of the currently open MIDI output port."""
+        return self.midi_service.port
+
+    @property
+    def midi_port_name(self):
+        return self.midi_service.port_name
+
+    @midi_port_name.setter
+    def midi_port_name(self, value):
+        self.midi_service.port_name = str(value or "").strip()
 
     def load_app_settings(self):
         try:
-            if os.path.exists(SETTINGS_FILE):
-                with open(SETTINGS_FILE, "r", encoding="utf-8") as f:
-                    s = json.load(f)
-                self.mode = int(s.get("mode", 1))
-                self.min_note_delay = int(s.get("min_delay", 0))
-                self.max_note_delay = int(s.get("max_delay", 10))
-                self.game_mistakes_enabled = _to_bool(
-                    s.get("game_mistakes_enabled"), False
+            settings = self.settings_store.load()
+            if not settings:
+                return
+            self.mode = int(settings.get("mode", 1))
+            self.min_note_delay = int(settings.get("min_delay", 0))
+            self.max_note_delay = int(settings.get("max_delay", 10))
+            self.game_mistakes_enabled = _to_bool(
+                settings.get("game_mistakes_enabled"), False
+            )
+            try:
+                self.game_mistake_percent = int(
+                    settings.get("game_mistake_percent", 0)
                 )
-                try:
-                    self.game_mistake_percent = int(
-                        s.get("game_mistake_percent", 0)
-                    )
-                except (TypeError, ValueError):
-                    self.game_mistake_percent = 0
-                self.game_mistake_percent = max(
-                    0, min(100, self.game_mistake_percent)
-                )
-                self.check_updates_on_start = _to_bool(s.get("check_updates_on_start"), False)
-                self.midi_out_enabled = _to_bool(s.get("midi_out_enabled"), False)
-                self.midi_port_name = s.get("midi_port_name", "")
-                self.audio_enabled = _to_bool(s.get("audio_enabled"), False) and HAS_AUDIO
-                self.audio_volume = float(s.get("audio_volume", 0.7))
-                self.auto_play_no_pedal = _to_bool(s.get("auto_play_no_pedal"), default=True)
-                self.initial_transpose = 0
-                self.bpm = normalize_bpm(s.get("bpm", 120))
-                self.speed = float(s.get("speed", 1.0))
-                if self.audio_player:
-                    self.audio_player.set_volume(self.audio_volume)
+            except (TypeError, ValueError):
+                self.game_mistake_percent = 0
+            self.game_mistake_percent = max(
+                0, min(100, self.game_mistake_percent)
+            )
+            self.check_updates_on_start = _to_bool(
+                settings.get("check_updates_on_start"), False
+            )
+            self.midi_out_enabled = _to_bool(
+                settings.get("midi_out_enabled"), False
+            )
+            self.midi_port_name = settings.get("midi_port_name", "")
+            self.audio_enabled = (
+                _to_bool(settings.get("audio_enabled"), False) and HAS_AUDIO
+            )
+            self.audio_volume = float(settings.get("audio_volume", 0.7))
+            self.auto_play_no_pedal = _to_bool(
+                settings.get("auto_play_no_pedal"), default=True
+            )
+            self.initial_transpose = 0
+            self.bpm = normalize_bpm(settings.get("bpm", 120))
+            self.speed = float(settings.get("speed", 1.0))
+            if self.audio_player:
+                self.audio_player.set_volume(self.audio_volume)
         except Exception as e:
             logger.error(f"Load app settings error: {e}")
 
     def save_app_settings(self):
         try:
-            s = {}
-            if os.path.exists(SETTINGS_FILE):
-                try:
-                    with open(SETTINGS_FILE, "r", encoding="utf-8") as f:
-                        s = json.load(f)
-                except Exception:
-                    s = {}
-            s.update({
-                "mode": self.mode, "min_delay": self.min_note_delay,
-                "max_delay": self.max_note_delay,
-                "game_mistakes_enabled": bool(self.game_mistakes_enabled),
-                "game_mistake_percent": self.game_mistake_percent,
-                "lang": tr_obj.lang, "theme": _current_theme_key,
-                "check_updates_on_start": bool(self.check_updates_on_start),
-                "midi_out_enabled": bool(self.midi_out_enabled),
-                "midi_port_name": self.midi_port_name,
-                "audio_enabled": bool(self.audio_enabled),
-                "audio_volume": self.audio_volume,
-                "auto_play_no_pedal": bool(self.auto_play_no_pedal),
-                "bpm": self.bpm,
-                "speed": self.speed,
-            })
-            s.pop("initial_transpose", None)
-            s.pop("auto_hold_ms", None)
-            atomic_write_json(SETTINGS_FILE, s)
+            self.settings_store.update(
+                {
+                    "mode": self.mode,
+                    "min_delay": self.min_note_delay,
+                    "max_delay": self.max_note_delay,
+                    "game_mistakes_enabled": bool(self.game_mistakes_enabled),
+                    "game_mistake_percent": self.game_mistake_percent,
+                    "lang": tr_obj.lang,
+                    "theme": _current_theme_key,
+                    "check_updates_on_start": bool(self.check_updates_on_start),
+                    "midi_out_enabled": bool(self.midi_out_enabled),
+                    "midi_port_name": self.midi_port_name,
+                    "audio_enabled": bool(self.audio_enabled),
+                    "audio_volume": self.audio_volume,
+                    "auto_play_no_pedal": bool(self.auto_play_no_pedal),
+                    "bpm": self.bpm,
+                    "speed": self.speed,
+                },
+                remove=("initial_transpose", "auto_hold_ms"),
+            )
         except Exception as e:
             logger.error(f"Save app settings error: {e}")
 
     def load_pedal_settings(self):
-        try:
-            if os.path.exists(PEDAL_FILE):
-                with open(PEDAL_FILE, "r", encoding="utf-8") as f:
-                    data = json.load(f)
-                if data:
-                    self.pedal_keys = set(data)
-        except Exception as e:
-            logger.error(f"Load pedal settings error: {e}")
+        self.pedal_keys = self.pedal_store.load()
+
+    @property
+    def recordings_index(self):
+        return self.recording_index_store.entries
+
+    @recordings_index.setter
+    def recordings_index(self, entries):
+        self.recording_index_store.entries = list(entries or [])
 
     def load_recordings_index(self):
-        """Load a defensive, normalized index while retaining missing-file entries for repair."""
-        try:
-            if not os.path.exists(RECORDINGS_INDEX):
-                self.recordings_index = []
-                return
-            with open(RECORDINGS_INDEX, "r", encoding="utf-8") as source:
-                loaded = json.load(source)
-            if not isinstance(loaded, list):
-                raise ValueError("Recording index must be a list.")
-            normalized = []
-            seen_files = set()
-            for item in loaded[:10000]:
-                if not isinstance(item, dict):
-                    continue
-                try:
-                    json_file = _safe_archive_filename(
-                        str(item.get("json_file") or ""), ".json"
-                    )
-                except ValueError:
-                    logger.warning("Ignoring recording index entry with unsafe JSON filename.")
-                    continue
-                if json_file.casefold() in seen_files:
-                    continue
-                seen_files.add(json_file.casefold())
-                midi_file = item.get("midi_file")
-                if midi_file:
-                    try:
-                        midi_file = _safe_archive_filename(str(midi_file), ".mid")
-                    except ValueError:
-                        midi_file = None
-                duration = item.get("duration", 0.0)
-                try:
-                    duration = float(duration)
-                except (TypeError, ValueError, OverflowError):
-                    duration = 0.0
-                if not math.isfinite(duration) or duration < 0:
-                    duration = 0.0
-                normalized.append({
-                    **item,
-                    "name": str(item.get("name") or "Untitled").strip()[:120] or "Untitled",
-                    "json_file": json_file,
-                    "midi_file": midi_file,
-                    "date": str(item.get("date") or "")[:64],
-                    "favorite": bool(item.get("favorite", False)),
-                    "duration": duration,
-                })
-            self.recordings_index = normalized
-        except Exception as e:
-            logger.error("Load recordings index error: %s", e)
-            self.recordings_index = []
-            if os.path.isfile(RECORDINGS_INDEX):
-                backup = (
-                    RECORDINGS_INDEX
-                    + ".corrupt-"
-                    + datetime.now().strftime("%Y%m%d_%H%M%S")
-                    + ".bak"
-                )
-                try:
-                    shutil.copy2(RECORDINGS_INDEX, backup)
-                    logger.warning(
-                        "Backed up the unreadable recording index to %s",
-                        backup,
-                    )
-                except OSError:
-                    logger.exception("Could not back up the unreadable recordings index.")
+        self.recording_index_store.load()
 
     def save_recordings_index(self):
-        try:
-            atomic_write_json(RECORDINGS_INDEX, self.recordings_index)
-            return True
-        except Exception as e:
-            logger.error("Save recordings index error: %s", e)
-            return False
+        return self.recording_index_store.save()
 
     def _unique_recording_name(self, desired_name):
-        existing = {
-            str(entry.get("name", "")).casefold()
-            for entry in self.recordings_index
-            if isinstance(entry, dict)
-        }
-        desired_name = str(desired_name or "Untitled").strip() or "Untitled"
-        if desired_name.casefold() not in existing:
-            return desired_name
-        suffix = 2
-        while f"{desired_name} ({suffix})".casefold() in existing:
-            suffix += 1
-        return f"{desired_name} ({suffix})"
+        return self.recording_index_store.unique_name(desired_name)
 
     def list_midi_ports(self):
-        if not HAS_MIDI_OUT:
-            return []
-        try:
-            return list(mido.get_output_names())
-        except Exception:
-            return []
+        return self.midi_service.list_ports()
 
     def open_midi_port(self, port_name):
-        if not HAS_MIDI_OUT:
-            return False, "mido not installed"
-        try:
-            with self._midi_lock:
-                self.close_midi_port_locked()
-                self.midi_port = mido.open_output(port_name)
-                self.midi_port_name = port_name
-                return True, None
-        except Exception as e:
-            return False, str(e)
+        return self.midi_service.open_port(port_name)
 
     def close_midi_port_locked(self):
-        if self.midi_port:
-            try:
-                for note in list(self._midi_note_counts.keys()):
-                    try:
-                        self.midi_port.send(mido.Message('note_off', note=note, velocity=0))
-                    except Exception:
-                        pass
-            except Exception:
-                pass
-            try:
-                self.midi_port.close()
-            except Exception:
-                pass
-            self.midi_port = None
-            self.midi_port_name = ""
-            self._midi_note_counts.clear()
+        self.midi_service.close_port()
 
     def close_midi_port(self):
-        with self._midi_lock:
-            self.close_midi_port_locked()
+        self.midi_service.close_port()
 
-    def _midi_note_on(self, note):
-        if note is None or not self.midi_port:
-            return
-        count = self._midi_note_counts.get(note, 0)
-        if count == 0:
-            self.midi_port.send(mido.Message("note_on", note=note, velocity=100))
-        self._midi_note_counts[note] = count + 1
+    def _midi_note_on(self, note, velocity=100):
+        self.midi_service.note_on(note, velocity=velocity)
 
     def _midi_note_off(self, note):
-        if note is None or not self.midi_port:
-            return
-        count = self._midi_note_counts.get(note, 0)
-        if count <= 1:
-            self.midi_port.send(mido.Message("note_off", note=note, velocity=0))
-            self._midi_note_counts.pop(note, None)
-        else:
-            self._midi_note_counts[note] = count - 1
+        self.midi_service.note_off(note)
 
     def set_overlay_window(self, win):
         self.overlay_window = win
@@ -3024,7 +2400,7 @@ class RobloxPianoBot(QtCore.QObject):
             self.current_transpose = target
             self._gui_update()
             return
-        arrow = Key.up if diff > 0 else Key.down
+        arrow = self.keyboard_backend.key.up if diff > 0 else self.keyboard_backend.key.down
         steps = abs(diff)
         press_hold = 0.002
         gap = 0.004
@@ -3077,11 +2453,10 @@ class RobloxPianoBot(QtCore.QObject):
                 self._active_midi_notes[key] = midi_note
             if self.audio_enabled and self.audio_player and midi_note is not None:
                 self.audio_player.note_on(midi_note)
-            if (self.midi_out_enabled and HAS_MIDI_OUT and self.midi_port
+            if (self.midi_out_enabled and self.midi_service.available and self.midi_port
                     and midi_note is not None):
                 try:
-                    with self._midi_lock:
-                        self._midi_note_on(midi_note)
+                    self._midi_note_on(midi_note)
                     self.active_keys[key] = True
                 except Exception as e:
                     logger.error(f"MIDI press error: {e}")
@@ -3095,7 +2470,7 @@ class RobloxPianoBot(QtCore.QObject):
             manage_shift = needs_shift and not raw
             try:
                 if manage_shift:
-                    self.keyboard.press(Key.shift)
+                    self.keyboard.press(self.keyboard_backend.key.shift)
                 self.keyboard.press(base_key)
                 self.active_keys[key] = True
             except Exception as e:
@@ -3103,7 +2478,7 @@ class RobloxPianoBot(QtCore.QObject):
             finally:
                 if manage_shift:
                     try:
-                        self.keyboard.release(Key.shift)
+                        self.keyboard.release(self.keyboard_backend.key.shift)
                     except Exception:
                         pass
 
@@ -3123,13 +2498,13 @@ class RobloxPianoBot(QtCore.QObject):
 
         if blacks and self.keyboard:
             try:
-                self.keyboard.press(Key.shift)
+                self.keyboard.press(self.keyboard_backend.key.shift)
             except Exception as exc:
                 logger.error(f"Shift press error: {exc}")
             for key in blacks:
                 self._press_key_raw(key)
             try:
-                self.keyboard.release(Key.shift)
+                self.keyboard.release(self.keyboard_backend.key.shift)
             except Exception:
                 pass
         else:
@@ -3257,7 +2632,7 @@ class RobloxPianoBot(QtCore.QObject):
             if needs_ctrl:
                 if self.keyboard:
                     try:
-                        self.keyboard.press(Key.ctrl_l)
+                        self.keyboard.press(self.keyboard_backend.key.ctrl_l)
                         self._ctrl_active = True
                     except Exception as exc:
                         logger.error(f"Ctrl press error: {exc}")
@@ -3327,7 +2702,7 @@ class RobloxPianoBot(QtCore.QObject):
         if with_ctrl:
             if self.keyboard:
                 try:
-                    self.keyboard.press(Key.ctrl_l)
+                    self.keyboard.press(self.keyboard_backend.key.ctrl_l)
                     self._ctrl_active = True
                     logger.info(f"CTRL↓ for '{''.join(with_ctrl)}'")
                 except Exception as exc:
@@ -3365,11 +2740,10 @@ class RobloxPianoBot(QtCore.QObject):
         with self.lock:
             if self.audio_enabled and self.audio_player and midi_note is not None:
                 self.audio_player.note_off(midi_note)
-            if (self.midi_out_enabled and HAS_MIDI_OUT and self.midi_port
+            if (self.midi_out_enabled and self.midi_service.available and self.midi_port
                     and midi_note is not None):
                 try:
-                    with self._midi_lock:
-                        self._midi_note_off(midi_note)
+                    self._midi_note_off(midi_note)
                     self.active_keys[key] = False
                 except Exception as e:
                     logger.error(f"MIDI release error: {e}")
@@ -3404,15 +2778,9 @@ class RobloxPianoBot(QtCore.QObject):
                 self.audio_player.all_notes_off()
             except Exception:
                 pass
-        if self.midi_out_enabled and HAS_MIDI_OUT and self.midi_port:
+        if self.midi_out_enabled and self.midi_port:
             try:
-                with self._midi_lock:
-                    for note in list(self._midi_note_counts.keys()):
-                        try:
-                            self.midi_port.send(mido.Message("note_off", note=note, velocity=0))
-                        except Exception:
-                            pass
-                    self._midi_note_counts.clear()
+                self.midi_service.all_notes_off()
             except Exception:
                 pass
         with self._mistake_lock:
@@ -3537,11 +2905,11 @@ class RobloxPianoBot(QtCore.QObject):
         """
         if self._ctrl_active and self.keyboard:
             try:
-                self.keyboard.release(Key.ctrl_l)
+                self.keyboard.release(self.keyboard_backend.key.ctrl_l)
             except Exception:
                 pass
             try:
-                self.keyboard.release(Key.ctrl)
+                self.keyboard.release(self.keyboard_backend.key.ctrl)
             except Exception:
                 pass
         self._ctrl_active = False
@@ -3567,53 +2935,18 @@ class RobloxPianoBot(QtCore.QObject):
                 self.audio_player.all_notes_off()
             except Exception:
                 pass
-        if self.midi_out_enabled and HAS_MIDI_OUT and self.midi_port:
+        if self.midi_out_enabled and self.midi_port:
             try:
-                with self._midi_lock:
-                    for note in list(self._midi_note_counts.keys()):
-                        try:
-                            self.midi_port.send(mido.Message("note_off", note=note, velocity=0))
-                        except Exception:
-                            pass
-                    self._midi_note_counts.clear()
+                self.midi_service.all_notes_off()
             except Exception:
                 pass
 
     def _pedal_watchdog(self):
-        """
-        Проверяет РЕАЛЬНОЕ состояние педали через WinAPI каждые 10 мс.
-        Поддерживает любые pedal_keys (VK-коды вычисляются через VkKeyScanA).
-        """
-        try:
-            import ctypes
-            user32 = ctypes.windll.user32
-        except Exception as e:
-            logger.error(f"pedal watchdog: no ctypes: {e}")
+        """Watch for a missed physical pedal release on Windows."""
+        monitor = self.key_state_backend
+        if not monitor.available:
             return
 
-        KNOWN_VK = {
-            '-': 0xBD, '=': 0xBB, '[': 0xDB, ']': 0xDD,
-            ';': 0xBA, "'": 0xDE, ',': 0xBC, '.': 0xBE, '/': 0xBF,
-            '\\': 0xDC, '`': 0xC0,
-        }
-
-        def _vk_for(pk):
-            if pk in KNOWN_VK:
-                return KNOWN_VK[pk]
-            if len(pk) != 1:
-                return None
-            if 'a' <= pk.lower() <= 'z':
-                return ord(pk.upper())
-            if '0' <= pk <= '9':
-                return ord(pk)
-            try:
-                vk = user32.VkKeyScanA(ord(pk)) & 0xFF
-                return vk if vk > 0 else None
-            except Exception:
-                return None
-
-        _cached_keys = frozenset()
-        _cached_vk = {}
         logger.info("pedal watchdog started")
         while True:
             try:
@@ -3621,21 +2954,7 @@ class RobloxPianoBot(QtCore.QObject):
                     time.sleep(0.05)
                     continue
 
-                current_keys = frozenset(self.pedal_keys)
-                if current_keys != _cached_keys:
-                    _cached_vk = {}
-                    for pk in current_keys:
-                        vk = _vk_for(pk)
-                        if vk:
-                            _cached_vk[pk] = vk
-                    _cached_keys = current_keys
-
-                any_down = False
-                for vk in _cached_vk.values():
-                    if user32.GetAsyncKeyState(vk) & 0x8000:
-                        any_down = True
-                        break
-
+                any_down = monitor.any_pressed(self.pedal_keys)
                 if not any_down and self.hold_star:
                     logger.info("pedal watchdog: physical release detected")
                     self._set_pedal_state(False)
@@ -3643,8 +2962,8 @@ class RobloxPianoBot(QtCore.QObject):
                     self._set_pedal_state(True)
 
                 time.sleep(0.01)
-            except Exception as e:
-                logger.error(f"pedal watchdog loop error: {e}")
+            except Exception as exc:
+                logger.error("pedal watchdog loop error: %s", exc)
                 time.sleep(0.1)
 
 
@@ -3656,11 +2975,11 @@ class RobloxPianoBot(QtCore.QObject):
         """
         if self._ctrl_active and self.keyboard:
             try:
-                self.keyboard.release(Key.ctrl_l)
+                self.keyboard.release(self.keyboard_backend.key.ctrl_l)
             except Exception:
                 pass
             try:
-                self.keyboard.release(Key.ctrl)
+                self.keyboard.release(self.keyboard_backend.key.ctrl)
             except Exception:
                 pass
         self._ctrl_active = False
@@ -3734,262 +3053,68 @@ class RobloxPianoBot(QtCore.QObject):
         if self.load_recording(json_path):
             self.start_playback()
 
+    @property
+    def is_recording(self):
+        return self.recording_session.is_recording
+
+    @property
+    def recording_events(self):
+        return self.recording_session.events
+
+    @property
+    def recording_start_time(self):
+        return self.recording_session.start_time
+
+    @property
+    def recording_song_name(self):
+        return self.recording_session.song_name
+
     def start_recording(self):
-        with self._recording_lock:
-            if self.is_recording:
-                return
-            self.is_recording = True
-            self.recording_events = []
-            self.recording_start_time = time.perf_counter()
-            self.recording_song_name = self.song_name
+        if not self.recording_session.start(self.song_name):
+            return
         self._gui_update()
 
     def _append_recording_event(self, key, action, ctrl=False):
-        if not isinstance(key, str) or not key or action not in {"press", "release"}:
-            return False
-        with self._recording_lock:
-            if not self.is_recording or self.recording_start_time is None:
-                return False
-            elapsed = max(0.0, time.perf_counter() - self.recording_start_time)
-            self.recording_events.append({
-                "time": round(elapsed, 3),
-                "key": key,
-                "action": action,
-                "ctrl": bool(ctrl),
-            })
-            return True
+        return self.recording_session.append(key, action, ctrl=ctrl)
 
     def stop_recording(self, custom_name=None):
-        with self._recording_lock:
-            if not self.is_recording:
-                return
-            end_time = (
-                max(0.0, time.perf_counter() - self.recording_start_time)
-                if self.recording_start_time is not None
-                else 0.0
-            )
-            captured = list(self.recording_events)
-            recording_name = self.recording_song_name
-            self.is_recording = False
-            self.recording_events = []
-            self.recording_start_time = None
+        capture = self.recording_session.stop()
+        if capture is None:
+            return
 
-        events = finalize_recording_events(captured, end_time)
+        events = finalize_recording_events(capture.events, capture.end_time)
         if events:
             saved_name = self._save_recording(
-                custom_name or recording_name, events
+                custom_name or capture.song_name, events
             )
             if saved_name is None:
                 logger.error("Recording was captured but could not be saved.")
         self._gui_update()
 
     def _save_recording(self, name, events):
-        try:
-            events = normalize_recording_events(events)
-        except (TypeError, ValueError) as exc:
-            logger.error("Invalid recording events: %s", exc)
-            return None
-        if not events:
-            return None
-
-        final_name = self._unique_recording_name(name)
-        os.makedirs(RECORDINGS_DIR, exist_ok=True)
-        timestamp = datetime.now()
-        stamp = timestamp.strftime("%Y%m%d_%H%M%S_%f")
-        safe = re.sub(r"[^\w\-]", "_", final_name).strip("_")[:100] or "Recording"
-        json_path = os.path.join(RECORDINGS_DIR, f"{safe}_{stamp}.json")
-        midi_path = os.path.join(RECORDINGS_DIR, f"{safe}_{stamp}.mid")
-        data = {
-            "song_name": final_name,
-            "start_time": timestamp.isoformat(),
+        metadata = {
             "mode": self.mode,
             "min_delay": self.min_note_delay,
             "max_delay": self.max_note_delay,
-            "events": events,
         }
-
-        try:
-            atomic_write_json(json_path, data)
-        except Exception as exc:
-            logger.error("Save recording error: %s", exc)
-            return None
-
-        midi_name = None
-        midi_temp = midi_path + ".tmp"
-        if HAS_MIDI and self.export_recording_to_midi(events, midi_temp):
-            try:
-                os.replace(midi_temp, midi_path)
-                midi_name = os.path.basename(midi_path)
-            except OSError as exc:
-                logger.warning("Could not finalize MIDI sidecar: %s", exc)
-        try:
-            os.remove(midi_temp)
-        except OSError:
-            pass
-
-        entry = {
-            "name": final_name,
-            "json_file": os.path.basename(json_path),
-            "midi_file": midi_name,
-            "date": timestamp.isoformat(),
-            "favorite": False,
-            "duration": round(max(event["time"] for event in events), 2),
-        }
-        self.recordings_index.append(entry)
-        if not self.save_recordings_index():
-            self.recordings_index.pop()
-            for path in (json_path, midi_path):
-                try:
-                    os.remove(path)
-                except OSError:
-                    pass
-            return None
-        return final_name
+        midi_exporter = self.export_recording_to_midi if HAS_MIDI else None
+        return self.recording_file_store.save(
+            name,
+            events,
+            metadata=metadata,
+            midi_exporter=midi_exporter,
+        )
 
     def save_recording_events(self, name, events):
         return self._save_recording(name, events)
 
     def update_recording_events(self, json_filename, events):
-        """Replace an existing recording safely, rolling back all files on failure."""
-        json_path = None
-        json_temp = None
-        midi_path = None
-        midi_temp = None
-        old_data = None
-        old_midi_bytes = None
-        entry = None
-        old_entry = None
-        try:
-            safe_json = _safe_archive_filename(str(json_filename), ".json")
-            normalized = normalize_recording_events(events)
-            if not normalized:
-                return False
-            json_path = os.path.join(RECORDINGS_DIR, safe_json)
-            if not os.path.isfile(json_path):
-                return False
-
-            entry = next(
-                (
-                    item for item in self.recordings_index
-                    if item.get("json_file") == safe_json
-                ),
-                None,
-            )
-            if entry is None:
-                return False
-
-            with open(json_path, "r", encoding="utf-8") as source:
-                old_data = json.load(source)
-            if not isinstance(old_data, dict):
-                return False
-
-            midi_filename = entry.get("midi_file")
-            if midi_filename:
-                midi_filename = _safe_archive_filename(
-                    str(midi_filename), ".mid"
-                )
-            elif HAS_MIDI:
-                midi_filename = os.path.splitext(safe_json)[0] + ".mid"
-
-            midi_path = (
-                os.path.join(RECORDINGS_DIR, midi_filename)
-                if midi_filename
-                else None
-            )
-            # Without a MIDI encoder, an existing sidecar cannot be kept in
-            # sync with edited notes. Preserve it until the index commits, then
-            # detach and remove it. If saving fails, the original sidecar stays.
-            can_update_midi = bool(HAS_MIDI and midi_path)
-            midi_temp = (
-                midi_path + ".editing.tmp" if can_update_midi else None
-            )
-            json_temp = json_path + ".editing.tmp"
-
-            if midi_path and os.path.isfile(midi_path):
-                with open(midi_path, "rb") as source:
-                    old_midi_bytes = source.read()
-
-            if midi_temp and not self.export_recording_to_midi(
-                normalized, midi_temp
-            ):
-                return False
-
-            updated_data = dict(old_data)
-            updated_data["events"] = normalized
-            updated_data["edited_at"] = datetime.now().isoformat()
-            updated_data["song_name"] = str(
-                entry.get("name") or old_data.get("song_name") or "Recording"
-            )
-            old_entry = dict(entry)
-
-            # Prepare the new JSON before replacing either live file.
-            atomic_write_json(json_temp, updated_data)
-            if midi_temp and midi_path:
-                os.replace(midi_temp, midi_path)
-            os.replace(json_temp, json_path)
-
-            if midi_path:
-                entry["midi_file"] = (
-                    os.path.basename(midi_path) if can_update_midi else None
-                )
-            entry["duration"] = round(
-                max(event["time"] for event in normalized), 2
-            )
-            entry["date"] = datetime.now().isoformat()
-            if self.save_recordings_index():
-                if midi_path and not can_update_midi:
-                    try:
-                        os.remove(midi_path)
-                    except FileNotFoundError:
-                        pass
-                    except OSError as cleanup_error:
-                        logger.warning(
-                            "Could not remove stale MIDI sidecar %s: %s",
-                            midi_path,
-                            cleanup_error,
-                        )
-                return True
-
-            raise OSError("Could not save the recordings index.")
-
-        except Exception as exc:
-            logger.exception(
-                "Could not update recording %s: %s", json_filename, exc
-            )
-            if entry is not None and old_entry is not None:
-                for field in list(entry):
-                    if field not in old_entry:
-                        entry.pop(field, None)
-                entry.update(old_entry)
-            # Restore the original recording and sidecar whenever a replacement
-            # has started. A rollback failure is logged and never hidden.
-            if json_path and old_data is not None:
-                try:
-                    atomic_write_json(json_path, old_data)
-                except Exception:
-                    logger.exception("Could not roll back recording JSON.")
-            if midi_path:
-                try:
-                    if old_midi_bytes is None:
-                        if os.path.exists(midi_path):
-                            os.remove(midi_path)
-                    else:
-                        restore_temp = midi_path + ".rollback.tmp"
-                        with open(restore_temp, "wb") as target:
-                            target.write(old_midi_bytes)
-                            target.flush()
-                            os.fsync(target.fileno())
-                        os.replace(restore_temp, midi_path)
-                except Exception:
-                    logger.exception("Could not roll back recording MIDI.")
-            return False
-        finally:
-            for temporary in (json_temp, midi_temp):
-                if temporary:
-                    try:
-                        os.remove(temporary)
-                    except OSError:
-                        pass
+        midi_exporter = self.export_recording_to_midi if HAS_MIDI else None
+        return self.recording_file_store.update(
+            json_filename,
+            events,
+            midi_exporter=midi_exporter,
+        )
 
     def export_recording_to_midi(self, events, filename):
         if not HAS_MIDI or not events:
@@ -4199,7 +3324,7 @@ class RobloxPianoBot(QtCore.QObject):
                     if ctrl_event:
                         if self.keyboard:
                             try:
-                                self.keyboard.press(Key.ctrl_l)
+                                self.keyboard.press(self.keyboard_backend.key.ctrl_l)
                                 self._ctrl_active = True
                             except Exception as exc:
                                 self._ctrl_active = False
@@ -4634,11 +3759,11 @@ class RobloxPianoBot(QtCore.QObject):
         def on_press(key):
             try:
                 # Модификаторы
-                if key == Key.ctrl_l or key == Key.ctrl_r:
+                if key == self.keyboard_backend.key.ctrl_l or key == self.keyboard_backend.key.ctrl_r:
                     pressed.add('ctrl'); return
-                if key == Key.alt_l or key == Key.alt_r:
+                if key == self.keyboard_backend.key.alt_l or key == self.keyboard_backend.key.alt_r:
                     pressed.add('alt'); return
-                if key == Key.shift_l or key == Key.shift_r:
+                if key == self.keyboard_backend.key.shift_l or key == self.keyboard_backend.key.shift_r:
                     pressed.add('shift'); return
 
                 key_char = _normalized_key_char(key)
@@ -4720,11 +3845,11 @@ class RobloxPianoBot(QtCore.QObject):
 
         def on_release(key):
             try:
-                if key == Key.ctrl_l or key == Key.ctrl_r:
+                if key == self.keyboard_backend.key.ctrl_l or key == self.keyboard_backend.key.ctrl_r:
                     pressed.discard('ctrl'); return
-                if key == Key.alt_l or key == Key.alt_r:
+                if key == self.keyboard_backend.key.alt_l or key == self.keyboard_backend.key.alt_r:
                     pressed.discard('alt'); return
-                if key == Key.shift_l or key == Key.shift_r:
+                if key == self.keyboard_backend.key.shift_l or key == self.keyboard_backend.key.shift_r:
                     pressed.discard('shift'); return
 
                 stored_key = held_key_state.release(_key_identity(key))
@@ -4745,8 +3870,7 @@ class RobloxPianoBot(QtCore.QObject):
                 logger.error(f"on_release error: {e}")
 
         try:
-            with Listener(on_press=on_press, on_release=on_release) as listener:
-                listener.join()
+            self.keyboard_backend.listen(on_press=on_press, on_release=on_release)
         except Exception as e:
             logger.error(f"Listener failed: {e}")
 
@@ -7084,6 +6208,7 @@ class BotGUI(QtWidgets.QWidget):
     def __init__(self, bot):
         super().__init__()
         self.bot = bot
+        self.playlist_store = PlaylistStore(PLAYLIST_FILE)
         self.shared_catalog = []
         self.bundled_shared_catalog = []
         self.online_shared_catalog = []
@@ -7284,35 +6409,22 @@ class BotGUI(QtWidgets.QWidget):
         anim.start()
 
     def apply_native_titlebar_theme(self):
-        """Tint the native Windows caption to match the currently selected theme."""
-        if os.name != "nt":
+        """Apply Windows-only native caption colors when DWM is available."""
+        if not WINDOWS_BACKEND.available:
             return
         try:
-            import ctypes
-
             theme = get_theme()
-            window_handle = int(self.winId())
-            dwmapi = ctypes.WinDLL("dwmapi")
-            dwmapi.DwmSetWindowAttribute.argtypes = [
-                ctypes.c_void_p, ctypes.c_uint, ctypes.c_void_p, ctypes.c_uint
-            ]
-            dwmapi.DwmSetWindowAttribute.restype = ctypes.c_long
-            for attribute, key in (
-                (35, "bg"),       # DWMWA_CAPTION_COLOR
-                (36, "text"),     # DWMWA_TEXT_COLOR
-                (34, "border"),   # DWMWA_BORDER_COLOR
-            ):
+
+            def rgb(key):
                 color = QtGui.QColor(theme[key])
-                colorref = (
-                    color.red() | (color.green() << 8) | (color.blue() << 16)
-                )
-                value = ctypes.c_uint(colorref)
-                dwmapi.DwmSetWindowAttribute(
-                    ctypes.c_void_p(window_handle),
-                    attribute,
-                    ctypes.byref(value),
-                    ctypes.sizeof(value),
-                )
+                return color.red(), color.green(), color.blue()
+
+            WINDOWS_BACKEND.set_caption_colors(
+                int(self.winId()),
+                background=rgb("bg"),
+                text=rgb("text"),
+                border=rgb("border"),
+            )
         except Exception as exc:
             logger.debug("Native title-bar tint is unavailable: %s", exc)
 
@@ -8482,18 +7594,8 @@ class BotGUI(QtWidgets.QWidget):
                 self._save_playlist_silent()
 
     def _save_playlist_silent(self):
-        try:
-            backup_playlist()
-            data = [{"name": n, "content": c} for n, c in self.bot.playlist]
-            temporary = PLAYLIST_FILE + ".tmp"
-            with open(temporary, 'w', encoding='utf-8') as f:
-                json.dump(data, f, ensure_ascii=False, indent=2)
-                f.write("\n")
-            os.replace(temporary, PLAYLIST_FILE)
-            return True
-        except Exception as e:
-            logger.error(f"save playlist: {e}")
-            return False
+        backup_playlist()
+        return self.playlist_store.save(self.bot.playlist)
 
     def save_playlist(self):
         try:
@@ -8781,14 +7883,12 @@ class BotGUI(QtWidgets.QWidget):
 
     def load_playlist(self):
         try:
-            if os.path.exists(PLAYLIST_FILE):
-                with open(PLAYLIST_FILE, 'r', encoding='utf-8') as f:
-                    data = json.load(f)
+            data = self.playlist_store.load()
+            if data is not None:
                 self.bot.playlist = [
                     (str(d.get('name') or 'Song').strip() or 'Song',
                         self.bot.sanitize_song(d.get('content') or d.get('song', '')))
                     for d in data
-                    if isinstance(d, dict)
                 ]
             self._load_bundled_catalog()
             self.bot.song_index = 0
@@ -9208,18 +8308,19 @@ class BotGUI(QtWidgets.QWidget):
         self.bot.save_app_settings()
 
     def _midi_test(self):
-        if not (self.bot.midi_out_enabled and self.bot.midi_port): return
+        if not (self.bot.midi_out_enabled and self.bot.midi_port):
+            return
+
         def go():
             try:
-                for n in [60, 62, 64, 65, 67, 69, 71, 72]:
-                    with self.bot._midi_lock:
-                        self.bot.midi_port.send(mido.Message('note_on', note=n, velocity=90))
+                for note in (60, 62, 64, 65, 67, 69, 71, 72):
+                    self.bot._midi_note_on(note, velocity=90)
                     time.sleep(0.15)
-                    with self.bot._midi_lock:
-                        self.bot.midi_port.send(mido.Message('note_off', note=n, velocity=0))
+                    self.bot._midi_note_off(note)
                     time.sleep(0.05)
-            except Exception as e:
-                logger.error(f"MIDI test error: {e}")
+            except Exception as exc:
+                logger.error("MIDI test error: %s", exc)
+
         threading.Thread(target=go, daemon=True).start()
 
     def gui_update_client(self, automatic=False):
@@ -9480,6 +8581,7 @@ class BotGUI(QtWidgets.QWidget):
 
 def _run_packaged_self_test(report_path=None):
     """Check that the frozen application contains the runtime modules it needs."""
+    keyboard_backend = PynputKeyboardBackend()
     checks = {
         "frozen_runtime": IS_PACKAGED_EXECUTABLE,
         "bundle_directory": bool(
@@ -9498,8 +8600,11 @@ def _run_packaged_self_test(report_path=None):
         "audio_stack": HAS_AUDIO,
         "midi_export": HAS_MIDI,
         "midi_output": HAS_MIDI_OUT,
-        "windows_api": win32gui is not None and win32con is not None,
-        "keyboard_input": Controller is not None and Key is not None and Listener is not None,
+        "windows_api": WINDOWS_BACKEND.available,
+        "keyboard_input": (
+            keyboard_backend.controller_available
+            and keyboard_backend.listener_available
+        ),
         "modular_core": (
             callable(parse_timed_note_text)
             and callable(recording_events_to_midi_notes)
@@ -9537,37 +8642,42 @@ def _run_packaged_self_test(report_path=None):
     return 1
 
 
-if __name__ == "__main__":
-    if "--version" in sys.argv[1:]:
+def main(argv=None):
+    """Run the desktop application or one of its packaged command modes."""
+    global _current_theme_key
+
+    arguments = list(sys.argv[1:] if argv is None else argv)
+    if "--version" in arguments:
         if sys.stdout is not None:
             sys.stdout.write(f"AstraKeys v{CURRENT_VERSION}\n")
-        raise SystemExit(0)
+        return 0
 
-    if "--self-test" in sys.argv[1:]:
+    _initialize_application_environment()
+
+    if "--self-test" in arguments:
         report_path = None
-        if "--self-test-report" in sys.argv[1:]:
-            report_index = sys.argv.index("--self-test-report")
-            if report_index + 1 >= len(sys.argv):
+        if "--self-test-report" in arguments:
+            report_index = arguments.index("--self-test-report")
+            if report_index + 1 >= len(arguments):
                 raise SystemExit("--self-test-report requires a file path")
-            report_path = sys.argv[report_index + 1]
-        raise SystemExit(_run_packaged_self_test(report_path))
+            report_path = arguments[report_index + 1]
+        return _run_packaged_self_test(report_path)
 
     # Пустой плейлист по умолчанию — никаких демок, Play на пустой песне ничего не делает.
     default_playlist = []
 
     try:
-        if os.path.exists(SETTINGS_FILE):
-            with open(SETTINGS_FILE, encoding='utf-8') as f:
-                _t = json.load(f).get('theme', 'gold')
-            if _t in THEMES:
-                _current_theme_key = _t
+        _t = get_settings_store(SETTINGS_FILE).load().get('theme', 'gold')
+        if _t in THEMES:
+            _current_theme_key = _t
     except Exception:
         pass
 
     bot = RobloxPianoBot(default_playlist)
     threading.Thread(target=bot.play_song, daemon=True).start()
 
-    app = QtWidgets.QApplication(sys.argv)
+    qt_arguments = [sys.argv[0], *arguments]
+    app = QtWidgets.QApplication(qt_arguments)
     app.setStyle("Fusion")
     app.setFont(QtGui.QFont("Segoe UI", 9))
     apply_theme(app)
@@ -9575,5 +8685,9 @@ if __name__ == "__main__":
     gui = BotGUI(bot)
     gui.show()
     logger.info("Application started")
-    sys.exit(app.exec())
+    return app.exec()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
 

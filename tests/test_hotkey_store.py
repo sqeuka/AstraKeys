@@ -1,0 +1,74 @@
+from __future__ import annotations
+
+import json
+
+from astrakeys_platform.hotkeys import HotkeyStore
+
+DEFAULTS = {
+    "toggle_play": "f1",
+    "restart": "f2",
+    "next_song": "f8",
+}
+
+
+def test_missing_hotkey_file_returns_a_fresh_copy_of_defaults(tmp_path):
+    store = HotkeyStore(tmp_path / "hotkeys.json", DEFAULTS)
+
+    first = store.load()
+    first["toggle_play"] = "ctrl+p"
+
+    assert store.load() == DEFAULTS
+    assert first is not store.load()
+
+
+def test_load_overrides_supported_keys_and_ignores_unknown_names(tmp_path):
+    path = tmp_path / "hotkeys.json"
+    path.write_text(
+        json.dumps(
+            {
+                "toggle_play": "ctrl+p",
+                "restart": "ctrl+r",
+                "unknown_action": "f12",
+            }
+        ),
+        encoding="utf-8",
+    )
+    store = HotkeyStore(path, DEFAULTS)
+
+    assert store.load() == {
+        "toggle_play": "ctrl+p",
+        "restart": "ctrl+r",
+        "next_song": "f8",
+    }
+
+
+def test_invalid_or_non_object_json_falls_back_to_defaults(tmp_path):
+    path = tmp_path / "hotkeys.json"
+    store = HotkeyStore(path, DEFAULTS)
+
+    path.write_text("{ broken", encoding="utf-8")
+    assert store.load() == DEFAULTS
+
+    path.write_text('["not", "an", "object"]', encoding="utf-8")
+    assert store.load() == DEFAULTS
+
+
+def test_save_round_trips_the_existing_shortcut_mapping_schema(tmp_path):
+    path = tmp_path / "hotkeys.json"
+    store = HotkeyStore(path, DEFAULTS)
+    shortcuts = {"toggle_play": "ctrl+p", "restart": "ctrl+r"}
+
+    assert store.save(shortcuts)
+    assert json.loads(path.read_text(encoding="utf-8")) == shortcuts
+    assert not list(tmp_path.glob("*.tmp"))
+
+
+def test_save_rejects_non_mapping_values(tmp_path):
+    store = HotkeyStore(tmp_path / "hotkeys.json", DEFAULTS)
+
+    try:
+        store.save([("toggle_play", "ctrl+p")])
+    except TypeError:
+        pass
+    else:
+        raise AssertionError("non-mapping hotkey settings must be rejected")

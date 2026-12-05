@@ -8,10 +8,31 @@ on:
 
 jobs:
   test:
-    runs-on: windows-latest
+    name: Tests (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - windows-latest
+          - ubuntu-24.04
+          - macos-15
+    runs-on: ${{ matrix.os }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+
+      - name: Install Linux system dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libasound2-dev \
+            libportaudio2 \
+            libgl1 \
+            libegl1 \
+            libxkbcommon-x11-0 \
+            libxcb-cursor0 \
+            xvfb
 
       - name: Set up Python
         uses: actions/setup-python@v7
@@ -22,23 +43,23 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements-dev.txt
-        shell: cmd
 
       - name: Verify README metadata
         run: python scripts/update_readme.py --check
-        shell: cmd
 
       - name: Compile Python sources
-        run: python -m compileall -q AstraKeys.py astrakeys_converter.py astrakeys_core scripts tests
-        shell: cmd
+        run: python -m compileall -q AstraKeys.py astrakeys_converter.py astrakeys_core astrakeys_platform astrakeys_ui scripts tests
 
       - name: Lint reusable core and release tools
-        run: ruff check astrakeys_core astrakeys_converter.py scripts tests
-        shell: cmd
+        run: ruff check astrakeys_core astrakeys_platform astrakeys_ui astrakeys_converter.py scripts tests
+
+      - name: Run tests on Linux with a virtual display
+        if: runner.os == 'Linux'
+        run: xvfb-run -a pytest -q
 
       - name: Run tests
+        if: runner.os != 'Linux'
         run: pytest -q
-        shell: cmd
 
 
   package-windows:
