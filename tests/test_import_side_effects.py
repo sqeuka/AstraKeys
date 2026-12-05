@@ -4,10 +4,10 @@ import json
 import os
 import subprocess
 import sys
-from pathlib import Path
+import pathlib
 
 
-REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
+REPOSITORY_ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 
 def _isolated_environment(tmp_path):
@@ -48,8 +48,8 @@ root_handlers = logging.getLogger().handlers
 print(json.dumps({
     "data_dir": AstraKeys.APP_DATA_DIR,
     "log_file": AstraKeys.LOG_FILE,
-    "data_exists": Path(AstraKeys.APP_DATA_DIR).exists(),
-    "log_exists": Path(AstraKeys.LOG_FILE).exists(),
+    "data_exists": pathlib.Path(AstraKeys.APP_DATA_DIR).exists(),
+    "log_exists": pathlib.Path(AstraKeys.LOG_FILE).exists(),
     "file_handlers": sum(
         isinstance(handler, logging.FileHandler) for handler in root_handlers
     ),
@@ -66,8 +66,8 @@ print(json.dumps({
     )
     state = json.loads(completed.stdout.strip().splitlines()[-1])
 
-    assert Path(state["data_dir"]) == expected_data_dir
-    assert Path(state["log_file"]) == expected_data_dir / "astrakeys.log"
+    assert pathlib.Path(state["data_dir"]) == expected_data_dir
+    assert pathlib.Path(state["log_file"]) == expected_data_dir / "astrakeys.log"
     assert state["data_exists"] is False
     assert state["log_exists"] is False
     assert state["file_handlers"] == 0
