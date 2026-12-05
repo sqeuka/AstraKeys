@@ -89,6 +89,7 @@ def test_song_profile_dialog_removes_disabled_and_deleted_profiles():
     bot.song_profiles["Example"] = {"mode": 2, "bpm": 150, "speed": 1.2}
     saved = []
     dialog = _create_dialog(bot, saved)
+    dialog.use_chk.setChecked(False)
 
     dialog._save()
     assert "Example" not in bot.song_profiles
