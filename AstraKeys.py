@@ -129,6 +129,7 @@ from astrakeys_platform.local_state import (
     PlaybackHistoryStore,
     SongProfileStore,
 )
+from astrakeys_platform.backups import PlaylistBackupStore
 from astrakeys_core.recording_session import RecordingSession
 from astrakeys_platform.keyboard import KeyboardBackend, PynputKeyboardBackend
 from astrakeys_platform.midi import MidiOutputService
@@ -1505,22 +1506,8 @@ def save_draft(text):
 
 # ─── PLAYLIST BACKUPS ───
 def backup_playlist():
-    try:
-        if not os.path.exists(PLAYLIST_FILE):
-            return
-        os.makedirs(BACKUP_DIR, exist_ok=True)
-        ts = datetime.now().strftime("%Y%m%d_%H%M%S")
-        dst = os.path.join(BACKUP_DIR, f"playlist_{ts}.json")
-        shutil.copy2(PLAYLIST_FILE, dst)
-        files = sorted(os.listdir(BACKUP_DIR))
-        files = [f for f in files if f.startswith("playlist_")]
-        for f in files[:-20]:
-            try:
-                os.remove(os.path.join(BACKUP_DIR, f))
-            except Exception:
-                pass
-    except Exception as e:
-        logger.error(f"backup_playlist: {e}")
+    """Compatibility facade for playlist backup and rotation."""
+    PlaylistBackupStore(BACKUP_DIR).backup(PLAYLIST_FILE)
 
 
 # ─── HISTORY ───
