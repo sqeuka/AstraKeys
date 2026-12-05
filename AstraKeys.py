@@ -121,6 +121,7 @@ from astrakeys_core.shared_catalog import (
 )
 from astrakeys_core.build_config import BUILD_FLAVOR as _BUILD_FLAVOR
 from astrakeys_platform.paths import AppPaths
+from astrakeys_platform.settings import get_settings_store
 from astrakeys_core.recording_session import RecordingSession
 from astrakeys_platform.keyboard import KeyboardBackend, PynputKeyboardBackend
 from astrakeys_platform.midi import MidiOutputService
@@ -1223,13 +1224,12 @@ LANG_LABELS = {'ru': 'Русский', 'en': 'English'}
 class Translator:
     def __init__(self):
         self.lang = 'ru'
+        self.settings_store = get_settings_store(SETTINGS_FILE)
         self.load()
 
     def load(self):
         try:
-            if os.path.exists(SETTINGS_FILE):
-                with open(SETTINGS_FILE, 'r', encoding='utf-8') as f:
-                    self.lang = json.load(f).get('lang', 'ru')
+            self.lang = self.settings_store.load().get('lang', 'ru')
         except Exception:
             pass
         if self.lang not in SUPPORTED_LANGS:
@@ -1237,15 +1237,7 @@ class Translator:
 
     def save(self):
         try:
-            s = {}
-            if os.path.exists(SETTINGS_FILE):
-                try:
-                    with open(SETTINGS_FILE, 'r', encoding='utf-8') as f:
-                        s = json.load(f)
-                except Exception:
-                    s = {}
-            s['lang'] = self.lang
-            atomic_write_json(SETTINGS_FILE, s)
+            self.settings_store.update({'lang': self.lang})
         except Exception as e:
             logger.error(f"save lang: {e}")
 
@@ -2421,6 +2413,7 @@ class RobloxPianoBot(QtCore.QObject):
         midi_service: MidiOutputService | None = None,
     ):
         super().__init__()
+        self.settings_store = get_settings_store(SETTINGS_FILE)
         self.keyboard_backend = keyboard_backend or PynputKeyboardBackend()
         self.keyboard = self.keyboard_backend.controller
         self.lock = threading.Lock()
@@ -2537,65 +2530,68 @@ class RobloxPianoBot(QtCore.QObject):
 
     def load_app_settings(self):
         try:
-            if os.path.exists(SETTINGS_FILE):
-                with open(SETTINGS_FILE, "r", encoding="utf-8") as f:
-                    s = json.load(f)
-                self.mode = int(s.get("mode", 1))
-                self.min_note_delay = int(s.get("min_delay", 0))
-                self.max_note_delay = int(s.get("max_delay", 10))
-                self.game_mistakes_enabled = _to_bool(
-                    s.get("game_mistakes_enabled"), False
+            settings = self.settings_store.load()
+            if not settings:
+                return
+            self.mode = int(settings.get("mode", 1))
+            self.min_note_delay = int(settings.get("min_delay", 0))
+            self.max_note_delay = int(settings.get("max_delay", 10))
+            self.game_mistakes_enabled = _to_bool(
+                settings.get("game_mistakes_enabled"), False
+            )
+            try:
+                self.game_mistake_percent = int(
+                    settings.get("game_mistake_percent", 0)
                 )
-                try:
-                    self.game_mistake_percent = int(
-                        s.get("game_mistake_percent", 0)
-                    )
-                except (TypeError, ValueError):
-                    self.game_mistake_percent = 0
-                self.game_mistake_percent = max(
-                    0, min(100, self.game_mistake_percent)
-                )
-                self.check_updates_on_start = _to_bool(s.get("check_updates_on_start"), False)
-                self.midi_out_enabled = _to_bool(s.get("midi_out_enabled"), False)
-                self.midi_port_name = s.get("midi_port_name", "")
-                self.audio_enabled = _to_bool(s.get("audio_enabled"), False) and HAS_AUDIO
-                self.audio_volume = float(s.get("audio_volume", 0.7))
-                self.auto_play_no_pedal = _to_bool(s.get("auto_play_no_pedal"), default=True)
-                self.initial_transpose = 0
-                self.bpm = normalize_bpm(s.get("bpm", 120))
-                self.speed = float(s.get("speed", 1.0))
-                if self.audio_player:
-                    self.audio_player.set_volume(self.audio_volume)
+            except (TypeError, ValueError):
+                self.game_mistake_percent = 0
+            self.game_mistake_percent = max(
+                0, min(100, self.game_mistake_percent)
+            )
+            self.check_updates_on_start = _to_bool(
+                settings.get("check_updates_on_start"), False
+            )
+            self.midi_out_enabled = _to_bool(
+                settings.get("midi_out_enabled"), False
+            )
+            self.midi_port_name = settings.get("midi_port_name", "")
+            self.audio_enabled = (
+                _to_bool(settings.get("audio_enabled"), False) and HAS_AUDIO
+            )
+            self.audio_volume = float(settings.get("audio_volume", 0.7))
+            self.auto_play_no_pedal = _to_bool(
+                settings.get("auto_play_no_pedal"), default=True
+            )
+            self.initial_transpose = 0
+            self.bpm = normalize_bpm(settings.get("bpm", 120))
+            self.speed = float(settings.get("speed", 1.0))
+            if self.audio_player:
+                self.audio_player.set_volume(self.audio_volume)
         except Exception as e:
             logger.error(f"Load app settings error: {e}")
 
     def save_app_settings(self):
         try:
-            s = {}
-            if os.path.exists(SETTINGS_FILE):
-                try:
-                    with open(SETTINGS_FILE, "r", encoding="utf-8") as f:
-                        s = json.load(f)
-                except Exception:
-                    s = {}
-            s.update({
-                "mode": self.mode, "min_delay": self.min_note_delay,
-                "max_delay": self.max_note_delay,
-                "game_mistakes_enabled": bool(self.game_mistakes_enabled),
-                "game_mistake_percent": self.game_mistake_percent,
-                "lang": tr_obj.lang, "theme": _current_theme_key,
-                "check_updates_on_start": bool(self.check_updates_on_start),
-                "midi_out_enabled": bool(self.midi_out_enabled),
-                "midi_port_name": self.midi_port_name,
-                "audio_enabled": bool(self.audio_enabled),
-                "audio_volume": self.audio_volume,
-                "auto_play_no_pedal": bool(self.auto_play_no_pedal),
-                "bpm": self.bpm,
-                "speed": self.speed,
-            })
-            s.pop("initial_transpose", None)
-            s.pop("auto_hold_ms", None)
-            atomic_write_json(SETTINGS_FILE, s)
+            self.settings_store.update(
+                {
+                    "mode": self.mode,
+                    "min_delay": self.min_note_delay,
+                    "max_delay": self.max_note_delay,
+                    "game_mistakes_enabled": bool(self.game_mistakes_enabled),
+                    "game_mistake_percent": self.game_mistake_percent,
+                    "lang": tr_obj.lang,
+                    "theme": _current_theme_key,
+                    "check_updates_on_start": bool(self.check_updates_on_start),
+                    "midi_out_enabled": bool(self.midi_out_enabled),
+                    "midi_port_name": self.midi_port_name,
+                    "audio_enabled": bool(self.audio_enabled),
+                    "audio_volume": self.audio_volume,
+                    "auto_play_no_pedal": bool(self.auto_play_no_pedal),
+                    "bpm": self.bpm,
+                    "speed": self.speed,
+                },
+                remove=("initial_transpose", "auto_hold_ms"),
+            )
         except Exception as e:
             logger.error(f"Save app settings error: {e}")
 
@@ -8996,11 +8992,9 @@ if __name__ == "__main__":
     default_playlist = []
 
     try:
-        if os.path.exists(SETTINGS_FILE):
-            with open(SETTINGS_FILE, encoding='utf-8') as f:
-                _t = json.load(f).get('theme', 'gold')
-            if _t in THEMES:
-                _current_theme_key = _t
+        _t = get_settings_store(SETTINGS_FILE).load().get('theme', 'gold')
+        if _t in THEMES:
+            _current_theme_key = _t
     except Exception:
         pass
 
