@@ -134,7 +134,11 @@ def test_physical_key_backend_maps_keys_and_detects_pressed_state():
 
     assert backend.available
     assert backend.any_pressed({"-", "a"}) is True
-    assert set(user32.calls) == {0xBD, ord("A")}
+    # The backend intentionally stops polling after the first pressed key.
+    # Assert the complete mapping separately from the short-circuit call list.
+    assert backend._cached_vk == {"-": 0xBD, "a": ord("A")}
+    assert user32.calls
+    assert set(user32.calls).issubset({0xBD, ord("A")})
 
 
 def test_physical_key_backend_returns_false_when_no_configured_key_is_down():
