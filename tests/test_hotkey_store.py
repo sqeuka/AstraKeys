@@ -4,7 +4,6 @@ import json
 
 from astrakeys_platform.hotkeys import HotkeyStore
 
-
 DEFAULTS = {
     "toggle_play": "f1",
     "restart": "f2",
