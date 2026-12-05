@@ -123,6 +123,7 @@ from astrakeys_core.build_config import BUILD_FLAVOR as _BUILD_FLAVOR
 from astrakeys_platform.paths import AppPaths
 from astrakeys_platform.settings import get_settings_store
 from astrakeys_platform.playlist_store import PlaylistStore
+from astrakeys_platform.hotkeys import HotkeyStore
 from astrakeys_core.recording_session import RecordingSession
 from astrakeys_platform.keyboard import KeyboardBackend, PynputKeyboardBackend
 from astrakeys_platform.midi import MidiOutputService
@@ -293,25 +294,13 @@ DEFAULT_HOTKEYS = {
 
 
 def load_hotkeys():
-    hk = dict(DEFAULT_HOTKEYS)
-    try:
-        if os.path.exists(HOTKEYS_FILE):
-            with open(HOTKEYS_FILE, "r", encoding="utf-8") as f:
-                data = json.load(f)
-            for k, v in data.items():
-                if k in hk:
-                    hk[k] = v
-    except Exception as e:
-        logger.error(f"load_hotkeys: {e}")
-    return hk
+    """Compatibility facade for the extracted hotkey persistence service."""
+    return HotkeyStore(HOTKEYS_FILE, DEFAULT_HOTKEYS).load()
 
 
 def save_hotkeys(hk):
-    try:
-        with open(HOTKEYS_FILE, "w", encoding="utf-8") as f:
-            json.dump(hk, f, indent=2, ensure_ascii=False)
-    except Exception as e:
-        logger.error(f"save_hotkeys: {e}")
+    """Compatibility facade for the extracted hotkey persistence service."""
+    HotkeyStore(HOTKEYS_FILE, DEFAULT_HOTKEYS).save(hk)
 
 
 # ═══════════════════════════════════════════════════════════════════
