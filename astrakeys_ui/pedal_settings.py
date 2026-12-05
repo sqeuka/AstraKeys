@@ -95,7 +95,7 @@ class PedalSettingsDialog(QtWidgets.QDialog):
     def _save(self) -> bool:
         try:
             return bool(self._save_callback(self.bot.pedal_keys))
-        except Exception:
+        except (OSError, TypeError, ValueError):
             return False
 
     def accept(self) -> None:

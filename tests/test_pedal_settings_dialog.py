@@ -4,7 +4,6 @@ from PyQt6 import QtCore, QtWidgets
 
 from astrakeys_ui.pedal_settings import PedalSettingsDialog
 
-
 DEFAULTS = {"-", "=", "[", "]"}
 
 

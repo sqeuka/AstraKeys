@@ -6,7 +6,6 @@ import pytest
 
 from astrakeys_platform.pedal import PedalStore
 
-
 DEFAULTS = {"-", "=", "[", "]"}
 
 
