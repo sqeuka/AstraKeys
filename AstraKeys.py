@@ -130,6 +130,7 @@ from astrakeys_platform.local_state import (
     SongProfileStore,
 )
 from astrakeys_platform.backups import PlaylistBackupStore
+from astrakeys_platform.pedal import PedalStore
 from astrakeys_core.recording_session import RecordingSession
 from astrakeys_platform.keyboard import KeyboardBackend, PynputKeyboardBackend
 from astrakeys_platform.midi import MidiOutputService
