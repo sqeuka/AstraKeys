@@ -2,11 +2,11 @@ from __future__ import annotations
 
 import json
 import os
-import pathlib
+from pathlib import Path
 import subprocess
 import sys
 
-REPOSITORY_ROOT = pathlib.Path(__file__).resolve().parents[1]
+REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 
 
 def _isolated_environment(tmp_path):
@@ -65,8 +65,8 @@ print(json.dumps({
     )
     state = json.loads(completed.stdout.strip().splitlines()[-1])
 
-    assert pathlib.Path(state["data_dir"]) == expected_data_dir
-    assert pathlib.Path(state["log_file"]) == expected_data_dir / "astrakeys.log"
+    assert Path(state["data_dir"]) == expected_data_dir
+    assert Path(state["log_file"]) == expected_data_dir / "astrakeys.log"
     assert state["data_exists"] is False
     assert state["log_exists"] is False
     assert state["file_handlers"] == 0
