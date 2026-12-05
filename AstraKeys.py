@@ -122,6 +122,7 @@ from astrakeys_core.shared_catalog import (
 from astrakeys_core.build_config import BUILD_FLAVOR as _BUILD_FLAVOR
 from astrakeys_platform.paths import AppPaths
 from astrakeys_platform.settings import get_settings_store
+from astrakeys_platform.playlist_store import PlaylistStore
 from astrakeys_core.recording_session import RecordingSession
 from astrakeys_platform.keyboard import KeyboardBackend, PynputKeyboardBackend
 from astrakeys_platform.midi import MidiOutputService
@@ -6528,6 +6529,7 @@ class BotGUI(QtWidgets.QWidget):
     def __init__(self, bot):
         super().__init__()
         self.bot = bot
+        self.playlist_store = PlaylistStore(PLAYLIST_FILE)
         self.shared_catalog = []
         self.bundled_shared_catalog = []
         self.online_shared_catalog = []
@@ -7913,18 +7915,8 @@ class BotGUI(QtWidgets.QWidget):
                 self._save_playlist_silent()
 
     def _save_playlist_silent(self):
-        try:
-            backup_playlist()
-            data = [{"name": n, "content": c} for n, c in self.bot.playlist]
-            temporary = PLAYLIST_FILE + ".tmp"
-            with open(temporary, 'w', encoding='utf-8') as f:
-                json.dump(data, f, ensure_ascii=False, indent=2)
-                f.write("\n")
-            os.replace(temporary, PLAYLIST_FILE)
-            return True
-        except Exception as e:
-            logger.error(f"save playlist: {e}")
-            return False
+        backup_playlist()
+        return self.playlist_store.save(self.bot.playlist)
 
     def save_playlist(self):
         try:
@@ -8212,14 +8204,12 @@ class BotGUI(QtWidgets.QWidget):
 
     def load_playlist(self):
         try:
-            if os.path.exists(PLAYLIST_FILE):
-                with open(PLAYLIST_FILE, 'r', encoding='utf-8') as f:
-                    data = json.load(f)
+            data = self.playlist_store.load()
+            if data is not None:
                 self.bot.playlist = [
                     (str(d.get('name') or 'Song').strip() or 'Song',
                         self.bot.sanitize_song(d.get('content') or d.get('song', '')))
                     for d in data
-                    if isinstance(d, dict)
                 ]
             self._load_bundled_catalog()
             self.bot.song_index = 0
