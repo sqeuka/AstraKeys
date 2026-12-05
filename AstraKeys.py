@@ -139,6 +139,7 @@ from astrakeys_platform.windows import WindowsKeyStateBackend, WindowsWindowBack
 from astrakeys_ui.hotkey_settings import HotkeySettingsDialog as _HotkeySettingsDialog
 from astrakeys_ui.play_history import PlayHistoryDialog as _PlayHistoryDialog
 from astrakeys_ui.custom_theme import CustomThemeDialog as _CustomThemeDialog
+from astrakeys_ui.pedal_settings import PedalSettingsDialog as _PedalSettingsDialog
 
 WINDOWS_BACKEND = WindowsWindowBackend()
 from astrakeys_core.update_manager import (
@@ -2024,68 +2025,18 @@ class NoteOverlayWindow(QtWidgets.QWidget):
 #                        PEDAL DIALOG
 # ═══════════════════════════════════════════════════════════════════
 
-class PedalSettingsDialog(QtWidgets.QDialog):
+class PedalSettingsDialog(_PedalSettingsDialog):
+    """Compatibility wrapper injecting AstraKeys defaults and pedal storage."""
+
     def __init__(self, bot, parent=None):
-        super().__init__(parent)
-        self.bot = bot
-        self.setWindowTitle(tr('pedal.title'))
-        self.setMinimumSize(320, 420)
-        v = QtWidgets.QVBoxLayout(self)
-        self.list = QtWidgets.QListWidget()
-        for k in sorted(self.bot.pedal_keys):
-            self.list.addItem(k)
-        v.addWidget(self.list)
-        row = QtWidgets.QHBoxLayout()
-        self.inp = QtWidgets.QLineEdit()
-        self.inp.setMaxLength(1)
-        self.inp.setPlaceholderText(tr('pedal.placeholder'))
-        row.addWidget(self.inp)
-        add = HoverButton(tr('pedal.add'))
-        add.setProperty("role", "primary")
-        add.clicked.connect(self._add)
-        row.addWidget(add)
-        v.addLayout(row)
-        row2 = QtWidgets.QHBoxLayout()
-        rem = HoverButton(tr('pedal.remove')); rem.clicked.connect(self._rem)
-        row2.addWidget(rem)
-        rst = HoverButton(tr('pedal.reset')); rst.clicked.connect(self._reset)
-        row2.addWidget(rst)
-        v.addLayout(row2)
-        bb = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.StandardButton.Ok |
-                                            QtWidgets.QDialogButtonBox.StandardButton.Cancel)
-        bb.button(QtWidgets.QDialogButtonBox.StandardButton.Ok).setText(tr('ui.ok'))
-        bb.button(QtWidgets.QDialogButtonBox.StandardButton.Cancel).setText(tr('ui.cancel'))
-        bb.accepted.connect(self.accept)
-        bb.rejected.connect(self.reject)
-        v.addWidget(bb)
-
-    def _add(self):
-        c = self.inp.text().strip()
-        if c and len(c) == 1 and c not in self.bot.pedal_keys:
-            self.bot.pedal_keys.add(c); self.list.addItem(c)
-            self.inp.clear(); self._save()
-
-    def _rem(self):
-        r = self.list.currentRow()
-        if r >= 0:
-            k = self.list.takeItem(r).text()
-            self.bot.pedal_keys.discard(k); self._save()
-
-    def _reset(self):
-        self.bot.pedal_keys = set(DEFAULT_PEDAL_KEYS)
-        self.list.clear()
-        for k in sorted(self.bot.pedal_keys):
-            self.list.addItem(k)
-        self._save()
-
-    def _save(self):
-        try:
-            json.dump(list(self.bot.pedal_keys), open(PEDAL_FILE, "w", encoding="utf-8"))
-        except Exception:
-            pass
-
-    def accept(self):
-        self._save(); super().accept()
+        super().__init__(
+            bot,
+            translate=tr,
+            button_factory=HoverButton,
+            default_keys=DEFAULT_PEDAL_KEYS,
+            save_callback=bot.pedal_store.save,
+            parent=parent,
+        )
 
 
 # ═══════════════════════════════════════════════════════════════════
@@ -2292,6 +2243,7 @@ class RobloxPianoBot(QtCore.QObject):
         self.audio_volume = 0.7
         self.auto_play_no_pedal = True
         self.pedal_keys = set(DEFAULT_PEDAL_KEYS)
+        self.pedal_store = PedalStore(PEDAL_FILE, DEFAULT_PEDAL_KEYS)
 
         # Ctrl-маркер '~'
         self._ctrl_pending = False
@@ -2409,14 +2361,7 @@ class RobloxPianoBot(QtCore.QObject):
             logger.error(f"Save app settings error: {e}")
 
     def load_pedal_settings(self):
-        try:
-            if os.path.exists(PEDAL_FILE):
-                with open(PEDAL_FILE, "r", encoding="utf-8") as f:
-                    data = json.load(f)
-                if data:
-                    self.pedal_keys = set(data)
-        except Exception as e:
-            logger.error(f"Load pedal settings error: {e}")
+        self.pedal_keys = self.pedal_store.load()
 
     @property
     def recordings_index(self):
