@@ -205,11 +205,38 @@ APP_DIR = os.path.dirname(APP_EXECUTABLE_PATH)
 # Resolve the application filesystem layout once. AppPaths itself is side-effect
 # free; this module preserves legacy startup behaviour by explicitly creating
 # the user-data directory and migrating pre-1.3.2 files here.
+# Path resolution is safe during import; filesystem setup is performed by main().
 APP_PATHS = AppPaths.resolve(
     APP_DIR,
     source_dir=os.path.dirname(os.path.abspath(__file__)),
-).ensure_data_dir()
-APP_DATA_DIR = str(APP_PATHS.data_dir)
+)
+
+
+def _refresh_path_constants():
+    """Refresh legacy string aliases after the data directory is finalized."""
+    global APP_DATA_DIR, LOG_FILE, PLAYLIST_FILE, BUNDLED_PLAYLIST_FILE
+    global SETTINGS_FILE, PEDAL_FILE, RECORDINGS_INDEX, OVERLAY_FILE
+    global WINDOW_FILE, DRAFT_FILE, HOTKEYS_FILE, HISTORY_FILE
+    global SONG_PROFILES_FILE, RECORDINGS_DIR, BACKUP_DIR
+
+    APP_DATA_DIR = str(APP_PATHS.data_dir)
+    LOG_FILE = str(APP_PATHS.log_file)
+    PLAYLIST_FILE = str(APP_PATHS.playlist_file)
+    BUNDLED_PLAYLIST_FILE = str(APP_PATHS.bundled_playlist_file)
+    SETTINGS_FILE = str(APP_PATHS.settings_file)
+    PEDAL_FILE = str(APP_PATHS.pedal_file)
+    RECORDINGS_INDEX = str(APP_PATHS.recordings_index_file)
+    OVERLAY_FILE = str(APP_PATHS.overlay_file)
+    WINDOW_FILE = str(APP_PATHS.window_file)
+    DRAFT_FILE = str(APP_PATHS.draft_file)
+    HOTKEYS_FILE = str(APP_PATHS.hotkeys_file)
+    HISTORY_FILE = str(APP_PATHS.history_file)
+    SONG_PROFILES_FILE = str(APP_PATHS.song_profiles_file)
+    RECORDINGS_DIR = str(APP_PATHS.recordings_dir)
+    BACKUP_DIR = str(APP_PATHS.backup_dir)
+
+
+_refresh_path_constants()
 
 
 def _migrate_legacy_data():
@@ -217,33 +244,31 @@ def _migrate_legacy_data():
     APP_PATHS.migrate_legacy_data()
 
 
-_migrate_legacy_data()
-
-LOG_FILE = str(APP_PATHS.log_file)
-PLAYLIST_FILE = str(APP_PATHS.playlist_file)
-BUNDLED_PLAYLIST_FILE = str(APP_PATHS.bundled_playlist_file)
-SETTINGS_FILE = str(APP_PATHS.settings_file)
-PEDAL_FILE = str(APP_PATHS.pedal_file)
-RECORDINGS_INDEX = str(APP_PATHS.recordings_index_file)
-OVERLAY_FILE = str(APP_PATHS.overlay_file)
-WINDOW_FILE = str(APP_PATHS.window_file)
-DRAFT_FILE = str(APP_PATHS.draft_file)
-HOTKEYS_FILE = str(APP_PATHS.hotkeys_file)
-HISTORY_FILE = str(APP_PATHS.history_file)
-SONG_PROFILES_FILE = str(APP_PATHS.song_profiles_file)
-RECORDINGS_DIR = str(APP_PATHS.recordings_dir)
-BACKUP_DIR = str(APP_PATHS.backup_dir)
-
-logging.basicConfig(
-    level=logging.INFO,
-    format='%(asctime)s - %(levelname)s - %(message)s',
-    handlers=[
-        logging.FileHandler(LOG_FILE, encoding='utf-8'),
-        logging.StreamHandler(sys.stdout),
-    ],
-)
 logger = logging.getLogger("AstraKeys")
-logger.info(f"Starting AstraKeys v{CURRENT_VERSION}")
+
+
+def _initialize_application_environment():
+    """Create the user profile, migrate legacy data and configure application logs."""
+    global APP_PATHS
+
+    APP_PATHS = APP_PATHS.ensure_data_dir()
+    _refresh_path_constants()
+    _migrate_legacy_data()
+
+    logging.basicConfig(
+        level=logging.INFO,
+        format='%(asctime)s - %(levelname)s - %(message)s',
+        handlers=[
+            logging.FileHandler(LOG_FILE, encoding='utf-8'),
+            logging.StreamHandler(sys.stdout),
+        ],
+    )
+    logger.info("Starting AstraKeys v%s", CURRENT_VERSION)
+
+    # Translator is constructed during import with the side-effect-free path.
+    # Reload after migration (and after a possible fallback-path change).
+    tr_obj.settings_store = get_settings_store(SETTINGS_FILE)
+    tr_obj.load()
 
 
 # ═══════════════════════════════════════════════════════════════════
@@ -8963,20 +8988,26 @@ def _run_packaged_self_test(report_path=None):
     return 1
 
 
-if __name__ == "__main__":
-    if "--version" in sys.argv[1:]:
+def main(argv=None):
+    """Run the desktop application or one of its packaged command modes."""
+    global _current_theme_key
+
+    arguments = list(sys.argv[1:] if argv is None else argv)
+    if "--version" in arguments:
         if sys.stdout is not None:
             sys.stdout.write(f"AstraKeys v{CURRENT_VERSION}\n")
-        raise SystemExit(0)
+        return 0
 
-    if "--self-test" in sys.argv[1:]:
+    _initialize_application_environment()
+
+    if "--self-test" in arguments:
         report_path = None
-        if "--self-test-report" in sys.argv[1:]:
-            report_index = sys.argv.index("--self-test-report")
-            if report_index + 1 >= len(sys.argv):
+        if "--self-test-report" in arguments:
+            report_index = arguments.index("--self-test-report")
+            if report_index + 1 >= len(arguments):
                 raise SystemExit("--self-test-report requires a file path")
-            report_path = sys.argv[report_index + 1]
-        raise SystemExit(_run_packaged_self_test(report_path))
+            report_path = arguments[report_index + 1]
+        return _run_packaged_self_test(report_path)
 
     # Пустой плейлист по умолчанию — никаких демок, Play на пустой песне ничего не делает.
     default_playlist = []
@@ -8991,7 +9022,8 @@ if __name__ == "__main__":
     bot = RobloxPianoBot(default_playlist)
     threading.Thread(target=bot.play_song, daemon=True).start()
 
-    app = QtWidgets.QApplication(sys.argv)
+    qt_arguments = [sys.argv[0], *arguments]
+    app = QtWidgets.QApplication(qt_arguments)
     app.setStyle("Fusion")
     app.setFont(QtGui.QFont("Segoe UI", 9))
     apply_theme(app)
@@ -8999,5 +9031,9 @@ if __name__ == "__main__":
     gui = BotGUI(bot)
     gui.show()
     logger.info("Application started")
-    sys.exit(app.exec())
+    return app.exec()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
 
