@@ -137,6 +137,7 @@ from astrakeys_platform.recordings import RecordingIndexStore
 from astrakeys_platform.recording_files import RecordingFileStore
 from astrakeys_platform.windows import WindowsKeyStateBackend, WindowsWindowBackend
 from astrakeys_ui.hotkey_settings import HotkeySettingsDialog as _HotkeySettingsDialog
+from astrakeys_ui.play_history import PlayHistoryDialog as _PlayHistoryDialog
 
 WINDOWS_BACKEND = WindowsWindowBackend()
 from astrakeys_core.update_manager import (
@@ -2108,51 +2109,17 @@ class HotkeySettingsDialog(_HotkeySettingsDialog):
 #                     PLAY HISTORY DIALOG
 # ═══════════════════════════════════════════════════════════════════
 
-class PlayHistoryDialog(QtWidgets.QDialog):
+class PlayHistoryDialog(_PlayHistoryDialog):
+    """Compatibility wrapper injecting AstraKeys translation and persistence."""
+
     def __init__(self, bot, parent=None):
-        super().__init__(parent)
-        self.bot = bot
-        self.setWindowTitle(tr('history.title'))
-        self.setMinimumSize(560, 480)
-        v = QtWidgets.QVBoxLayout(self)
-        self.list = QtWidgets.QListWidget()
-        v.addWidget(self.list)
-        row = QtWidgets.QHBoxLayout()
-        clr = HoverButton(tr('history.clear'))
-        clr.setProperty("role", "danger")
-        clr.clicked.connect(self._clear)
-        row.addWidget(clr)
-        row.addStretch()
-        v.addLayout(row)
-        bb = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.StandardButton.Close)
-        bb.button(QtWidgets.QDialogButtonBox.StandardButton.Close).setText(tr('ui.close'))
-        bb.rejected.connect(self.reject)
-        v.addWidget(bb)
-        self._refresh()
-
-    def _refresh(self):
-        self.list.clear()
-        for entry in reversed(self.bot.play_history[-300:]):
-            name = entry.get("name", "?")
-            start = entry.get("start", "")
-            dur = entry.get("duration", 0)
-            try:
-                dt = datetime.fromisoformat(start)
-                ts = dt.strftime("%d.%m %H:%M")
-            except Exception:
-                ts = start
-            if dur > 0:
-                text = f"{ts} — {name}  ·  {tr('history.stopped_after')} {int(dur)}с"
-            else:
-                text = f"{ts} — {name}"
-            self.list.addItem(text)
-        if self.list.count() == 0:
-            self.list.addItem(tr('history.empty'))
-
-    def _clear(self):
-        self.bot.play_history = []
-        save_history(self.bot.play_history)
-        self._refresh()
+        super().__init__(
+            bot,
+            translate=tr,
+            button_factory=HoverButton,
+            save_callback=save_history,
+            parent=parent,
+        )
 
 
 # ═══════════════════════════════════════════════════════════════════
