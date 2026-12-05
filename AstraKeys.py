@@ -124,6 +124,11 @@ from astrakeys_platform.paths import AppPaths
 from astrakeys_platform.settings import get_settings_store
 from astrakeys_platform.playlist_store import PlaylistStore
 from astrakeys_platform.hotkeys import HotkeyStore
+from astrakeys_platform.local_state import (
+    DraftStore,
+    PlaybackHistoryStore,
+    SongProfileStore,
+)
 from astrakeys_core.recording_session import RecordingSession
 from astrakeys_platform.keyboard import KeyboardBackend, PynputKeyboardBackend
 from astrakeys_platform.midi import MidiOutputService
@@ -1489,25 +1494,13 @@ def version_tuple(v):
 
 # ─── AUTO TRANSPOSE ───
 def load_draft():
-    try:
-        if os.path.exists(DRAFT_FILE):
-            with open(DRAFT_FILE, "r", encoding="utf-8") as f:
-                return f.read()
-    except Exception:
-        pass
-    return ""
+    """Compatibility facade for the extracted draft persistence service."""
+    return DraftStore(DRAFT_FILE).load()
 
 
 def save_draft(text):
-    try:
-        if text and text.strip():
-            with open(DRAFT_FILE, "w", encoding="utf-8") as f:
-                f.write(text)
-        else:
-            if os.path.exists(DRAFT_FILE):
-                os.remove(DRAFT_FILE)
-    except Exception as e:
-        logger.error(f"save_draft: {e}")
+    """Compatibility facade for the extracted draft persistence service."""
+    DraftStore(DRAFT_FILE).save(text)
 
 
 # ─── PLAYLIST BACKUPS ───
@@ -1532,51 +1525,24 @@ def backup_playlist():
 
 # ─── HISTORY ───
 def load_history():
-    try:
-        if os.path.exists(HISTORY_FILE):
-            with open(HISTORY_FILE, "r", encoding="utf-8") as f:
-                data = json.load(f)
-                if isinstance(data, list):
-                    return data
-    except Exception:
-        pass
-    return []
+    """Compatibility facade for playback history persistence."""
+    return PlaybackHistoryStore(HISTORY_FILE).load()
 
 
 def save_history(hist):
-    try:
-        with open(HISTORY_FILE, "w", encoding="utf-8") as f:
-            json.dump(hist[-500:], f, indent=2, ensure_ascii=False)
-    except Exception as e:
-        logger.error(f"save_history: {e}")
+    """Compatibility facade for playback history persistence."""
+    PlaybackHistoryStore(HISTORY_FILE).save(hist)
 
 
 # ─── SONG PROFILES ───
 def load_profiles():
-    try:
-        if os.path.exists(SONG_PROFILES_FILE):
-            with open(SONG_PROFILES_FILE, "r", encoding="utf-8") as f:
-                profiles = json.load(f)
-            changed = False
-            if isinstance(profiles, dict):
-                for profile in profiles.values():
-                    if isinstance(profile, dict) and "transpose" in profile:
-                        profile.pop("transpose", None)
-                        changed = True
-                if changed:
-                    save_profiles(profiles)
-                return profiles
-    except Exception as exc:
-        logger.warning("Could not load song profiles: %s", exc)
-    return {}
+    """Compatibility facade for song profile persistence."""
+    return SongProfileStore(SONG_PROFILES_FILE).load()
 
 
 def save_profiles(p):
-    try:
-        with open(SONG_PROFILES_FILE, "w", encoding="utf-8") as f:
-            json.dump(p, f, indent=2, ensure_ascii=False)
-    except Exception as e:
-        logger.error(f"save_profiles: {e}")
+    """Compatibility facade for song profile persistence."""
+    SongProfileStore(SONG_PROFILES_FILE).save(p)
 
 
 # ═══════════════════════════════════════════════════════════════════
