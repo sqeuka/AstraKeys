@@ -322,3 +322,18 @@ Windows получает текущую реализацию Win32. Linux дол
 - Добавлены subprocess-тесты, проверяющие безопасный импорт и ранний выход `--version` без каталога данных и FileHandler.
 
 Это устраняет filesystem side effects при импорте, но не делает главный модуль UI-free: импорт по-прежнему загружает PyQt и прикладные зависимости. Следующий шаг — разделить Qt composition root и доменные/application модули, а затем перенести UI в отдельный package.
+
+
+## Дополнение: CI для Windows, Linux и macOS
+
+Workflow `.github/workflows/tests.yml` переведён на матрицу GitHub-hosted runners:
+
+- Windows: `windows-latest`.
+- Linux: `ubuntu-24.04`; перед тестами устанавливаются ALSA/PortAudio и Qt/X11 runtime dependencies, сами тесты запускаются в `xvfb-run`.
+- macOS: `macos-15` (Apple Silicon).
+- Python зафиксирован на 3.11.9 во всех трёх средах; README metadata, compileall, Ruff и полный pytest suite выполняются на каждой ОС.
+- Сборка и smoke test Windows EXE оставлены отдельной Windows-only задачей, чтобы тестовая матрица не смешивала платформенные проверки с Windows packaging.
+
+Проверенный commit: `02b556b48b63ffff0395daaffa0eb0ed98560a9a`. На нём все три CI runners завершились успешно: compile, Ruff и **368 тестов на каждой платформе** (Ubuntu 1.88 с, macOS 4.24 с, Windows 4.13 с).
+
+Это подтверждает переносимость текущего тестируемого слоя и зависимостей. Это не доказывает полноценную поддержку глобального клавиатурного ввода, системных разрешений, позиционирования overlay, аудиоустройств и MIDI на Linux/macOS. Для них всё ещё необходимы отдельные native adapters и ручные проверки на реальных системах.
