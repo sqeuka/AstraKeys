@@ -120,7 +120,7 @@ from astrakeys_core.shared_catalog import (
     load_shared_catalog,
 )
 from astrakeys_core.build_config import BUILD_FLAVOR as _BUILD_FLAVOR
-from astrakeys_core.paths import user_data_dir
+from astrakeys_platform.paths import AppPaths
 from astrakeys_core.recording_session import RecordingSession
 from astrakeys_platform.keyboard import KeyboardBackend, PynputKeyboardBackend
 from astrakeys_platform.midi import MidiOutputService
@@ -200,54 +200,37 @@ APP_DIR = os.path.dirname(APP_EXECUTABLE_PATH)
 # One path policy is shared by the desktop app and integrated converter.
 # Windows keeps the historical %APPDATA%/AstraKeys location; macOS and Linux
 # use their native per-user data directories.
-APP_DATA_DIR = str(user_data_dir())
-try:
-    os.makedirs(APP_DATA_DIR, exist_ok=True)
-except OSError:
-    APP_DATA_DIR = os.path.join(APP_DIR, "data")
-    os.makedirs(APP_DATA_DIR, exist_ok=True)
+# Resolve the application filesystem layout once. AppPaths itself is side-effect
+# free; this module preserves legacy startup behaviour by explicitly creating
+# the user-data directory and migrating pre-1.3.2 files here.
+APP_PATHS = AppPaths.resolve(
+    APP_DIR,
+    source_dir=os.path.dirname(os.path.abspath(__file__)),
+).ensure_data_dir()
+APP_DATA_DIR = str(APP_PATHS.data_dir)
 
 
 def _migrate_legacy_data():
     """Copy user files from pre-1.3.2 installations without deleting originals."""
-    legacy_items = (
-        "astrakeys.log", "playlist.json", "app_settings.json",
-        "pedal_settings.json", "recordings_index.json", "overlay_settings.json",
-        "window_state.json", "draft.txt", "hotkeys.json", "play_history.json",
-        "song_profiles.json", "recordings", "backups",
-    )
-    for item in legacy_items:
-        source = os.path.join(APP_DIR, item)
-        destination = os.path.join(APP_DATA_DIR, item)
-        if os.path.normcase(source) == os.path.normcase(destination):
-            continue
-        if os.path.exists(destination) or not os.path.exists(source):
-            continue
-        try:
-            if os.path.isdir(source):
-                shutil.copytree(source, destination)
-            else:
-                shutil.copy2(source, destination)
-        except Exception as exc:
-            print(f"Could not migrate {item}: {exc}", file=sys.stderr)
+    APP_PATHS.migrate_legacy_data()
 
 
 _migrate_legacy_data()
 
-LOG_FILE = os.path.join(APP_DATA_DIR, "astrakeys.log")
-PLAYLIST_FILE = os.path.join(APP_DATA_DIR, "playlist.json")
-BUNDLED_PLAYLIST_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets", "bundled_playlist.json.gz")
-SETTINGS_FILE = os.path.join(APP_DATA_DIR, "app_settings.json")
-PEDAL_FILE = os.path.join(APP_DATA_DIR, "pedal_settings.json")
-RECORDINGS_INDEX = os.path.join(APP_DATA_DIR, "recordings_index.json")
-OVERLAY_FILE = os.path.join(APP_DATA_DIR, "overlay_settings.json")
-WINDOW_FILE = os.path.join(APP_DATA_DIR, "window_state.json")
-DRAFT_FILE = os.path.join(APP_DATA_DIR, "draft.txt")
-HOTKEYS_FILE = os.path.join(APP_DATA_DIR, "hotkeys.json")
-HISTORY_FILE = os.path.join(APP_DATA_DIR, "play_history.json")
-SONG_PROFILES_FILE = os.path.join(APP_DATA_DIR, "song_profiles.json")
-RECORDINGS_DIR = os.path.join(APP_DATA_DIR, "recordings")
-BACKUP_DIR = os.path.join(APP_DATA_DIR, "backups")
+LOG_FILE = str(APP_PATHS.log_file)
+PLAYLIST_FILE = str(APP_PATHS.playlist_file)
+BUNDLED_PLAYLIST_FILE = str(APP_PATHS.bundled_playlist_file)
+SETTINGS_FILE = str(APP_PATHS.settings_file)
+PEDAL_FILE = str(APP_PATHS.pedal_file)
+RECORDINGS_INDEX = str(APP_PATHS.recordings_index_file)
+OVERLAY_FILE = str(APP_PATHS.overlay_file)
+WINDOW_FILE = str(APP_PATHS.window_file)
+DRAFT_FILE = str(APP_PATHS.draft_file)
+HOTKEYS_FILE = str(APP_PATHS.hotkeys_file)
+HISTORY_FILE = str(APP_PATHS.history_file)
+SONG_PROFILES_FILE = str(APP_PATHS.song_profiles_file)
+RECORDINGS_DIR = str(APP_PATHS.recordings_dir)
+BACKUP_DIR = str(APP_PATHS.backup_dir)
 
 logging.basicConfig(
     level=logging.INFO,
