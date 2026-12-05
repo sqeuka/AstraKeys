@@ -142,6 +142,7 @@ from astrakeys_ui.play_history import PlayHistoryDialog as _PlayHistoryDialog
 from astrakeys_ui.custom_theme import CustomThemeDialog as _CustomThemeDialog
 from astrakeys_ui.pedal_settings import PedalSettingsDialog as _PedalSettingsDialog
 from astrakeys_ui.song_profile import SongProfileDialog as _SongProfileDialog
+from astrakeys_ui.widgets import HoverButton
 
 WINDOWS_BACKEND = WindowsWindowBackend()
 from astrakeys_core.update_manager import (
@@ -1540,34 +1541,6 @@ def save_profiles(p):
 
 # ═══════════════════════════════════════════════════════════════════
 #                         ANIMATED BUTTONS
-# ═══════════════════════════════════════════════════════════════════
-
-class HoverButton(QtWidgets.QPushButton):
-    _HOVER_OPACITY = 0.82
-    _DURATION = 140
-
-    def __init__(self, text="", parent=None):
-        super().__init__(text, parent)
-        self._hover_effect = QtWidgets.QGraphicsOpacityEffect(self)
-        self._hover_effect.setOpacity(1.0)
-        self.setGraphicsEffect(self._hover_effect)
-        self._hover_anim = QtCore.QPropertyAnimation(self._hover_effect, b"opacity")
-        self._hover_anim.setDuration(self._DURATION)
-        self._hover_anim.setEasingCurve(QtCore.QEasingCurve.Type.OutCubic)
-
-    def _animate_opacity(self, target):
-        self._hover_anim.stop()
-        self._hover_anim.setStartValue(self._hover_effect.opacity())
-        self._hover_anim.setEndValue(target)
-        self._hover_anim.start()
-
-    def enterEvent(self, event):
-        self._animate_opacity(self._HOVER_OPACITY)
-        super().enterEvent(event)
-
-    def leaveEvent(self, event):
-        self._animate_opacity(1.0)
-        super().leaveEvent(event)
 # ═══════════════════════════════════════════════════════════════════
 #                         AUDIO PLAYER
 class NoteOverlayWindow(QtWidgets.QWidget):
