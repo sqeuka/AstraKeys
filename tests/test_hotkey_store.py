@@ -2,8 +2,6 @@ from __future__ import annotations
 
 import json
 
-import pytest
-
 from astrakeys_platform.hotkeys import HotkeyStore
 
 
@@ -69,5 +67,9 @@ def test_save_round_trips_the_existing_shortcut_mapping_schema(tmp_path):
 def test_save_rejects_non_mapping_values(tmp_path):
     store = HotkeyStore(tmp_path / "hotkeys.json", DEFAULTS)
 
-    with pytest.raises(TypeError):
+    try:
         store.save([("toggle_play", "ctrl+p")])
+    except TypeError:
+        pass
+    else:
+        raise AssertionError("non-mapping hotkey settings must be rejected")

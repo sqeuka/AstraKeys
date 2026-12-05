@@ -31,7 +31,7 @@ class HotkeyStore:
             with self.path.open("r", encoding="utf-8") as source:
                 data = json.load(source)
             if not isinstance(data, dict):
-                raise ValueError("Hotkey settings must contain a JSON object.")
+                raise TypeError("Hotkey settings must contain a JSON object.")
             result.update(
                 (key, value)
                 for key, value in data.items()
@@ -39,7 +39,7 @@ class HotkeyStore:
             )
         except FileNotFoundError:
             pass
-        except (OSError, ValueError) as exc:
+        except (OSError, TypeError, ValueError) as exc:
             logger.warning("Could not load hotkey settings %s: %s", self.path, exc)
         return result
 
