@@ -136,6 +136,7 @@ from astrakeys_platform.midi import MidiOutputService
 from astrakeys_platform.recordings import RecordingIndexStore
 from astrakeys_platform.recording_files import RecordingFileStore
 from astrakeys_platform.windows import WindowsKeyStateBackend, WindowsWindowBackend
+from astrakeys_ui.hotkey_settings import HotkeySettingsDialog as _HotkeySettingsDialog
 
 WINDOWS_BACKEND = WindowsWindowBackend()
 from astrakeys_core.update_manager import (
@@ -2089,112 +2090,18 @@ class PedalSettingsDialog(QtWidgets.QDialog):
 #                     HOTKEY SETTINGS DIALOG
 # ═══════════════════════════════════════════════════════════════════
 
-class HotkeySettingsDialog(QtWidgets.QDialog):
-    ACTIONS = [
-        ('toggle_play', 'F1 play/pause'),
-        ('restart', 'F2 restart'),
-        ('skip_fwd', 'F3 +25'),
-        ('skip_back', 'F4 -25'),
-        ('pause_playback', 'F5 pause'),
-        ('freeze', 'F6 freeze'),
-        ('next_mode', 'F7 mode'),
-        ('next_song', 'F8 song'),
-        ('stop', 'F9 stop'),
-        ('last_rec', 'F10 last rec'),
-        ('record', 'F12 record'),
-        ('speed_up', 'Ctrl+Up speed +'),
-        ('speed_down', 'Ctrl+Down speed -'),
-    ]
+class HotkeySettingsDialog(_HotkeySettingsDialog):
+    """Compatibility wrapper injecting AstraKeys theme, hotkeys and callbacks."""
 
     def __init__(self, bot, parent=None):
-        super().__init__(parent)
-        self.bot = bot
-        self.setWindowTitle(tr('hotkeys.title'))
-        self.setMinimumSize(460, 520)
-        self._capturing = None
-        v = QtWidgets.QVBoxLayout(self)
-        self.table = QtWidgets.QTableWidget()
-        self.table.setColumnCount(3)
-        self.table.setHorizontalHeaderLabels([tr('hotkeys.action'), tr('hotkeys.key'), ''])
-        self.table.horizontalHeader().setStretchLastSection(False)
-        self.table.horizontalHeader().setSectionResizeMode(0, QtWidgets.QHeaderView.ResizeMode.Stretch)
-        self.table.horizontalHeader().setSectionResizeMode(1, QtWidgets.QHeaderView.ResizeMode.ResizeToContents)
-        self.table.horizontalHeader().setSectionResizeMode(2, QtWidgets.QHeaderView.ResizeMode.ResizeToContents)
-        self.table.verticalHeader().setVisible(False)
-        self.table.setRowCount(len(self.ACTIONS))
-        for i, (action, label) in enumerate(self.ACTIONS):
-            l = QtWidgets.QTableWidgetItem(label)
-            l.setFlags(l.flags() & ~QtCore.Qt.ItemFlag.ItemIsEditable)
-            self.table.setItem(i, 0, l)
-            k = QtWidgets.QTableWidgetItem(self.bot.hotkeys.get(action, ""))
-            k.setFlags(k.flags() & ~QtCore.Qt.ItemFlag.ItemIsEditable)
-            self.table.setItem(i, 1, k)
-            b = HoverButton(tr('hotkeys.change'))
-            b.clicked.connect(lambda _, a=action, row=i: self._start_capture(a, row))
-            self.table.setCellWidget(i, 2, b)
-        v.addWidget(self.table)
-        row = QtWidgets.QHBoxLayout()
-        rst = HoverButton(tr('hotkeys.reset'))
-        rst.clicked.connect(self._reset)
-        row.addWidget(rst)
-        row.addStretch()
-        v.addLayout(row)
-        bb = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.StandardButton.Ok |
-                                            QtWidgets.QDialogButtonBox.StandardButton.Cancel)
-        bb.button(QtWidgets.QDialogButtonBox.StandardButton.Ok).setText(tr('ui.ok'))
-        bb.button(QtWidgets.QDialogButtonBox.StandardButton.Cancel).setText(tr('ui.cancel'))
-        bb.accepted.connect(self.accept)
-        bb.rejected.connect(self.reject)
-        v.addWidget(bb)
-        self.setFocusPolicy(QtCore.Qt.FocusPolicy.StrongFocus)
-
-    def _start_capture(self, action, row):
-        self._capturing = (action, row)
-        self.grabKeyboard()
-
-    def keyPressEvent(self, e):
-        if self._capturing is None:
-            super().keyPressEvent(e)
-            return
-        key = e.key()
-        mods = e.modifiers()
-        parts = []
-        if mods & QtCore.Qt.KeyboardModifier.ControlModifier:
-            parts.append("ctrl")
-        if mods & QtCore.Qt.KeyboardModifier.AltModifier:
-            parts.append("alt")
-        if mods & QtCore.Qt.KeyboardModifier.ShiftModifier:
-            parts.append("shift")
-        name = None
-        if QtCore.Qt.Key.Key_F1 <= key <= QtCore.Qt.Key.Key_F35:
-            name = f"f{key - QtCore.Qt.Key.Key_F1 + 1}"
-        elif key == QtCore.Qt.Key.Key_Up: name = "up"
-        elif key == QtCore.Qt.Key.Key_Down: name = "down"
-        elif key == QtCore.Qt.Key.Key_Left: name = "left"
-        elif key == QtCore.Qt.Key.Key_Right: name = "right"
-        elif key == QtCore.Qt.Key.Key_Space: name = "space"
-        elif key == QtCore.Qt.Key.Key_Escape:
-            self.releaseKeyboard(); self._capturing = None; return
-        elif QtCore.Qt.Key.Key_A <= key <= QtCore.Qt.Key.Key_Z:
-            name = chr(key).lower()
-        elif QtCore.Qt.Key.Key_0 <= key <= QtCore.Qt.Key.Key_9:
-            name = chr(key)
-        if name:
-            combo = "+".join(parts + [name]) if parts else name
-            action, row = self._capturing
-            self.bot.hotkeys[action] = combo
-            self.table.item(row, 1).setText(combo)
-            self._capturing = None
-            self.releaseKeyboard()
-
-    def _reset(self):
-        self.bot.hotkeys = dict(DEFAULT_HOTKEYS)
-        for i, (action, _) in enumerate(self.ACTIONS):
-            self.table.item(i, 1).setText(self.bot.hotkeys.get(action, ""))
-
-    def accept(self):
-        save_hotkeys(self.bot.hotkeys)
-        super().accept()
+        super().__init__(
+            bot,
+            translate=tr,
+            default_hotkeys=DEFAULT_HOTKEYS,
+            button_factory=HoverButton,
+            save_callback=save_hotkeys,
+            parent=parent,
+        )
 
 
 # ═══════════════════════════════════════════════════════════════════
