@@ -4,7 +4,6 @@ from PyQt6 import QtGui, QtWidgets
 
 from astrakeys_ui.custom_theme import CustomThemeDialog
 
-
 _APP = None
 
 
