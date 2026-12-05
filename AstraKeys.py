@@ -138,6 +138,7 @@ from astrakeys_platform.recording_files import RecordingFileStore
 from astrakeys_platform.windows import WindowsKeyStateBackend, WindowsWindowBackend
 from astrakeys_ui.hotkey_settings import HotkeySettingsDialog as _HotkeySettingsDialog
 from astrakeys_ui.play_history import PlayHistoryDialog as _PlayHistoryDialog
+from astrakeys_ui.custom_theme import CustomThemeDialog as _CustomThemeDialog
 
 WINDOWS_BACKEND = WindowsWindowBackend()
 from astrakeys_core.update_manager import (
@@ -2126,46 +2127,16 @@ class PlayHistoryDialog(_PlayHistoryDialog):
 #                     CUSTOM THEME DIALOG
 # ═══════════════════════════════════════════════════════════════════
 
-class CustomThemeDialog(QtWidgets.QDialog):
+class CustomThemeDialog(_CustomThemeDialog):
+    """Compatibility wrapper injecting AstraKeys translation and Qt helpers."""
+
     def __init__(self, parent=None):
-        super().__init__(parent)
-        self.setWindowTitle(tr('theme_custom.title'))
-        self.setMinimumSize(360, 240)
-        v = QtWidgets.QVBoxLayout(self)
-        form = QtWidgets.QFormLayout()
-        self.acc_btn = self._color_button("#d4af37")
-        self.bg_btn = self._color_button("#0a0a0a")
-        self.text_btn = self._color_button("#f5f3f1")
-        form.addRow(tr('theme_custom.accent'), self.acc_btn)
-        form.addRow(tr('theme_custom.bg'), self.bg_btn)
-        form.addRow(tr('theme_custom.text'), self.text_btn)
-        v.addLayout(form)
-        v.addStretch()
-        bb = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.StandardButton.Ok |
-                                            QtWidgets.QDialogButtonBox.StandardButton.Cancel)
-        bb.button(QtWidgets.QDialogButtonBox.StandardButton.Ok).setText(tr('theme_custom.apply'))
-        bb.button(QtWidgets.QDialogButtonBox.StandardButton.Cancel).setText(tr('ui.cancel'))
-        bb.accepted.connect(self.accept)
-        bb.rejected.connect(self.reject)
-        v.addWidget(bb)
-
-    def _color_button(self, initial):
-        b = HoverButton(initial)
-        b._color = initial
-        b.clicked.connect(lambda: self._pick(b))
-        b.setStyleSheet(f"background: {initial}; color: {initial}; min-height: 28px;")
-        return b
-
-    def _pick(self, btn):
-        c = QtWidgets.QColorDialog.getColor(QtGui.QColor(btn._color), self)
-        if c.isValid():
-            hx = c.name()
-            btn._color = hx
-            btn.setText(hx)
-            btn.setStyleSheet(f"background: {hx}; color: {hx}; min-height: 28px;")
-
-    def get_colors(self):
-        return self.acc_btn._color, self.bg_btn._color, self.text_btn._color
+        super().__init__(
+            translate=tr,
+            button_factory=HoverButton,
+            color_picker=QtWidgets.QColorDialog.getColor,
+            parent=parent,
+        )
 
 
 # ═══════════════════════════════════════════════════════════════════
