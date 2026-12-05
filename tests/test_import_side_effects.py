@@ -2,9 +2,9 @@ from __future__ import annotations
 
 import json
 import os
+import pathlib
 import subprocess
 import sys
-import pathlib
 
 
 REPOSITORY_ROOT = pathlib.Path(__file__).resolve().parents[1]
