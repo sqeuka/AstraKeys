@@ -48,8 +48,8 @@ root_handlers = logging.getLogger().handlers
 print(json.dumps({
     "data_dir": AstraKeys.APP_DATA_DIR,
     "log_file": AstraKeys.LOG_FILE,
-    "data_exists": pathlib.Path(AstraKeys.APP_DATA_DIR).exists(),
-    "log_exists": pathlib.Path(AstraKeys.LOG_FILE).exists(),
+    "data_exists": Path(AstraKeys.APP_DATA_DIR).exists(),
+    "log_exists": Path(AstraKeys.LOG_FILE).exists(),
     "file_handlers": sum(
         isinstance(handler, logging.FileHandler) for handler in root_handlers
     ),
