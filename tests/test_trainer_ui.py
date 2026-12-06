@@ -10,9 +10,10 @@ def _translate(message, **values):
 
 
 class FakeBot:
-    playlist = [("Practice phrase", "q")]
-    playing = False
-    is_playback = False
+    def __init__(self):
+        self.playlist = [("Practice phrase", "q")]
+        self.playing = False
+        self.is_playback = False
 
 
 def test_trainer_accuracy_is_undefined_until_the_first_attempt():

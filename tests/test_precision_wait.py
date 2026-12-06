@@ -68,7 +68,6 @@ class StandardTimerFallbackKernel32(FakeKernel32):
 
     def CreateWaitableTimerExW(self, name, timer_name, flags, access):
         self.created.append((name, timer_name, flags, access))
-        return None
 
     def CreateWaitableTimerW(self, name, manual_reset, timer_name):
         self.standard_created.append((name, manual_reset, timer_name))
