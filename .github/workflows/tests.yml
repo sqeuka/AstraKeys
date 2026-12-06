@@ -97,14 +97,22 @@ jobs:
         run: python scripts/build_windows.py
         shell: cmd
 
-      - name: Upload PR verification build
+      - name: Upload PR verification Windows Full
         uses: actions/upload-artifact@v6
         with:
-          name: AstraKeys-full-lite-windows-x64
+          name: AstraKeys-windows-x64-full
           path: |
             dist/AstraKeys-full.exe
             dist/AstraKeys-full.exe.sha256
             dist/AstraKeys-full-build.json
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Upload PR verification Windows Lite
+        uses: actions/upload-artifact@v6
+        with:
+          name: AstraKeys-windows-x64-lite
+          path: |
             dist/AstraKeys-lite.exe
             dist/AstraKeys-lite.exe.sha256
             dist/AstraKeys-lite-build.json
@@ -171,26 +179,38 @@ jobs:
         if: runner.os == 'Linux'
         run: xvfb-run -a python scripts/build_unix.py
 
-      - name: Upload macOS app archives
+      - name: Upload macOS Full app archive
         if: runner.os == 'macOS'
         uses: actions/upload-artifact@v6
         with:
-          name: AstraKeys-macos-${{ runner.arch }}
-          path: |
-            dist/AstraKeys-*-macos-*.zip
-            dist/AstraKeys-*-build.json
-            dist/AstraKeys-*.sha256
+          name: AstraKeys-macos-${{ runner.arch }}-full
+          path: dist/AstraKeys-full-macos-*
           if-no-files-found: error
           retention-days: 7
 
-      - name: Upload Linux app archives
+      - name: Upload macOS Lite app archive
+        if: runner.os == 'macOS'
+        uses: actions/upload-artifact@v6
+        with:
+          name: AstraKeys-macos-${{ runner.arch }}-lite
+          path: dist/AstraKeys-lite-macos-*
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Upload Linux Full app archive
         if: runner.os == 'Linux'
         uses: actions/upload-artifact@v6
         with:
-          name: AstraKeys-linux-${{ runner.arch }}
-          path: |
-            dist/AstraKeys-*-linux-*.tar.gz
-            dist/AstraKeys-*-build.json
-            dist/AstraKeys-*.sha256
+          name: AstraKeys-linux-${{ runner.arch }}-full
+          path: dist/AstraKeys-full-linux-*
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Upload Linux Lite app archive
+        if: runner.os == 'Linux'
+        uses: actions/upload-artifact@v6
+        with:
+          name: AstraKeys-linux-${{ runner.arch }}-lite
+          path: dist/AstraKeys-lite-linux-*
           if-no-files-found: error
           retention-days: 7
