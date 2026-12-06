@@ -3449,6 +3449,7 @@ class RecordingsManagerDialog(_RecordingsManagerDialog):
             recordings_dir=RECORDINGS_DIR,
             recordings_index_path=RECORDINGS_INDEX,
             editor_dialog_factory=RecordingEditorDialog,
+            button_factory=HoverButton,
         )
 
 
