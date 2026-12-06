@@ -70,6 +70,7 @@ def _create_dialog(tmp_path, bot):
         recordings_dir=tmp_path / "recordings",
         recordings_index_path=tmp_path / "recordings_index.json",
         editor_dialog_factory=lambda *_args, **_kwargs: QtWidgets.QDialog(),
+        button_factory=QtWidgets.QPushButton,
     )
 
 
