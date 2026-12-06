@@ -325,7 +325,10 @@ def _build_variant(flavor: str, version: str, nuitka_version: str, system: str, 
         "sha256": digest,
         "self_test": self_test,
     }
-    info_path = DIST_DIR / f"{archive_path.stem}-build.json"
+    archive_stem = (
+        archive_path.name.removesuffix(".tar.gz").removesuffix(".zip")
+    )
+    info_path = DIST_DIR / f"{archive_stem}-build.json"
     info_path.write_text(
         json.dumps(build_info, ensure_ascii=False, indent=2) + "\n",
         encoding="utf-8",
