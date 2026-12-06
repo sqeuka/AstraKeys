@@ -84,6 +84,7 @@ from astrakeys_core.recording_editor import (
     reconstruct_legacy_recording_events,
 )
 from astrakeys_core.midi import recording_events_to_midi_notes
+from astrakeys_core.composition import composition_to_midi_notes
 from astrakeys_core.playback import (
     build_note_delay_schedule,
     build_note_release_schedule,
@@ -4464,6 +4465,46 @@ class BotGUI(QtWidgets.QWidget):
         dialog = ConverterDialog(self)
         dialog.add_to_player.connect(self._add_converted_song)
         dialog.exec()
+
+    def _export_composition_to_midi(self, notes, bpm, filename):
+        """Write a visual composition as a standard beat-based MIDI file."""
+        if not HAS_MIDI:
+            QtWidgets.QMessageBox.warning(
+                self,
+                tr("ui.error"),
+                tr("composer.midi_unavailable"),
+            )
+            return False
+        try:
+            midi_notes = composition_to_midi_notes(notes)
+            if not midi_notes:
+                self.composition_editor.status_label.setText(
+                    tr("composer.empty")
+                )
+                return False
+            midi_file = MIDIFile(1)
+            midi_file.addTempo(0, 0, int(bpm))
+            for pitch, start_beats, duration_beats, velocity in midi_notes:
+                midi_file.addNote(
+                    0, 0, pitch, start_beats, duration_beats, velocity
+                )
+            with open(filename, "wb") as output:
+                midi_file.writeFile(output)
+            if not os.path.isfile(filename) or os.path.getsize(filename) <= 0:
+                raise OSError("MIDI export produced an empty file")
+        except Exception as exc:
+            logger.exception("Could not export composition MIDI: %s", exc)
+            QtWidgets.QMessageBox.warning(
+                self,
+                tr("ui.error"),
+                tr("composer.midi_export_failed", error=str(exc)),
+            )
+            return False
+
+        self.composition_editor.status_label.setText(
+            tr("composer.midi_saved", filename=os.path.basename(filename))
+        )
+        return True
 
     def _add_converted_song(self, content, suggested_name):
         sanitized = self.bot.sanitize_song(content)
