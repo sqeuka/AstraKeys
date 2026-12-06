@@ -1,10 +1,13 @@
+from PyQt6 import QtWidgets
+from astrakeys_ui.playlist_controller import PlaylistController
+
+
 def test_playlist_controller_uses_injected_backup_and_playlist_store():
     from types import SimpleNamespace
 
 from PyQt6 import QtWidgets
 from astrakeys_ui.playlist_controller import PlaylistController
 
-    from astrakeys_ui.playlist_controller import PlaylistController
 
     class FakePlaylistStore:
         def __init__(self):
@@ -102,9 +105,7 @@ def _bulk_controller_host(existing, *, save_result=True):
 
 
 def test_bulk_import_deduplicates_content_and_allocates_unique_names(monkeypatch):
-    from PyQt6 import QtWidgets
 
-    from astrakeys_ui.playlist_controller import PlaylistController
 
     monkeypatch.setattr(QtWidgets.QMessageBox, "information", lambda *_args: None)
     host = _bulk_controller_host([("Existing", "q w e")])
@@ -137,9 +138,7 @@ def test_bulk_import_deduplicates_content_and_allocates_unique_names(monkeypatch
 
 
 def test_bulk_import_rolls_back_playlist_when_atomic_save_fails(monkeypatch):
-    from PyQt6 import QtWidgets
 
-    from astrakeys_ui.playlist_controller import PlaylistController
 
     warnings = []
     monkeypatch.setattr(QtWidgets.QMessageBox, "warning", lambda *args: warnings.append(args))
@@ -160,9 +159,7 @@ def test_bulk_import_rolls_back_playlist_when_atomic_save_fails(monkeypatch):
 
 
 def test_bulk_import_initializes_active_song_only_after_successful_save(monkeypatch):
-    from PyQt6 import QtWidgets
 
-    from astrakeys_ui.playlist_controller import PlaylistController
 
     monkeypatch.setattr(QtWidgets.QMessageBox, "information", lambda *_args: None)
     host = _bulk_controller_host([])
@@ -183,9 +180,7 @@ def test_bulk_import_initializes_active_song_only_after_successful_save(monkeypa
 
 
 def test_playlist_controller_is_a_gui_affine_qobject_when_host_is_qt_widget():
-    from PyQt6 import QtWidgets
 
-    from astrakeys_ui.playlist_controller import PlaylistController
 
     application = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
     host = QtWidgets.QWidget()
@@ -204,7 +199,6 @@ def test_playlist_controller_is_a_gui_affine_qobject_when_host_is_qt_widget():
 def test_playlist_controller_commit_rolls_back_failed_persistence():
     from types import SimpleNamespace
 
-    from astrakeys_ui.playlist_controller import PlaylistController
 
     original = [("Before", "q w e")]
     host = SimpleNamespace(
@@ -229,7 +223,6 @@ def test_playlist_controller_commit_rolls_back_failed_persistence():
 def test_playlist_controller_commit_keeps_candidate_after_successful_save():
     from types import SimpleNamespace
 
-    from astrakeys_ui.playlist_controller import PlaylistController
 
     host = SimpleNamespace(
         bot=SimpleNamespace(playlist=[("Before", "q w e")]),
@@ -252,9 +245,7 @@ def test_playlist_controller_commit_keeps_candidate_after_successful_save():
 def test_playlist_controller_add_does_not_change_playlist_when_save_fails(monkeypatch):
     from types import SimpleNamespace
 
-    from PyQt6 import QtWidgets
 
-    from astrakeys_ui.playlist_controller import PlaylistController
 
     monkeypatch.setattr(QtWidgets.QInputDialog, "getText", lambda *_a, **_k: ("New", True))
     warnings = []
@@ -295,9 +286,7 @@ def test_playlist_controller_add_does_not_change_playlist_when_save_fails(monkey
 def test_remove_song_keeps_playback_untouched_when_playlist_save_fails(monkeypatch):
     from types import SimpleNamespace
 
-    from PyQt6 import QtWidgets
 
-    from astrakeys_ui.playlist_controller import PlaylistController
 
     original = [("Current", "q w e"), ("Next", "r t y")]
     calls = {"stop": 0, "release": 0, "refresh": 0, "warning": 0}
