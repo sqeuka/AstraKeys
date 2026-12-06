@@ -58,6 +58,8 @@ from astrakeys_core.notes import (
     TIMED_MARKER,
     TIMED_NOTE_RE,
     TRANSPOSE_RE,
+    TRANSPOSE_END,
+    TRANSPOSE_START,
     analyze_song_range,
     get_keyboard_parts,
     is_timed_note_text,
