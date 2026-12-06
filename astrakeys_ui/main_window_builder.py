@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from PyQt6 import QtCore, QtWidgets
 from .widgets import HoverButton
+from .settings_panels import build_midi_tab, build_settings_tab
 
 
 def build_main_window(
@@ -347,8 +348,8 @@ def build_main_window(
     right.addLayout(transport)
 
     self.tabs = QtWidgets.QTabWidget()
-    self.tabs.addTab(self._settings_tab(), translate('settings.tab_params'))
-    self.tabs.addTab(self._midi_tab(), translate('settings.tab_midi'))
+    self.tabs.addTab(build_settings_tab(self, translate=translate), translate('settings.tab_params'))
+    self.tabs.addTab(build_midi_tab(self, translate=translate), translate('settings.tab_midi'))
     right.addWidget(self.tabs, 1)
 
     # A splitter makes the playlist and player independently resizable.
