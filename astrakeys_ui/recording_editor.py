@@ -21,7 +21,6 @@ from astrakeys_core.recording_editor import (
     reconstruct_legacy_recording_events,
     shift_recording_events,
 )
-from astrakeys_core.recordings import _safe_archive_filename
 
 
 logger = logging.getLogger("AstraKeys.recording_editor_dialog")
@@ -60,12 +59,14 @@ class RecordingEditorDialog(QtWidgets.QDialog):
         translate: Callable[..., str],
         recordings_dir: str | Path,
         button_factory: Callable[[str], QtWidgets.QPushButton],
+        safe_filename: Callable[[object, str], str],
     ):
         super().__init__(parent)
         self.bot = bot
         self._tr = translate
         self.recordings_dir = Path(recordings_dir)
         self._button_factory = button_factory
+        self._safe_filename = safe_filename
         self.initial_json_file = initial_json_file
         self.setWindowTitle(self._tr("editor.title"))
         self.setMinimumSize(940, 680)
@@ -314,7 +315,7 @@ class RecordingEditorDialog(QtWidgets.QDialog):
 
     def _load_events(self, json_file):
         try:
-            safe_name = _safe_archive_filename(
+            safe_name = self._safe_filename(
                 Path(str(json_file)).name, ".json"
             )
             path = self.recordings_dir / safe_name
