@@ -127,7 +127,7 @@ def register_theme(theme):
         names = ", ".join(sorted(missing))
         raise ValueError(f"theme is missing required fields: {names}")
     if not isinstance(candidate["is_dark"], bool):
-        raise ValueError("theme is_dark must be a boolean")
+        raise TypeError("theme is_dark must be a boolean")
     for field in _THEME_COLOR_FIELDS:
         if not isinstance(candidate[field], str) or not candidate[field].strip():
             raise ValueError(f"theme color {field!r} must be a non-empty string")
