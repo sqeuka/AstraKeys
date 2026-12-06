@@ -1,8 +1,7 @@
 from __future__ import annotations
 
-from PyQt6 import QtWidgets
-
 from astrakeys_ui.widgets import HoverButton
+from PyQt6 import QtWidgets
 
 
 _APP = None
