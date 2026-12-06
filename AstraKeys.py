@@ -74,7 +74,6 @@ from astrakeys_core.recordings import (
     atomic_write_json,
     write_recordings_archive,
 )
-from astrakeys_core.bug_report import build_bug_report_url, read_safe_log_attachment
 from astrakeys_core.recording_editor import (
     delete_recording_note,
     edit_recording_note,
@@ -144,6 +143,7 @@ from astrakeys_ui.pedal_settings import PedalSettingsDialog as _PedalSettingsDia
 from astrakeys_ui.song_profile import SongProfileDialog as _SongProfileDialog
 from astrakeys_ui.song_notes_editor import SongNotesEditorDialog as _SongNotesEditorDialog
 from astrakeys_ui.widgets import HoverButton
+from astrakeys_ui.diagnostics import BugReportDialog as _BugReportDialog, LogViewerDialog as _LogViewerDialog
 
 WINDOWS_BACKEND = WindowsWindowBackend()
 from astrakeys_core.update_manager import (
@@ -5177,188 +5177,35 @@ class RecordingEditorDialog(QtWidgets.QDialog):
 #                           LOG VIEWER
 # ═══════════════════════════════════════════════════════════════════
 
-class LogViewerDialog(QtWidgets.QDialog):
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self.setWindowTitle(tr('log.title'))
-        self.setMinimumSize(700, 500)
-        layout = QtWidgets.QVBoxLayout(self)
-        self.text_edit = QtWidgets.QPlainTextEdit()
-        self.text_edit.setReadOnly(True)
-        try:
-            if os.path.exists(LOG_FILE):
-                with open(LOG_FILE, encoding='utf-8') as f:
-                    self.text_edit.setPlainText(''.join(f.readlines()[-1000:]))
-        except Exception:
-            pass
-        layout.addWidget(self.text_edit)
-        row = QtWidgets.QHBoxLayout()
-        cp = HoverButton(tr('log.copy'))
-        cp.clicked.connect(lambda: QtWidgets.QApplication.clipboard().setText(self.text_edit.toPlainText()))
-        row.addWidget(cp)
-        cl = HoverButton(tr('log.close')); cl.clicked.connect(self.accept)
-        row.addWidget(cl)
-        layout.addLayout(row)
-
-
-# ═══════════════════════════════════════════════════════════════════
-#                            MAIN GUI
-# ═══════════════════════════════════════════════════════════════════
-
-class BugReportDialog(QtWidgets.QDialog):
-    """Prepare a public issue draft; never send diagnostics without user review."""
+class LogViewerDialog(_LogViewerDialog):
+    """Compatibility facade for the extracted log viewer."""
 
     def __init__(self, parent=None):
-        super().__init__(parent)
-        self.setWindowTitle(tr("bug.title"))
-        self.setMinimumSize(560, 620)
-        self.resize(680, 700)
-        self.log_attachment_name = None
-        self.log_attachment_text = None
+        super().__init__(parent, log_path=LOG_FILE, translate=tr)
 
-        root = QtWidgets.QVBoxLayout(self)
-        root.setContentsMargins(18, 16, 18, 16)
-        root.setSpacing(10)
 
-        type_label = QtWidgets.QLabel(tr("bug.type"))
-        root.addWidget(type_label)
-        self.type_combo = QtWidgets.QComboBox()
-        self.type_combo.addItem(tr("bug.type_bug"), "bug")
-        self.type_combo.addItem(tr("bug.type_crash"), "crash")
-        self.type_combo.addItem(tr("bug.type_other"), "other")
-        root.addWidget(self.type_combo)
+def _collect_bug_report_diagnostics():
+    return {
+        "app_version": CURRENT_VERSION,
+        "edition": BUILD_FLAVOR,
+        "operating_system": platform.platform(),
+        "python_version": platform.python_version(),
+        "embedded_browser": "available" if HAS_WEBENGINE else "not included",
+        "audio": "available" if HAS_AUDIO else "unavailable",
+        "midi_library": "available" if HAS_MIDI else "unavailable",
+        "midi_output": "available" if HAS_MIDI_OUT else "unavailable",
+    }
 
-        root.addWidget(QtWidgets.QLabel(tr("bug.summary")))
-        self.summary_edit = QtWidgets.QLineEdit()
-        self.summary_edit.setMaxLength(120)
-        self.summary_edit.setPlaceholderText(tr("bug.summary_placeholder"))
-        root.addWidget(self.summary_edit)
 
-        root.addWidget(QtWidgets.QLabel(tr("bug.details")))
-        self.details_edit = QtWidgets.QPlainTextEdit()
-        self.details_edit.setPlaceholderText(tr("bug.details_placeholder"))
-        self.details_edit.setTabChangesFocus(True)
-        root.addWidget(self.details_edit, 1)
+class BugReportDialog(_BugReportDialog):
+    """Compatibility facade injecting app-owned diagnostics and localization."""
 
-        log_row = QtWidgets.QHBoxLayout()
-        self.log_attach_btn = QtWidgets.QPushButton(tr("bug.attach_log"))
-        self.log_attach_btn.clicked.connect(self._select_log_attachment)
-        log_row.addWidget(self.log_attach_btn)
-        self.log_remove_btn = QtWidgets.QPushButton(tr("bug.remove_log"))
-        self.log_remove_btn.clicked.connect(self._remove_log_attachment)
-        self.log_remove_btn.hide()
-        log_row.addWidget(self.log_remove_btn)
-        log_row.addStretch()
-        root.addLayout(log_row)
-
-        self.log_status_label = QtWidgets.QLabel(tr("bug.no_log"))
-        self.log_status_label.setWordWrap(True)
-        self.log_status_label.setObjectName("status_normal")
-        root.addWidget(self.log_status_label)
-
-        self.log_preview = QtWidgets.QPlainTextEdit()
-        self.log_preview.setReadOnly(True)
-        self.log_preview.setPlaceholderText(tr("bug.log_preview"))
-        self.log_preview.setMaximumHeight(130)
-        self.log_preview.hide()
-        root.addWidget(self.log_preview)
-
-        self.diagnostics_check = QtWidgets.QCheckBox(
-            tr("bug.include_diagnostics")
+    def __init__(self, parent=None):
+        super().__init__(
+            parent,
+            translate=tr,
+            diagnostics_provider=_collect_bug_report_diagnostics,
         )
-        self.diagnostics_check.setChecked(True)
-        root.addWidget(self.diagnostics_check)
-
-        privacy = QtWidgets.QLabel(tr("bug.privacy"))
-        privacy.setWordWrap(True)
-        privacy.setObjectName("status_normal")
-        root.addWidget(privacy)
-
-        buttons = QtWidgets.QDialogButtonBox()
-        cancel = buttons.addButton(
-            tr("ui.cancel"), QtWidgets.QDialogButtonBox.ButtonRole.RejectRole
-        )
-        submit = buttons.addButton(
-            tr("bug.open_github"), QtWidgets.QDialogButtonBox.ButtonRole.AcceptRole
-        )
-        submit.setProperty("role", "primary")
-        cancel.clicked.connect(self.reject)
-        submit.clicked.connect(self._open_github_draft)
-        root.addWidget(buttons)
-
-    def _select_log_attachment(self):
-        path, _filter = QtWidgets.QFileDialog.getOpenFileName(
-            self,
-            tr("bug.attach_log"),
-            "",
-            tr("bug.log_filter"),
-        )
-        if not path:
-            return
-
-        try:
-            name, safe_content = read_safe_log_attachment(path)
-        except (OSError, ValueError) as exc:
-            QtWidgets.QMessageBox.warning(
-                self,
-                tr("ui.warning"),
-                tr("bug.log_invalid", reason=str(exc)),
-            )
-            return
-
-        self.log_attachment_name = name
-        self.log_attachment_text = safe_content
-        self.log_status_label.setText(tr("bug.log_selected", name=name))
-        self.log_preview.setPlainText(safe_content)
-        self.log_preview.show()
-        self.log_remove_btn.show()
-
-    def _remove_log_attachment(self):
-        self.log_attachment_name = None
-        self.log_attachment_text = None
-        self.log_status_label.setText(tr("bug.no_log"))
-        self.log_preview.clear()
-        self.log_preview.hide()
-        self.log_remove_btn.hide()
-
-    def _open_github_draft(self):
-        summary = self.summary_edit.text().strip()
-        details = self.details_edit.toPlainText().strip()
-        diagnostics = {
-            "app_version": CURRENT_VERSION,
-            "edition": BUILD_FLAVOR,
-            "operating_system": platform.platform(),
-            "python_version": platform.python_version(),
-            "embedded_browser": "available" if HAS_WEBENGINE else "not included",
-            "audio": "available" if HAS_AUDIO else "unavailable",
-            "midi_library": "available" if HAS_MIDI else "unavailable",
-            "midi_output": "available" if HAS_MIDI_OUT else "unavailable",
-        }
-        try:
-            url = build_bug_report_url(
-                summary,
-                details,
-                report_type=self.type_combo.currentData(),
-                include_diagnostics=self.diagnostics_check.isChecked(),
-                diagnostics=diagnostics,
-                log_filename=self.log_attachment_name,
-                log_attachment=self.log_attachment_text,
-            )
-        except ValueError:
-            QtWidgets.QMessageBox.warning(
-                self, tr("ui.warning"), tr("bug.summary_required")
-            )
-            return
-
-        opened = QtGui.QDesktopServices.openUrl(QtCore.QUrl(url))
-        if not opened:
-            QtWidgets.QApplication.clipboard().setText(url)
-            QtWidgets.QMessageBox.information(
-                self, tr("ui.info"), tr("bug.link_copied")
-            )
-        else:
-            self.accept()
-
 
 
 class _BulkPlaylistImportWorker(QtCore.QObject):
