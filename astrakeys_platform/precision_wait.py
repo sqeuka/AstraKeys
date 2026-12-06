@@ -36,7 +36,7 @@ class PrecisionWaiter:
                 self._kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
                 self._owns_api = True
                 self._configure_signatures(self._kernel32)
-            create_timer = getattr(self._kernel32, "CreateWaitableTimerExW")
+            create_timer = self._kernel32.CreateWaitableTimerExW
             self._handle = create_timer(
                 None,
                 None,
