@@ -365,7 +365,7 @@ class CompositionEditorWidget(QtWidgets.QWidget):
         self.selected_index = len(self.notes) - 1
         self._render()
         self.status_label.setText(
-            self._tr("composer.note_added", key=key, step=self.next_step)
+            self._tr("composer.note_added", key=key, step=self.next_step + 1)
         )
 
     def _select_note(self, index):
