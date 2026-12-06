@@ -54,7 +54,7 @@ class TimedPlaybackService:
         def finish_playback() -> None:
             try:
                 host.release_all()
-            except Exception:  # noqa: BLE001 - cleanup must not strand UI state
+            except Exception:
                 logger.exception("Could not release all keys after timed playback")
 
             host.is_playback = False
@@ -65,7 +65,7 @@ class TimedPlaybackService:
             host.playback_start_index = 0
             try:
                 host._gui_update()
-            except Exception:  # noqa: BLE001 - cleanup must not hide worker failures
+            except Exception:
                 logger.exception("Could not refresh the UI after timed playback")
 
         try:
@@ -169,7 +169,7 @@ class TimedPlaybackService:
                             try:
                                 host.keyboard.press(host.keyboard_backend.key.ctrl_l)
                                 host._ctrl_active = True
-                            except Exception as exc:
+                            except Exception as exc:  # noqa: BLE001 - keyboard backend exceptions vary by OS
                                 host._ctrl_active = False
                                 logger.error("Playback Ctrl press error: %s", exc)
                         else:
@@ -187,7 +187,7 @@ class TimedPlaybackService:
                     for key in chord_str:
                         host.release_key(key)
 
-        except Exception:  # noqa: BLE001 - report the worker failure, then clean up
+        except Exception:
             logger.exception("Timed playback worker failed while sending a key event")
         finally:
             finish_playback()
