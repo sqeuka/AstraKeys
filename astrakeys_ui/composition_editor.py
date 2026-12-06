@@ -276,19 +276,23 @@ class CompositionEditorWidget(QtWidgets.QWidget):
         self.name_edit.setText(self._tr("composer.default_name"))
         self._default_name = self.name_edit.text()
         header.addWidget(self.name_edit, 1)
-        header.addWidget(QtWidgets.QLabel(self._tr("composer.tempo")))
+        self.tempo_caption = QtWidgets.QLabel(self._tr("composer.tempo"))
+        header.addWidget(self.tempo_caption)
         self.bpm_spin = QtWidgets.QSpinBox()
         self.bpm_spin.setRange(20, 400)
         self.bpm_spin.setValue(120)
         self.bpm_spin.setSuffix(" BPM")
         self.bpm_spin.setFixedWidth(92)
         header.addWidget(self.bpm_spin)
-        header.addWidget(QtWidgets.QLabel(self._tr("composer.duration")))
+        self.duration_caption = QtWidgets.QLabel(self._tr("composer.duration"))
+        header.addWidget(self.duration_caption)
         self.duration_spin = QtWidgets.QDoubleSpinBox()
         self.duration_spin.setRange(0.25, 4.0)
         self.duration_spin.setSingleStep(0.25)
         self.duration_spin.setValue(1.0)
-        self.duration_spin.setSuffix(" beat")
+        self.duration_spin.setSuffix(
+            " доли" if self._tr("composer.duration") == "Длительность" else " beat"
+        )
         self.duration_spin.setFixedWidth(92)
         header.addWidget(self.duration_spin)
         root.addLayout(header)
@@ -420,6 +424,11 @@ class CompositionEditorWidget(QtWidgets.QWidget):
     def retranslate(self):
         current_default = self.name_edit.text() == self._default_name
         self.heading_label.setText(self._tr("composer.title"))
+        self.tempo_caption.setText(self._tr("composer.tempo"))
+        self.duration_caption.setText(self._tr("composer.duration"))
+        self.duration_spin.setSuffix(
+            " доли" if self._tr("composer.duration") == "Длительность" else " beat"
+        )
         self.name_edit.setPlaceholderText(self._tr("composer.name_placeholder"))
         if current_default:
             self.name_edit.setText(self._tr("composer.default_name"))
@@ -430,6 +439,8 @@ class CompositionEditorWidget(QtWidgets.QWidget):
         self.delete_btn.setText(self._tr("composer.delete_note"))
         self.clear_btn.setText(self._tr("composer.clear"))
         self.create_btn.setText(self._tr("composer.add_to_playlist"))
+        if not self.notes:
+            self.status_label.setText(self._tr("composer.empty"))
         self._render()
 
     def create_song(self):
