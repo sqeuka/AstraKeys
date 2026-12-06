@@ -166,7 +166,6 @@ def build_main_window(
     local_layout.addWidget(self.song_list, 1)
 
     actions = (
-        ("＋", "playlist.add_tooltip", "playlist.action_add", self.add_song),
         ("🗑", "playlist.remove_tooltip", "playlist.action_remove", self.remove_song),
         ("✏", "playlist.rename_tooltip", "playlist.action_rename", self.rename_song),
         ("💾", "playlist.save_tooltip", "playlist.action_save", self.save_playlist),
