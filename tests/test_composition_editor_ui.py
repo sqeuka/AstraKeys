@@ -33,8 +33,8 @@ def test_composer_adds_notes_and_creates_timed_song():
         lambda content, name: created.append((content, name))
     )
 
-    editor._add_from_keyboard("q", QtCore.Qt.KeyboardModifier.NoModifier)
-    editor._add_from_keyboard("e", QtCore.Qt.KeyboardModifier.ControlModifier)
+    editor._add_from_keyboard("q", QtCore.Qt.KeyboardModifier.ControlModifier)
+    editor._add_from_keyboard("e", QtCore.Qt.KeyboardModifier.NoModifier)
     editor._add_from_keyboard("w", QtCore.Qt.KeyboardModifier.NoModifier)
     editor.create_song()
 
@@ -46,7 +46,7 @@ def test_composer_adds_notes_and_creates_timed_song():
     assert parsed is not None
     presses = [event for event in parsed if event["action"] == "press"]
     assert [(event["key"], event["time"]) for event in presses] == [
-        ("q", 0.0), ("e", 0.0), ("w", 0.5)
+        ("e", 0.0), ("q", 0.0), ("w", 0.5)
     ]
 
     editor.deleteLater()
