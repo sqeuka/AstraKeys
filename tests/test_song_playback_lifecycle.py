@@ -187,7 +187,7 @@ def test_end_of_song_sets_full_progress_restores_transpose_and_logs(monkeypatch)
 def test_skip_request_moves_to_a_valid_note_and_refreshes_the_ui(monkeypatch):
     stop_event = _event()
     host = FakeHost(song="q w e", stop_event=stop_event)
-    host.skip_request = 1
+    host.skip_request = 2
     host.stop_on_gui = True
 
     playback.SongPlaybackService.run(host, stop_event=stop_event)
