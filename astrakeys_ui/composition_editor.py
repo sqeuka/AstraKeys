@@ -205,7 +205,7 @@ class PianoRollWidget(QtWidgets.QWidget):
             )
             pen = QtGui.QPen(
                 color,
-                2 if is_bar else (1 if is_beat else 1),
+                2 if is_bar else 1,
                 QtCore.Qt.PenStyle.SolidLine
                 if is_beat else QtCore.Qt.PenStyle.DotLine,
             )
