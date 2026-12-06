@@ -162,6 +162,25 @@ class TrainerPanel(QtWidgets.QWidget):
     def _selection_changed(self, *_args):
         if self._active:
             self.stop_training()
+
+        # A newly selected song is a fresh practice session. Do not leave the
+        # previous song's grade or upcoming notes on screen before Start.
+        self._session = None
+        self.restart_btn.setEnabled(False)
+        self.target_label.setText("—")
+        self.partial_label.clear()
+        self.progress.setValue(0)
+        self.correct_label.setText("✓ 0")
+        self.wrong_label.setText("✕ 0")
+        self.accuracy_label.setText("—")
+        self.rhythm_label.setText(self._tr("trainer.rhythm_unavailable"))
+        while self.upcoming_layout.count():
+            item = self.upcoming_layout.takeAt(0)
+            widget = item.widget()
+            if widget is not None:
+                widget.deleteLater()
+        self.upcoming_layout.addStretch(1)
+
         song = self.song_combo.currentData()
         notes = extract_practice_notes(song or "")
         self.start_spin.setMaximum(max(1, len(notes)))
