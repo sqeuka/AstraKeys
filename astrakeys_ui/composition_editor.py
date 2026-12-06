@@ -46,9 +46,7 @@ class PianoKeyboardWidget(QtWidgets.QWidget):
         for key, pitch, is_black in self._entries:
             if not is_black:
                 continue
-            index = bisect_right(white_pitches, pitch - 1) - 1
-            if index < 0:
-                index = 0
+            index = max(0, bisect_right(white_pitches, pitch - 1) - 1)
             x = (index + 1) * self.WHITE_WIDTH - self.BLACK_WIDTH // 2
             self._black_rects[key] = QtCore.QRectF(
                 x, 0, self.BLACK_WIDTH, self.KEY_HEIGHT * 0.66
