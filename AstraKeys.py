@@ -4226,6 +4226,8 @@ class BotGUI(QtWidgets.QWidget):
         self._fill_shared_search_types()
         self.refresh_shared_catalog()
         self._refresh_midi_ports()
+        self.trainer_panel.retranslate()
+        self.composition_editor.retranslate()
         self.set_main_section(
             getattr(self, "current_main_section", "autoplayer")
         )
