@@ -9,7 +9,6 @@ from collections.abc import Callable, Mapping
 from dataclasses import asdict, dataclass
 from typing import Any
 
-
 logger = logging.getLogger("AstraKeys.keyboard_permissions")
 
 
