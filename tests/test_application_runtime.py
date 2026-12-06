@@ -30,6 +30,10 @@ class FakeRuntimeHost:
         self.stop_playback_calls = 0
         self.release_calls = 0
         self.pedal_states = []
+        self.resource_close_calls = 0
+
+    def close_runtime_resources(self):
+        self.resource_close_calls += 1
 
     def play_song(self, *, stop_event=None):
         self.song_started.set()
@@ -173,3 +177,30 @@ def test_runtime_stop_can_retry_join_after_worker_exceeds_first_timeout():
 
     assert not worker.is_alive()
     assert host.release_calls == 1
+
+
+def test_runtime_closes_host_resources_only_after_all_workers_exit():
+    host = FakeRuntimeHost()
+    runtime = ApplicationRuntime(host, join_timeout=0.01)
+    started = Event()
+    release = Event()
+
+    def slow_worker():
+        started.set()
+        release.wait(2)
+
+    worker = runtime.start_task("slow-cleanup", slow_worker)
+    assert worker is not None
+    assert started.wait(1)
+
+    runtime.stop()
+
+    assert worker.is_alive()
+    assert host.resource_close_calls == 0
+
+    release.set()
+    runtime.stop()
+    runtime.stop()
+
+    assert not worker.is_alive()
+    assert host.resource_close_calls == 1
