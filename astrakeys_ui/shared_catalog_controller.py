@@ -17,7 +17,7 @@ from astrakeys_core.vp_sheets import (
 logger = logging.getLogger("AstraKeys.shared_catalog_controller")
 
 
-class SharedCatalogController:
+class SharedCatalogController(QtCore.QObject):
     """Manage bundled/online songs and import/export actions for the playlist UI.
 
     The main window remains the owner of the actual widgets, playlist, and
@@ -43,6 +43,7 @@ class SharedCatalogController:
             raise TypeError("browser_dialog_factory must be callable")
         if not callable(catalog_worker_factory):
             raise TypeError("catalog_worker_factory must be callable")
+        super().__init__(host if isinstance(host, QtCore.QObject) else None)
         self.host = host
         self._tr = translate
         self._has_webengine = bool(has_webengine)
@@ -90,6 +91,7 @@ class SharedCatalogController:
         host.shared_catalog = combined
         self.refresh_shared_catalog()
 
+    @QtCore.pyqtSlot(int)
     def _on_playlist_tab_changed(self, index):
         if index == 1 and not self.host._online_catalog_loaded:
             self.refresh_online_shared_catalog()
@@ -117,6 +119,7 @@ class SharedCatalogController:
         host._shared_catalog_worker = worker
         thread.start()
 
+    @QtCore.pyqtSlot(object, object)
     def _on_online_catalog_loaded(self, songs, error):
         host = self.host
         if not error:
@@ -193,6 +196,7 @@ class SharedCatalogController:
         dialog.song_added.connect(self._add_song_to_local)
         dialog.exec()
 
+    @QtCore.pyqtSlot(str, str)
     def _add_song_to_local(self, raw_name, raw_content):
         host = self.host
         try:
