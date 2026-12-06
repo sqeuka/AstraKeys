@@ -4082,6 +4082,7 @@ class BotGUI(QtWidgets.QWidget):
         }
         if section not in indexes:
             return
+        self.current_main_section = section
         self.main_stack.setCurrentIndex(indexes[section])
         for name, button in self.navigation_buttons.items():
             button.setChecked(name == section)
@@ -4130,6 +4131,9 @@ class BotGUI(QtWidgets.QWidget):
         self._fill_shared_search_types()
         self.refresh_shared_catalog()
         self._refresh_midi_ports()
+        self.set_main_section(
+            getattr(self, "current_main_section", "autoplayer")
+        )
         if hasattr(self, 'overlay_window') and self.overlay_window:
             self.overlay_window.refresh_tooltips()
         self.refresh()
