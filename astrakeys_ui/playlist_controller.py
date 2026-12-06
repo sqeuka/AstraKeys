@@ -41,7 +41,7 @@ class PlaylistController:
 
         default = self.translate('songs.default_name', n=len(host.bot.playlist) + 1)
         name, ok = QtWidgets.QInputDialog.getText(
-            self,
+            host,
             self.translate('songs.name_title'),
             self.translate('songs.name_label'),
             text=default,
@@ -52,7 +52,7 @@ class PlaylistController:
         result = host.playlist_service.add_song(host.bot.playlist, name, text)
         if result.reason == "empty":
             QtWidgets.QMessageBox.warning(
-                self, self.translate('ui.error'), self.translate('recording.empty')
+                host, self.translate('ui.error'), self.translate('recording.empty')
             )
             return
 
@@ -84,7 +84,7 @@ class PlaylistController:
             return
 
         reply = QtWidgets.QMessageBox.question(
-            self,
+            host,
             self.translate('songs.delete_title'),
             self.translate('songs.delete_text', name=host.bot.playlist[row][0]),
             QtWidgets.QMessageBox.StandardButton.Yes
@@ -141,7 +141,7 @@ class PlaylistController:
 
         current_name, _content = host.bot.playlist[row]
         new_name, ok = QtWidgets.QInputDialog.getText(
-            self,
+            host,
             self.translate('recordings.rename'),
             self.translate('songs.new_name'),
             text=str(current_name or "Song"),
@@ -180,12 +180,12 @@ class PlaylistController:
         host = self.host
         try:
             host._save_playlist_silent()
-            QtWidgets.QMessageBox.information(self, self.translate('ui.done'), self.playlist_file)
+            QtWidgets.QMessageBox.information(host, self.translate('ui.done'), self.playlist_file)
         except Exception as e:
-            QtWidgets.QMessageBox.critical(self, self.translate('ui.error'), str(e))
+            QtWidgets.QMessageBox.critical(host, self.translate('ui.error'), str(e))
 
 
-    def _on_song_selected(self):
+    def _on_song_selected(self, row):
         host = self.host
         if row < 0 or row >= len(host.bot.playlist):
             return
@@ -208,7 +208,7 @@ class PlaylistController:
         host._apply_profile_to_ui()
 
 
-    def handle_rows_moved(self):
+    def handle_rows_moved(self, *args):
         host = self.host
         QtCore.QTimer.singleShot(0, host._rebuild_playlist_from_list)
 
@@ -258,7 +258,7 @@ class PlaylistController:
 
     def _apply_local_playlist_filter(self):
         host = self.host
-        if not hasattr(self, "song_list") or not hasattr(self, "local_search_input"):
+        if not hasattr(host, "song_list") or not hasattr(host, "local_search_input"):
             return
 
         visible_rows = filter_playlist_indices(
