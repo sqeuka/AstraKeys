@@ -4,7 +4,9 @@ from __future__ import annotations
 
 from PyQt6 import QtCore, QtWidgets
 
+from .composition_editor import CompositionEditorWidget
 from .settings_panels import build_midi_tab, build_settings_tab
+from .trainer import TrainerPanel
 from .widgets import HoverButton
 
 
@@ -463,63 +465,49 @@ def build_main_window(
     # ── Trainer ─────────────────────────────────────────────────────
     trainer_page = QtWidgets.QWidget()
     trainer_layout = QtWidgets.QVBoxLayout(trainer_page)
-    trainer_layout.setContentsMargins(18, 14, 18, 14)
-    trainer_layout.setSpacing(10)
-    self._lbl("navigation.trainer_title", trainer_layout, obj_name="section_label")
-    trainer_hint = self._lbl(
-        "navigation.trainer_hint",
-        trainer_layout,
-        obj_name="status_normal",
-    )
-    trainer_hint.setWordWrap(True)
+    trainer_layout.setContentsMargins(8, 4, 8, 8)
+    trainer_layout.setSpacing(6)
+    self.trainer_panel = TrainerPanel(self.bot, translate=translate)
+    trainer_layout.addWidget(self.trainer_panel, 1)
 
-    self.trainer_record_btn = self._tr_btn(
-        "trainer.record", trainer_layout
-    )
+    trainer_tools = QtWidgets.QHBoxLayout()
+    self.trainer_record_btn = self._tr_btn("trainer.record", trainer_tools)
     self.trainer_record_btn.clicked.connect(self.toggle_recording)
-    self.manage_btn = self._tr_btn(
-        "playlist.manage_recordings", trainer_layout
-    )
+    self.manage_btn = self._tr_btn("playlist.manage_recordings", trainer_tools)
     self.manage_btn.clicked.connect(self.load_and_play)
-    self.history_btn = self._tr_btn(
-        "playlist.history", trainer_layout
-    )
+    self.history_btn = self._tr_btn("playlist.history", trainer_tools)
     self.history_btn.clicked.connect(self.open_history)
-    self.overlay_btn = self._tr_btn(
-        "playlist.overlay", trainer_layout
-    )
+    self.overlay_btn = self._tr_btn("playlist.overlay", trainer_tools)
     self.overlay_btn.clicked.connect(self.toggle_overlay)
-    self.hotkeys_btn = self._tr_btn(
-        "playlist.hotkeys", trainer_layout
-    )
+    self.hotkeys_btn = self._tr_btn("playlist.hotkeys", trainer_tools)
     self.hotkeys_btn.clicked.connect(self.open_hotkeys)
-    trainer_layout.addStretch(1)
+    trainer_layout.addLayout(trainer_tools)
     self.main_stack.addWidget(trainer_page)
 
     # ── Editor ──────────────────────────────────────────────────────
     editor_page = QtWidgets.QWidget()
     editor_layout = QtWidgets.QVBoxLayout(editor_page)
-    editor_layout.setContentsMargins(18, 14, 18, 14)
-    editor_layout.setSpacing(10)
-    self._lbl("navigation.editor_title", editor_layout, obj_name="section_label")
+    editor_layout.setContentsMargins(6, 2, 6, 6)
+    editor_layout.setSpacing(4)
+    self.composition_editor = CompositionEditorWidget(
+        translate=translate,
+    )
+    self.composition_editor.composition_created.connect(self._add_converted_song)
+    self.main_stack.addWidget(editor_page)
+    editor_layout.addWidget(self.composition_editor, 1)
+
+    editor_actions = QtWidgets.QHBoxLayout()
     self.editor_selected_song = self._lbl(
         "navigation.editor_no_song",
-        editor_layout,
+        editor_actions,
         obj_name="status_normal",
     )
     self.editor_selected_song.setWordWrap(True)
     self.editor_open_btn = self._tr_btn(
-        "player.edit_notes", editor_layout
+        "player.edit_notes", editor_actions
     )
     self.editor_open_btn.clicked.connect(self.open_song_notes_editor)
-    editor_hint = self._lbl(
-        "navigation.editor_hint",
-        editor_layout,
-        obj_name="status_normal",
-    )
-    editor_hint.setWordWrap(True)
-    editor_layout.addStretch(1)
-    self.main_stack.addWidget(editor_page)
+    editor_layout.addLayout(editor_actions)
 
     # ── Converter ───────────────────────────────────────────────────
     converter_page = QtWidgets.QWidget()
