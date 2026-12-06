@@ -64,6 +64,7 @@ def test_compact_player_keeps_add_edit_humanization_and_midi_controls():
     assert "songs.add_to_playlist" in source
     assert "self.add_song" in source
     assert "itemDoubleClicked.connect" in source
+    assert "self.edit_notes_btn.clicked.connect(self.open_song_notes_editor)" in source
     assert "build_settings_tab(self, translate=translate)" in source
     assert "build_midi_tab(self, translate=translate)" in source
     assert "self.tabs.setVisible(False)" in source
