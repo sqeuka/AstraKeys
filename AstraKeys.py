@@ -116,6 +116,10 @@ from astrakeys_core.shared_catalog import (
 )
 from astrakeys_core.build_config import BUILD_FLAVOR as _BUILD_FLAVOR
 from astrakeys_platform.paths import AppPaths
+from astrakeys_platform.executable import (
+    expected_executable_filename,
+    resolve_executable_path,
+)
 from astrakeys_platform.settings import get_settings_store
 from astrakeys_platform.playlist_store import PlaylistStore
 from astrakeys_platform.hotkeys import HotkeyStore
@@ -207,11 +211,11 @@ IS_PACKAGED_EXECUTABLE = _is_packaged_executable()
 def _get_application_path():
     """Resolve the actual executable path for PyInstaller and Nuitka builds."""
     if IS_PACKAGED_EXECUTABLE:
-        for candidate in (sys.argv[0] if sys.argv else "", sys.executable):
-            if candidate:
-                absolute = os.path.abspath(candidate)
-                if absolute.lower().endswith(".exe") and os.path.isfile(absolute):
-                    return absolute
+        return resolve_executable_path(
+            (sys.argv[0] if sys.argv else None, sys.executable),
+            __file__,
+            windows=(sys.platform == "win32"),
+        )
     return os.path.abspath(__file__)
 
 
@@ -6130,9 +6134,12 @@ def _run_packaged_self_test(report_path=None):
         ),
         "pyqt6": QtWidgets is not None,
         "build_flavor_valid": BUILD_FLAVOR in UPDATE_FLAVORS,
-        "exe_filename_matches_flavor": (
+        "executable_filename_matches_flavor": (
             os.path.basename(APP_EXECUTABLE_PATH).casefold()
-            == f"AstraKeys-{BUILD_FLAVOR}.exe".casefold()
+            == expected_executable_filename(
+                BUILD_FLAVOR,
+                windows=(sys.platform == "win32"),
+            ).casefold()
         ),
         "webengine_matches_edition": (
             HAS_WEBENGINE if BUILD_FLAVOR == "full" else not HAS_WEBENGINE

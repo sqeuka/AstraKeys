@@ -50,6 +50,8 @@ def test_macos_command_uses_app_bundle_without_windows_options(tmp_path):
     assert "--mode=app" in command
     assert "--enable-plugin=pyqt6" in command
     assert "--macos-app-name=AstraKeys-full" in command
+    assert "--noinclude-dlls=*.dll" in command
+    assert "--noinclude-data-files=*.dll" in command
     assert not any("macos-app-mode" in option for option in command)
     assert not any("windows-" in option for option in command)
     assert "--include-package=astrakeys_app" in command
@@ -62,6 +64,8 @@ def test_linux_command_creates_desktop_entry_without_windows_options(tmp_path):
 
     assert "--mode=app" in command
     assert "--linux-app-console-mode=disable" in command
+    assert "--noinclude-dlls=*.dll" in command
+    assert "--noinclude-data-files=*.dll" in command
     assert not any("windows-" in option or "macos-" in option for option in command)
     assert "--include-package=astrakeys_platform" in command
 

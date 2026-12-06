@@ -7,8 +7,8 @@ this adapter without changing note scheduling or recording logic.
 
 import os
 import platform
-from threading import Lock
 from collections.abc import Callable, Mapping
+from threading import Lock
 from typing import Any, Protocol
 
 from .keyboard_permissions import (

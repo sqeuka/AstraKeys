@@ -617,3 +617,9 @@ UI playback controls and global hotkeys now issue commands through
 protocol (toggle, stop, restart and skip), so a future learning-mode engine can
 implement the same command surface without teaching the UI about its internal
 playback loop. Legacy bot methods remain as compatibility adapters.
+
+
+Unix packaging follow-up: Nuitka's DLL inclusion is filtered for *.dll, so
+Windows-only PortAudio binaries bundled with sounddevice are not passed into
+macOS/Linux builds. Frozen executable path and filename checks now account for
+Unix app-mode binaries that do not use a Windows .exe suffix.
