@@ -16,6 +16,7 @@ from astrakeys_core.playback import (
     build_timed_playback_schedule,
     should_wait_for_timed_event,
 )
+from astrakeys_platform.precision_wait import PrecisionWaiter
 
 logger = logging.getLogger("AstraKeys.playback")
 
@@ -87,6 +88,7 @@ class TimedPlaybackService:
         # perf_counter keeps deadlines monotonic and avoids wall-clock jumps.
         start = time.perf_counter()
         host.playback_elapsed = 0
+        waiter = PrecisionWaiter()
 
         try:
             for scheduled in scheduled_events:
@@ -134,9 +136,10 @@ class TimedPlaybackService:
                     if remaining <= 0:
                         break
                     if remaining > 0.003:
-                        # Sleep while the deadline is still far enough away,
-                        # leaving the final 3 ms for a high-resolution wait.
-                        time.sleep(min(0.005, remaining - 0.002))
+                        # Windows' regular sleep can overshoot short note gaps.
+                        # Use a high-resolution waitable timer when available,
+                        # then spin only for the final 2 ms of each deadline.
+                        waiter.wait(min(0.005, remaining - 0.002))
                         continue
 
                     # Normal sleep granularity can exceed the remaining MIDI event
@@ -190,4 +193,5 @@ class TimedPlaybackService:
         except Exception:
             logger.exception("Timed playback worker failed while sending a key event")
         finally:
+            waiter.close()
             finish_playback()

@@ -85,7 +85,7 @@
 
 ## 🎯 What is AstraKeys
 
-**AstraKeys** — это Windows-студия для Roblox Piano и отдельное нативное Android-приложение. Windows-версия умеет играть и записывать ноты, редактировать записи, работать с MIDI-устройствами и преобразовывать MIDI-файлы в нотацию клавиатуры Roblox. Android-компаньон импортирует MIDI/KAR и аудио, а затем проигрывает ноты на экранном пианино через координаты, которые пользователь калибрует вручную.
+**AstraKeys** — desktop-студия для Roblox Piano: Windows — основная платформа, Linux и macOS доступны как preview-сборки с явно обозначенными ограничениями. Отдельно развивается нативное Android-приложение-компаньон. Настольная версия воспроизводит и записывает ноты, редактирует композиции и записи, работает с MIDI-устройствами и преобразует MIDI/KAR в нотацию клавиатуры Roblox. Android-компаньон импортирует MIDI/KAR и аудио, затем проигрывает ноты на экранном пианино через координаты, которые пользователь калибрует вручную.
 
 Теперь в одном приложении доступны обе части проекта:
 - 🎹 Плеер, запись, редактор и экспорт MIDI
@@ -109,7 +109,7 @@
 - 🔎 VP Sheets: встроенный браузер *(Full)* или внешний браузер *(Lite)*
 - ➕ Импорт открытой композиции *(Full)* или нот из буфера обмена *(Lite)*
 - 🎹 Аккорды в Roblox-нотации
-- 🎯 Два режима: **без задержек** / **с задержками**
+- 🎯 Два режима тайминга: детерминированное воспроизведение / рандомизированная humanization
 - 🎚️ Скорость **0.5× – 2.0×**
 - 🎼 Настройка **BPM** при игре без педали
 - 🪟 Плавающее окно с нотами поверх выбранного приложения
@@ -142,6 +142,15 @@
 </td>
 </tr>
 </table>
+
+### 🎓 Trainer and composition editor
+
+- **Practice mode:** выбрать локальную песню, начальную ноту и длину упражнения; видеть текущие и следующие ноты/аккорды.
+- Проверка правильных и ошибочных нажатий, прогресса и точности; для песен с явными временными метками доступна отдельная оценка относительного ритма.
+- **Piano Roll:** визуальная клавиатура и сетка с шагом в четверть доли; добавление нот, аккорды через Ctrl-click, перемещение по времени и высоте, изменение длительности, undo/delete/clear.
+- Сохранение созданной композиции в стандартный MIDI-файл `.mid` с выбранным BPM или добавление её непосредственно в локальный плейлист.
+
+> Эти возможности описывают проверяемый исходный код текущей ветки. Содержимое публичного установщика определяется последним опубликованным релизом; CI-артефакты pull request не являются публичным релизом.
 
 ### Editions
 
@@ -401,18 +410,18 @@ graph LR
 
 ## 🧩 Internal structure
 
-The reusable core is separated from the desktop interface:
+The desktop application is split into four cooperating layers, while `AstraKeys.py` remains the composition root and compatibility surface:
 
-- `astrakeys_core/notes.py` — Roblox notation parsing, note mapping, timed events and transposition helpers.
-- `astrakeys_core/recordings.py` — safe recording ZIP validation and import helpers.
-- `astrakeys_core/midi.py` — pure conversion of recording events into MIDI notes.
-- `astrakeys_core/audio.py` — deterministic stereo audio-block synthesis.
-- `astrakeys_core/converter.py` — MIDI parsing, tempo-aware quantization, chord grouping and Roblox keyboard notation.
-- `astrakeys_core/transcription.py` — optional audio/video transcription adapters.
-- `astrakeys_converter.py` — integrated PyQt6 converter dialog.
-- `AstraKeys.py` — main PyQt6 interface, playlist, playback orchestration and Windows keyboard/audio/MIDI adapters.
+- `astrakeys_core/` — reusable domain logic: note parsing, timed events, MIDI conversion, composition data, recordings and trainer scoring.
+- `astrakeys_app/` — application services: playback scheduling, playlist workflows, runtime/task ownership and transport state.
+- `astrakeys_platform/` — operating-system and device adapters: keyboard input, window management, permissions, audio, MIDI, persistence and precision waiting.
+- `astrakeys_ui/` — PyQt presentation: main-window composition, playlist controller, Piano Roll editor, trainer, dialogs and widgets.
+- `AstraKeys.py` — connects the application, services and UI; some legacy orchestration and compatibility methods remain here.
+- `android/` — separate native Android companion, not a Python UI port.
 
-The core modules use only the Python standard library and can be tested without starting the GUI.
+The reusable core is designed to be testable without starting the GUI. Platform adapters isolate OS-specific behaviour so unsupported capabilities can be reported explicitly rather than assumed to work everywhere. The extraction of legacy UI/application responsibilities is ongoing; this structure is not a claim that the monolithic entry module has disappeared.
+
+For an evidence-based external assessment, see [Independent technical review guide](docs/INDEPENDENT_REVIEW.md).
 
 ## ⚙️ How it works
 
@@ -595,6 +604,8 @@ pip install sounddevice numpy
 
 Your feedback helps improve AstraKeys.
 
+For external code assessments, use the [independent review guide](docs/INDEPENDENT_REVIEW.md) and ask the reviewer to inspect the exact commit rather than assuming the latest release contains unmerged changes.
+
 - **Report a bug:** [Open the bug report form](https://github.com/sqeuka/AstraKeys/issues/new?template=bug_report.yml).
 - **Suggest a feature:** [Open the suggestion form](https://github.com/sqeuka/AstraKeys/issues/new?template=feature_request.yml).
 - **From the app:** press **Ctrl+Shift+B**, choose Bug, Crash or Suggestion, review the draft, then submit it on GitHub.
@@ -606,11 +617,11 @@ Issues are public. Include the app version, Full/Lite edition and steps to repro
 
 ## 🗺 Roadmap
 
-- [ ] Импорт MIDI в плейлист
-- [ ] Пресеты раскладок (Garry's Mod, Terraria)
+- [ ] End-to-end native verification and platform hardening for Linux/macOS, including permission UX and supported desktop-session coverage
 - [ ] CLI-режим
-- [ ] Linux / macOS (через `xdotool` / `osascript`)
+- [ ] Пресеты раскладок для других игр
 - [ ] Плагины для кастомных раскладок
+- [ ] Прямое воспроизведение MIDI из плейлиста без предварительной конвертации в Roblox-нотацию
 
 Есть идея? [Открой issue](https://github.com/sqeuka/AstraKeys/issues/new/choose).
 
@@ -726,7 +737,7 @@ MIT — используй, форкай, меняй свободно.
 <sub>
 <b>Author:</b> <a href="https://github.com/SMisha2">SMisha2</a>
 &nbsp;·&nbsp;
-<b>Version:</b> <code>1.3.2</code>
+<b>Version:</b> <code>1.5.4</code>
 &nbsp;·&nbsp;
 <b>Updated:</b> 2026
 </sub>

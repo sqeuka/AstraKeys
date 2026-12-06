@@ -1,0 +1,592 @@
+"""Visual piano keyboard and piano-roll composition workspace."""
+
+from __future__ import annotations
+
+import copy
+import math
+from bisect import bisect_right
+
+from PyQt6 import QtCore, QtGui, QtWidgets
+
+from astrakeys_core.composition import serialize_composition
+from astrakeys_core.notes import ROBLOX_KEYS, SHARP_ALIASES, key_to_midi
+
+
+def _piano_entries():
+    entries = []
+    seen = set()
+    for key in ROBLOX_KEYS:
+        pitch = key_to_midi(key)
+        if pitch is None or key in seen:
+            continue
+        seen.add(key)
+        is_black = (key.isalpha() and key.isupper()) or key in SHARP_ALIASES
+        entries.append((key, pitch, is_black))
+    return sorted(entries, key=lambda item: (item[1], item[2], item[0]))
+
+
+class PianoKeyboardWidget(QtWidgets.QWidget):
+    """Scrollable, mouse-playable keyboard labelled with AstraKeys key bindings."""
+
+    key_clicked = QtCore.pyqtSignal(str, object)
+
+    WHITE_WIDTH = 26
+    BLACK_WIDTH = 16
+    KEY_HEIGHT = 104
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._entries = _piano_entries()
+        self._white = [entry for entry in self._entries if not entry[2]]
+        self._white_positions = {
+            key: index * self.WHITE_WIDTH
+            for index, (key, _pitch, _black) in enumerate(self._white)
+        }
+        white_pitches = [pitch for _key, pitch, _black in self._white]
+        self._black_rects = {}
+        for key, pitch, is_black in self._entries:
+            if not is_black:
+                continue
+            index = max(0, bisect_right(white_pitches, pitch - 1) - 1)
+            x = (index + 1) * self.WHITE_WIDTH - self.BLACK_WIDTH // 2
+            self._black_rects[key] = QtCore.QRectF(
+                x, 0, self.BLACK_WIDTH, self.KEY_HEIGHT * 0.66
+            )
+        self.setMinimumSize(self.sizeHint())
+        self.setMouseTracking(True)
+
+    def sizeHint(self):
+        return QtCore.QSize(
+            max(1, len(self._white) * self.WHITE_WIDTH),
+            self.KEY_HEIGHT + 2,
+        )
+
+    def paintEvent(self, _event):
+        painter = QtGui.QPainter(self)
+        painter.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
+        painter.fillRect(self.rect(), self.palette().color(QtGui.QPalette.ColorRole.Window))
+        font = painter.font()
+        font.setPointSize(8)
+        painter.setFont(font)
+        for index, (key, _pitch, _black) in enumerate(self._white):
+            x = index * self.WHITE_WIDTH
+            rect = QtCore.QRectF(x, 0, self.WHITE_WIDTH, self.KEY_HEIGHT)
+            painter.setBrush(QtGui.QColor("#f4f3ef"))
+            painter.setPen(QtGui.QPen(QtGui.QColor("#8d929c"), 1))
+            painter.drawRoundedRect(rect, 2, 2)
+            painter.setPen(QtGui.QColor("#4a4e57"))
+            painter.drawText(
+                QtCore.QRectF(x, self.KEY_HEIGHT - 22, self.WHITE_WIDTH, 16),
+                QtCore.Qt.AlignmentFlag.AlignCenter,
+                key,
+            )
+        for key, rect in self._black_rects.items():
+            painter.setBrush(QtGui.QColor("#252a35"))
+            painter.setPen(QtGui.QPen(QtGui.QColor("#10131a"), 1))
+            painter.drawRoundedRect(rect, 2, 2)
+            painter.setPen(QtGui.QColor("#f0f2f7"))
+            painter.drawText(
+                QtCore.QRectF(rect.x(), rect.bottom() - 19, rect.width(), 14),
+                QtCore.Qt.AlignmentFlag.AlignCenter,
+                key,
+            )
+        painter.end()
+
+    def mousePressEvent(self, event):
+        position = event.position()
+        for key, rect in self._black_rects.items():
+            if rect.contains(position):
+                self.key_clicked.emit(key, event.modifiers())
+                event.accept()
+                return
+        index = int(position.x() // self.WHITE_WIDTH)
+        if 0 <= index < len(self._white) and position.y() <= self.KEY_HEIGHT:
+            key = self._white[index][0]
+            self.key_clicked.emit(key, event.modifiers())
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
+
+class PianoRollWidget(QtWidgets.QWidget):
+    """Scrollable piano-roll canvas displaying notes as timed coloured blocks."""
+
+    note_selected = QtCore.pyqtSignal(int)
+    note_drag_started = QtCore.pyqtSignal(int)
+    note_dragged = QtCore.pyqtSignal(int, float, str)
+    step_selected = QtCore.pyqtSignal(float)
+
+    LEFT = 54
+    TOP = 30
+    STEP_WIDTH = 52
+    ROW_HEIGHT = 15
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.entries = _piano_entries()
+        self.notes = []
+        self.selected_index = -1
+        self.next_step = 0
+        self.steps = 16
+        self._rows = {
+            key: index
+            for index, (key, _pitch, _black) in enumerate(
+                sorted(self.entries, key=lambda item: item[1], reverse=True)
+            )
+        }
+        self._ordered_keys = list(self._rows)
+        self._drag_context = None
+        self._drag_changed = False
+        self.setMouseTracking(True)
+        self._refresh_size()
+
+    def _refresh_size(self):
+        used_steps = max(
+            [16.0]
+            + [
+                float(note["start"]) + float(note["duration"])
+                for note in self.notes
+            ]
+            + [float(self.next_step)]
+        )
+        self.steps = min(max(16, math.ceil(used_steps)), 256)
+        self.setMinimumSize(
+            self.LEFT + self.steps * self.STEP_WIDTH + 8,
+            self.TOP + len(self._ordered_keys) * self.ROW_HEIGHT + 8,
+        )
+        self.resize(self.minimumSizeHint())
+
+    def set_composition(self, notes, next_step, selected_index=-1):
+        self.notes = list(notes)
+        self.next_step = max(0.0, float(next_step))
+        self.selected_index = int(selected_index)
+        self._refresh_size()
+        self.update()
+
+    def minimumSizeHint(self):
+        return QtCore.QSize(
+            self.LEFT + self.steps * self.STEP_WIDTH + 8,
+            self.TOP + len(self._ordered_keys) * self.ROW_HEIGHT + 8,
+        )
+
+    def paintEvent(self, _event):
+        painter = QtGui.QPainter(self)
+        painter.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
+        background = self.palette().color(QtGui.QPalette.ColorRole.Base)
+        painter.fillRect(self.rect(), background)
+        accent = self.palette().color(QtGui.QPalette.ColorRole.Highlight)
+
+        for row, key in enumerate(self._ordered_keys):
+            y = self.TOP + row * self.ROW_HEIGHT
+            if row % 2 == 0:
+                painter.fillRect(
+                    QtCore.QRectF(0, y, self.width(), self.ROW_HEIGHT),
+                    self.palette().color(QtGui.QPalette.ColorRole.AlternateBase),
+                )
+            painter.setPen(self.palette().color(QtGui.QPalette.ColorRole.Text))
+            painter.drawText(
+                QtCore.QRectF(2, y, self.LEFT - 8, self.ROW_HEIGHT),
+                QtCore.Qt.AlignmentFlag.AlignVCenter
+                | QtCore.Qt.AlignmentFlag.AlignRight,
+                key,
+            )
+            painter.setPen(QtGui.QPen(self.palette().color(QtGui.QPalette.ColorRole.Mid), 1))
+            painter.drawLine(self.LEFT, int(y), self.width(), int(y))
+
+        for subdivision in range(self.steps * 4 + 1):
+            beat = subdivision / 4
+            x = self.LEFT + beat * self.STEP_WIDTH
+            is_beat = subdivision % 4 == 0
+            is_bar = subdivision % 16 == 0
+            color = (
+                accent
+                if is_bar
+                else self.palette().color(QtGui.QPalette.ColorRole.Mid)
+            )
+            pen = QtGui.QPen(
+                color,
+                2 if is_bar else 1,
+                QtCore.Qt.PenStyle.SolidLine
+                if is_beat else QtCore.Qt.PenStyle.DotLine,
+            )
+            painter.setPen(pen)
+            painter.drawLine(int(x), self.TOP, int(x), self.height())
+            if is_bar and beat < self.steps:
+                painter.drawText(
+                    QtCore.QRectF(x + 3, 2, 45, 22),
+                    QtCore.Qt.AlignmentFlag.AlignLeft
+                    | QtCore.Qt.AlignmentFlag.AlignVCenter,
+                    str(int(beat // 4) + 1),
+                )
+
+        playhead_x = self.LEFT + self.next_step * self.STEP_WIDTH
+        painter.setPen(QtGui.QPen(accent, 2, QtCore.Qt.PenStyle.DashLine))
+        painter.drawLine(int(playhead_x), self.TOP, int(playhead_x), self.height())
+
+        for index, note in enumerate(self.notes):
+            row = self._rows.get(note["key"])
+            if row is None:
+                continue
+            x = self.LEFT + float(note["start"]) * self.STEP_WIDTH + 2
+            y = self.TOP + row * self.ROW_HEIGHT + 2
+            width = max(8.0, float(note["duration"]) * self.STEP_WIDTH - 4)
+            rect = QtCore.QRectF(x, y, width, self.ROW_HEIGHT - 4)
+            fill = QtGui.QColor(accent)
+            if index == self.selected_index:
+                fill = fill.lighter(145)
+            painter.setPen(QtGui.QPen(fill.darker(125), 1))
+            painter.setBrush(fill)
+            painter.drawRoundedRect(rect, 3, 3)
+
+        painter.end()
+
+    def mousePressEvent(self, event):
+        if event.button() != QtCore.Qt.MouseButton.LeftButton:
+            super().mousePressEvent(event)
+            return
+        point = event.position()
+        x = point.x()
+        y = point.y()
+        step = max(
+            0.0,
+            round(((x - self.LEFT) / self.STEP_WIDTH) * 4) / 4,
+        )
+        if step >= self.steps:
+            step = max(0.0, float(self.steps - 1))
+
+        selected = -1
+        for index, note in enumerate(self.notes):
+            row = self._rows.get(note["key"])
+            if row is None:
+                continue
+            left = self.LEFT + float(note["start"]) * self.STEP_WIDTH
+            right = left + float(note["duration"]) * self.STEP_WIDTH
+            top = self.TOP + row * self.ROW_HEIGHT
+            bottom = top + self.ROW_HEIGHT
+            if left <= x <= right and top <= y <= bottom:
+                selected = index
+                break
+        if selected >= 0:
+            self.note_selected.emit(selected)
+            note = self.notes[selected]
+            self._drag_context = (
+                selected,
+                point,
+                float(note["start"]),
+                str(note["key"]),
+            )
+            self._drag_changed = False
+        elif x >= self.LEFT:
+            self._drag_context = None
+            self.step_selected.emit(step)
+        event.accept()
+
+    def mouseMoveEvent(self, event):
+        if self._drag_context is None or not (
+            event.buttons() & QtCore.Qt.MouseButton.LeftButton
+        ):
+            super().mouseMoveEvent(event)
+            return
+        index, origin, original_start, original_key = self._drag_context
+        point = event.position()
+        beat_delta = round(
+            ((point.x() - origin.x()) / self.STEP_WIDTH) * 4
+        ) / 4
+        original_row = self._rows.get(original_key, 0)
+        row_delta = round((point.y() - origin.y()) / self.ROW_HEIGHT)
+        target_row = max(
+            0, min(len(self._ordered_keys) - 1, original_row + row_delta)
+        )
+        new_start = max(0.0, original_start + beat_delta)
+        new_key = self._ordered_keys[target_row]
+        note = self.notes[index]
+        if (
+            abs(new_start - float(note["start"])) < 0.001
+            and new_key == note["key"]
+        ):
+            return
+        if not self._drag_changed:
+            self.note_drag_started.emit(index)
+            self._drag_changed = True
+        self.note_dragged.emit(index, new_start, new_key)
+
+    def mouseReleaseEvent(self, event):
+        self._drag_context = None
+        self._drag_changed = False
+        super().mouseReleaseEvent(event)
+
+
+class CompositionEditorWidget(QtWidgets.QWidget):
+    """Create songs from clickable piano keys and a visual timed-note grid."""
+
+    composition_created = QtCore.pyqtSignal(str, str)
+    save_midi_requested = QtCore.pyqtSignal(object, int, str)
+
+    def __init__(self, *, translate, parent=None):
+        super().__init__(parent)
+        self._tr = translate
+        self.notes = []
+        self.next_step = 0
+        self.selected_index = -1
+        self._undo_stack = []
+        self._syncing_duration = False
+        self._build_ui()
+
+    def _build_ui(self):
+        root = QtWidgets.QVBoxLayout(self)
+        root.setContentsMargins(10, 8, 10, 10)
+        root.setSpacing(8)
+
+        self.heading_label = QtWidgets.QLabel(self._tr("composer.title"))
+        self.heading_label.setObjectName("section_label")
+        root.addWidget(self.heading_label)
+
+        header = QtWidgets.QHBoxLayout()
+        self.name_edit = QtWidgets.QLineEdit()
+        self.name_edit.setPlaceholderText(self._tr("composer.name_placeholder"))
+        self.name_edit.setText(self._tr("composer.default_name"))
+        self._default_name = self.name_edit.text()
+        header.addWidget(self.name_edit, 1)
+        self.tempo_caption = QtWidgets.QLabel(self._tr("composer.tempo"))
+        header.addWidget(self.tempo_caption)
+        self.bpm_spin = QtWidgets.QSpinBox()
+        self.bpm_spin.setRange(20, 400)
+        self.bpm_spin.setValue(120)
+        self.bpm_spin.setSuffix(" BPM")
+        self.bpm_spin.setFixedWidth(92)
+        header.addWidget(self.bpm_spin)
+        self.duration_caption = QtWidgets.QLabel(self._tr("composer.duration"))
+        header.addWidget(self.duration_caption)
+        self.duration_spin = QtWidgets.QDoubleSpinBox()
+        self.duration_spin.setRange(0.25, 4.0)
+        self.duration_spin.setSingleStep(0.25)
+        self.duration_spin.setValue(1.0)
+        self.duration_spin.setSuffix(
+            " доли" if self._tr("composer.duration") == "Длительность" else " beat"
+        )
+        self.duration_spin.setFixedWidth(92)
+        self.duration_spin.valueChanged.connect(
+            self._apply_selected_duration
+        )
+        header.addWidget(self.duration_spin)
+        root.addLayout(header)
+
+        self.keyboard_scroll = QtWidgets.QScrollArea()
+        self.keyboard_scroll.setWidgetResizable(False)
+        self.keyboard_scroll.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
+        self.keyboard_scroll.setFixedHeight(124)
+        self.keyboard = PianoKeyboardWidget()
+        self.keyboard_scroll.setWidget(self.keyboard)
+        self.keyboard.key_clicked.connect(self._add_from_keyboard)
+        root.addWidget(self.keyboard_scroll)
+
+        self.keyboard_hint = QtWidgets.QLabel(self._tr("composer.keyboard_hint"))
+        self.keyboard_hint.setObjectName("status_normal")
+        self.keyboard_hint.setWordWrap(True)
+        root.addWidget(self.keyboard_hint)
+
+        roll_header = QtWidgets.QHBoxLayout()
+        self.roll_title = QtWidgets.QLabel(self._tr("composer.roll_title"))
+        self.roll_title.setObjectName("section_label")
+        roll_header.addWidget(self.roll_title)
+        self.playhead_label = QtWidgets.QLabel(self._tr("composer.step", step=1))
+        self.playhead_label.setObjectName("status_normal")
+        roll_header.addStretch(1)
+        roll_header.addWidget(self.playhead_label)
+        root.addLayout(roll_header)
+
+        self.roll_scroll = QtWidgets.QScrollArea()
+        self.roll_scroll.setWidgetResizable(False)
+        self.roll_scroll.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
+        self.roll_scroll.setMinimumHeight(250)
+        self.roll = PianoRollWidget()
+        self.roll_scroll.setWidget(self.roll)
+        self.roll.note_selected.connect(self._select_note)
+        self.roll.note_drag_started.connect(self._begin_note_drag)
+        self.roll.note_dragged.connect(self._move_note)
+        self.roll.step_selected.connect(self._select_step)
+        root.addWidget(self.roll_scroll, 1)
+
+        tools = QtWidgets.QHBoxLayout()
+        self.undo_btn = QtWidgets.QPushButton(self._tr("composer.undo"))
+        self.undo_btn.clicked.connect(self.undo)
+        tools.addWidget(self.undo_btn)
+        self.delete_btn = QtWidgets.QPushButton(self._tr("composer.delete_note"))
+        self.delete_btn.clicked.connect(self.delete_selected)
+        tools.addWidget(self.delete_btn)
+        self.clear_btn = QtWidgets.QPushButton(self._tr("composer.clear"))
+        self.clear_btn.clicked.connect(self.clear)
+        tools.addWidget(self.clear_btn)
+        tools.addStretch(1)
+        self.save_midi_btn = QtWidgets.QPushButton(self._tr("composer.save_midi"))
+        self.save_midi_btn.clicked.connect(self.save_midi)
+        tools.addWidget(self.save_midi_btn)
+        self.create_btn = QtWidgets.QPushButton(self._tr("composer.add_to_playlist"))
+        self.create_btn.setProperty("role", "primary")
+        self.create_btn.clicked.connect(self.create_song)
+        tools.addWidget(self.create_btn)
+        root.addLayout(tools)
+
+        self.status_label = QtWidgets.QLabel(self._tr("composer.empty"))
+        self.status_label.setObjectName("status_normal")
+        root.addWidget(self.status_label)
+        self._render()
+
+    def _snapshot(self):
+        self._undo_stack.append((copy.deepcopy(self.notes), self.next_step))
+        if len(self._undo_stack) > 100:
+            self._undo_stack.pop(0)
+
+    def _add_from_keyboard(self, key, modifiers):
+        self._snapshot()
+        self.notes.append({
+            "key": key,
+            "start": self.next_step,
+            "duration": float(self.duration_spin.value()),
+        })
+        if not (modifiers & QtCore.Qt.KeyboardModifier.ControlModifier):
+            self.next_step += 1
+        self.selected_index = len(self.notes) - 1
+        self._render()
+        self.status_label.setText(
+            self._tr("composer.note_added", key=key, step=self.next_step + 1)
+        )
+
+    def _select_note(self, index):
+        self.selected_index = int(index)
+        self.next_step = float(self.notes[index]["start"])
+        self._syncing_duration = True
+        self.duration_spin.setValue(float(self.notes[index]["duration"]))
+        self._syncing_duration = False
+        self._render()
+
+    def _apply_selected_duration(self, duration):
+        if self._syncing_duration or not (
+            0 <= self.selected_index < len(self.notes)
+        ):
+            return
+        if abs(
+            float(self.notes[self.selected_index]["duration"]) - float(duration)
+        ) < 0.001:
+            return
+        self._snapshot()
+        self.notes[self.selected_index]["duration"] = float(duration)
+        self._render()
+
+    def _begin_note_drag(self, _index):
+        self._snapshot()
+
+    def _move_note(self, index, start, key):
+        if not 0 <= int(index) < len(self.notes):
+            return
+        note = self.notes[int(index)]
+        note["start"] = round(max(0.0, float(start)), 2)
+        note["key"] = str(key)
+        if int(index) == self.selected_index:
+            self.next_step = float(note["start"])
+            self._syncing_duration = True
+            self.duration_spin.setValue(float(note["duration"]))
+            self._syncing_duration = False
+        self._render()
+
+    def _select_step(self, step):
+        self.next_step = max(0.0, float(step))
+        self.selected_index = -1
+        self._render()
+
+    def undo(self):
+        if not self._undo_stack:
+            return
+        self.notes, self.next_step = self._undo_stack.pop()
+        self.selected_index = -1
+        self._render()
+
+    def delete_selected(self):
+        if not 0 <= self.selected_index < len(self.notes):
+            return
+        self._snapshot()
+        self.notes.pop(self.selected_index)
+        self.selected_index = -1
+        self._render()
+
+    def clear(self):
+        if not self.notes:
+            return
+        self._snapshot()
+        self.notes.clear()
+        self.next_step = 0
+        self.selected_index = -1
+        self._render()
+        self.status_label.setText(self._tr("composer.empty"))
+
+    def _render(self):
+        self.roll.set_composition(
+            self.notes, self.next_step, self.selected_index
+        )
+        self.playhead_label.setText(
+            self._tr("composer.step", step=self.next_step + 1)
+        )
+        self.undo_btn.setEnabled(bool(self._undo_stack))
+        self.delete_btn.setEnabled(
+            0 <= self.selected_index < len(self.notes)
+        )
+        self.clear_btn.setEnabled(bool(self.notes))
+
+    def retranslate(self):
+        current_default = self.name_edit.text() == self._default_name
+        self.heading_label.setText(self._tr("composer.title"))
+        self.tempo_caption.setText(self._tr("composer.tempo"))
+        self.duration_caption.setText(self._tr("composer.duration"))
+        self.duration_spin.setSuffix(
+            " доли" if self._tr("composer.duration") == "Длительность" else " beat"
+        )
+        self.name_edit.setPlaceholderText(self._tr("composer.name_placeholder"))
+        if current_default:
+            self.name_edit.setText(self._tr("composer.default_name"))
+        self._default_name = self._tr("composer.default_name")
+        self.keyboard_hint.setText(self._tr("composer.keyboard_hint"))
+        self.roll_title.setText(self._tr("composer.roll_title"))
+        self.undo_btn.setText(self._tr("composer.undo"))
+        self.delete_btn.setText(self._tr("composer.delete_note"))
+        self.clear_btn.setText(self._tr("composer.clear"))
+        self.save_midi_btn.setText(self._tr("composer.save_midi"))
+        self.create_btn.setText(self._tr("composer.add_to_playlist"))
+        if not self.notes:
+            self.status_label.setText(self._tr("composer.empty"))
+        self._render()
+
+    def save_midi(self):
+        if not self.notes:
+            self.status_label.setText(self._tr("composer.empty"))
+            return
+        name = self.name_edit.text().strip() or self._tr("composer.default_name")
+        filename, _selected_filter = QtWidgets.QFileDialog.getSaveFileName(
+            self,
+            self._tr("composer.save_midi"),
+            f"{name}.mid",
+            self._tr("composer.midi_filter"),
+        )
+        if not filename:
+            return
+        if not filename.casefold().endswith(".mid"):
+            filename += ".mid"
+        self.save_midi_requested.emit(
+            copy.deepcopy(self.notes),
+            int(self.bpm_spin.value()),
+            filename,
+        )
+
+    def create_song(self):
+        name = self.name_edit.text().strip() or self._tr("composer.default_name")
+        try:
+            content = serialize_composition(self.notes, bpm=self.bpm_spin.value())
+        except (TypeError, ValueError) as exc:
+            self.status_label.setText(str(exc))
+            return
+        if not content:
+            self.status_label.setText(self._tr("composer.empty"))
+            return
+        self.composition_created.emit(content, name)
+        self.status_label.setText(
+            self._tr("composer.created", name=name, count=len(self.notes))
+        )

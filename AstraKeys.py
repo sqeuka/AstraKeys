@@ -84,6 +84,7 @@ from astrakeys_core.recording_editor import (
     reconstruct_legacy_recording_events,
 )
 from astrakeys_core.midi import recording_events_to_midi_notes
+from astrakeys_core.composition import composition_to_midi_notes
 from astrakeys_core.playback import (
     build_note_delay_schedule,
     build_note_release_schedule,
@@ -970,6 +971,62 @@ LANGUAGES = {
         'bug.type_bug_title': '[Ошибка] {summary}',
         'bug.type_crash_title': '[Вылет] {summary}',
         'bug.type_other_title': '[Предложение] {summary}',
+        'navigation.converter': 'Конвертер',
+        'navigation.autoplayer': 'Автоплеер',
+        'navigation.trainer': 'Тренажёр',
+        'navigation.editor': 'Редактор',
+        'navigation.trainer_title': 'Тренажёр и запись исполнения',
+        'navigation.trainer_hint': 'Записывайте собственную игру, открывайте сохранённые исполнения и историю. Отдельная проверка правильности нот будет развиваться в следующих версиях.',
+        'navigation.editor_title': 'Редактор нот',
+        'navigation.editor_no_song': 'Сначала выберите песню в плейлисте.',
+        'navigation.editor_selected': 'Выбрана песня: {name}',
+        'navigation.editor_hint': 'Также можно открыть редактор двойным нажатием на название песни в плейлисте.',
+        'navigation.converter_title': 'Конвертер',
+        'navigation.converter_hint': 'Преобразование MIDI, аудио и видео в нотную запись AstraKeys.',
+        'songs.add_to_playlist': '＋ Добавить песню в плейлист',
+        'settings.panel_toggle': '⚙ Человечность, темп, педаль и MIDI',
+        'trainer.record': '● Начать запись исполнения',
+        'trainer.title': 'Проверка исполнения',
+        'trainer.song': 'Композиция',
+        'trainer.start_note': 'Начать с ноты',
+        'trainer.notes_count': 'Нот во фрагменте',
+        'trainer.target_now': 'СЛЕДУЮЩАЯ НОТА / АККОРД',
+        'trainer.next_notes': 'Дальше по очереди',
+        'trainer.ready': 'Выбери композицию и фрагмент, затем начни тренировку.',
+        'trainer.song_ready': 'В композиции доступно нот: {count}',
+        'trainer.no_song': 'В плейлисте пока нет композиций.',
+        'trainer.no_notes': 'В выбранном фрагменте не найдено нот.',
+        'trainer.start': '▶ Начать тренировку',
+        'trainer.stop': '■ Завершить',
+        'trainer.restart': 'Заново',
+        'trainer.listening': 'Слушаю клавиатуру. Играй ноты по порядку.',
+        'trainer.stopped': 'Тренировка остановлена.',
+        'trainer.correct': 'Верно! Следующая нота.',
+        'trainer.wrong': 'Не та нота: {key}. Попробуй ещё раз.',
+        'trainer.chord_partial': 'Аккорд: {keys} · нажми остальные ноты',
+        'trainer.completed': 'Фрагмент пройден! Отличная работа.',
+        'trainer.rhythm_unavailable': 'Ритм: —',
+        'trainer.rhythm_score': 'Ритм: {score}%',
+        'composer.title': 'Создание композиции',
+        'composer.name_placeholder': 'Название композиции',
+        'composer.default_name': 'Новая композиция',
+        'composer.tempo': 'Темп',
+        'composer.duration': 'Длительность',
+        'composer.keyboard_hint': 'Нажимай клавиши пианино мышью: обычный клик добавляет ноту и переходит к следующей доле; Ctrl + клик добавляет ноту в текущий аккорд. Клик по пустому месту сетки перемещает курсор.',
+        'composer.roll_title': 'Визуальная композиция',
+        'composer.step': 'Позиция: {step}',
+        'composer.undo': '↶ Отменить',
+        'composer.delete_note': 'Удалить выбранную',
+        'composer.clear': 'Очистить',
+        'composer.add_to_playlist': '＋ Создать и добавить в плейлист',
+        'composer.save_midi': 'Сохранить .mid',
+        'composer.midi_filter': 'MIDI-файлы (*.mid)',
+        'composer.midi_unavailable': 'Экспорт MIDI недоступен: не установлен модуль midiutil.',
+        'composer.midi_export_failed': 'Не удалось сохранить MIDI: {error}',
+        'composer.midi_saved': 'MIDI сохранён: {filename}',
+        'composer.empty': 'Добавь ноты на клавиатуре, чтобы собрать композицию.',
+        'composer.note_added': 'Добавлена нота {key}. Следующая позиция: {step}.',
+        'composer.created': 'Композиция «{name}» добавлена ({count} нот).',
 
     },
     'en': {
@@ -1250,6 +1307,62 @@ LANGUAGES = {
         'bug.type_bug_title': '[Bug] {summary}',
         'bug.type_crash_title': '[Crash] {summary}',
         'bug.type_other_title': '[Suggestion] {summary}',
+        'navigation.converter': 'Converter',
+        'navigation.autoplayer': 'Autoplayer',
+        'navigation.trainer': 'Trainer',
+        'navigation.editor': 'Editor',
+        'navigation.trainer_title': 'Trainer and performance recording',
+        'navigation.trainer_hint': 'Record your playing, open saved performances and review play history. Note-by-note practice checking will be developed in a later version.',
+        'navigation.editor_title': 'Note editor',
+        'navigation.editor_no_song': 'Select a song in the playlist first.',
+        'navigation.editor_selected': 'Selected song: {name}',
+        'navigation.editor_hint': 'You can also open the editor by double-clicking a song name in the playlist.',
+        'navigation.converter_title': 'Converter',
+        'navigation.converter_hint': 'Convert MIDI, audio and video into AstraKeys note notation.',
+        'songs.add_to_playlist': '＋ Add song to playlist',
+        'settings.panel_toggle': '⚙ Humanization, tempo, pedal and MIDI',
+        'trainer.record': '● Start recording',
+        'trainer.title': 'Performance check',
+        'trainer.song': 'Song',
+        'trainer.start_note': 'Start at note',
+        'trainer.notes_count': 'Notes in phrase',
+        'trainer.target_now': 'NEXT NOTE / CHORD',
+        'trainer.next_notes': 'Coming up',
+        'trainer.ready': 'Choose a song and phrase, then start practising.',
+        'trainer.song_ready': 'Notes available in this song: {count}',
+        'trainer.no_song': 'There are no songs in the playlist yet.',
+        'trainer.no_notes': 'No playable notes were found in this phrase.',
+        'trainer.start': '▶ Start practice',
+        'trainer.stop': '■ Finish',
+        'trainer.restart': 'Restart',
+        'trainer.listening': 'Listening to the keyboard. Play the notes in order.',
+        'trainer.stopped': 'Practice stopped.',
+        'trainer.correct': 'Correct! Next note.',
+        'trainer.wrong': 'Incorrect note: {key}. Try again.',
+        'trainer.chord_partial': 'Chord: {keys} · press the remaining notes',
+        'trainer.completed': 'Phrase completed! Great work.',
+        'trainer.rhythm_unavailable': 'Rhythm: —',
+        'trainer.rhythm_score': 'Rhythm: {score}%',
+        'composer.title': 'Compose a song',
+        'composer.name_placeholder': 'Composition name',
+        'composer.default_name': 'New composition',
+        'composer.tempo': 'Tempo',
+        'composer.duration': 'Duration',
+        'composer.keyboard_hint': 'Click the piano keys: a normal click adds a note and advances one beat; Ctrl + click adds a note to the current chord. Click an empty grid cell to move the playhead.',
+        'composer.roll_title': 'Composition timeline',
+        'composer.step': 'Position: {step}',
+        'composer.undo': '↶ Undo',
+        'composer.delete_note': 'Delete selected',
+        'composer.clear': 'Clear',
+        'composer.add_to_playlist': '＋ Create and add to playlist',
+        'composer.save_midi': 'Save .mid',
+        'composer.midi_filter': 'MIDI files (*.mid)',
+        'composer.midi_unavailable': 'MIDI export is unavailable because midiutil is not installed.',
+        'composer.midi_export_failed': 'Could not save MIDI: {error}',
+        'composer.midi_saved': 'MIDI saved: {filename}',
+        'composer.empty': 'Add notes on the piano keyboard to start composing.',
+        'composer.note_added': 'Added note {key}. Next position: {step}.',
+        'composer.created': 'Composition "{name}" added ({count} notes).',
     },
 
 
@@ -1674,6 +1787,8 @@ class RobloxPianoBot(QtCore.QObject):
         self.settings_store = get_settings_store(SETTINGS_FILE)
         self.keyboard_backend = keyboard_backend or PynputKeyboardBackend()
         self.keyboard = self.keyboard_backend.controller
+        # The GUI installs a queued Qt-signal callback while the trainer page is active.
+        self.note_input_callback = None
         permission_probe = getattr(self.keyboard_backend, "permission_status", None)
         self.keyboard_permission_report = (
             permission_probe()
@@ -2984,6 +3099,17 @@ class RobloxPianoBot(QtCore.QObject):
                 exc,
             )
 
+    def _handle_physical_note_event(self, key, action):
+        """Keep recording behaviour and forward accepted keys to the trainer."""
+        self._append_recording_event(key, action)
+        callback = self.note_input_callback
+        if callable(callback):
+            try:
+                callback(key, action, time.perf_counter())
+            except RuntimeError:
+                # The owning Qt window may already be closing.
+                self.note_input_callback = None
+
     def listen_keys(self):
         router = KeyboardInputRouter(
             backend=self.keyboard_backend,
@@ -2991,7 +3117,7 @@ class RobloxPianoBot(QtCore.QObject):
             get_pedal_keys=lambda: self.pedal_keys,
             on_hotkey=self._handle_hotkey_action,
             on_pedal_state=self._set_pedal_state,
-            on_note_event=self._append_recording_event,
+            on_note_event=self._handle_physical_note_event,
         )
         router.run()
 
@@ -3699,6 +3825,7 @@ class SongNotesEditorDialog(_SongNotesEditorDialog):
 
 class BotGUI(QtWidgets.QWidget):
     _update_requested = QtCore.pyqtSignal()
+    _training_note_event = QtCore.pyqtSignal(str, str, float)
 
 
     def _fill_shared_search_types(self):
@@ -3801,11 +3928,11 @@ class BotGUI(QtWidgets.QWidget):
         )
         max_width = max(1, screen.width() - 24)
         max_height = max(1, screen.height() - 24)
-        minimum_width = min(760, max_width)
-        minimum_height = min(600, max_height)
+        minimum_width = min(440, max_width)
+        minimum_height = min(560, max_height)
         self.setMinimumSize(minimum_width, minimum_height)
-        width = min(960, max_width)
-        height = min(800, max_height)
+        width = min(560, max_width)
+        height = min(720, max_height)
         self.setGeometry(
             screen.x() + max(0, (screen.width() - width) // 2),
             screen.y() + max(0, (screen.height() - height) // 2),
@@ -3817,7 +3944,10 @@ class BotGUI(QtWidgets.QWidget):
         # A saved window position may belong to a monitor that is no longer
         # connected. Keep the entire window inside the current work area.
         current = self.geometry()
-        width = min(max(minimum_width, current.width()), max_width)
+        width = min(
+            max(minimum_width, current.width()),
+            min(680, max_width),
+        )
         height = min(max(minimum_height, current.height()), max_height)
         x = min(
             max(current.x(), screen.x()),
@@ -3839,6 +3969,11 @@ class BotGUI(QtWidgets.QWidget):
             log_viewer_dialog=LogViewerDialog,
             build_flavor=BUILD_FLAVOR,
         )
+        self._training_note_event.connect(
+            self.trainer_panel.handle_keyboard_event,
+            QtCore.Qt.ConnectionType.QueuedConnection,
+        )
+        self.bot.note_input_callback = self._training_note_event.emit
         self._update_mode_ui()
 
         self.overlay_window = NoteOverlayWindow(bot=self.bot, parent_gui=self)
@@ -3853,6 +3988,7 @@ class BotGUI(QtWidgets.QWidget):
         self.draft_timer.start(2000)
 
         self.load_playlist()
+        self.trainer_panel.refresh_songs()
         self._refresh_midi_ports()
         if self.bot.midi_out_enabled and self.bot.midi_port_name:
             ok, err = self.bot.open_midi_port(self.bot.midi_port_name)
@@ -3992,6 +4128,7 @@ class BotGUI(QtWidgets.QWidget):
 
         self.custom_theme_btn.hide()
         self.log_btn.hide()
+        self.converter_nav_btn.hide()
         if self.playlist_tabs.count() > 1:
             self.playlist_tabs.removeTab(1)
         self.playlist_tabs.tabBar().hide()
@@ -4004,6 +4141,7 @@ class BotGUI(QtWidgets.QWidget):
             self.history_btn,
             self.hotkeys_btn,
             self.converter_btn,
+            self.trainer_record_btn,
             self.rec_btn,
             self.playback_btn,
             self.stop_btn,
@@ -4036,6 +4174,46 @@ class BotGUI(QtWidgets.QWidget):
         for w in (self.min_slider, self.max_slider, self.min_lbl, self.max_lbl):
             w.setEnabled(is_delay_mode)
 
+    def set_main_section(self, section):
+        """Switch the compact main navigation without rebuilding app state."""
+        indexes = {
+            "autoplayer": 0,
+            "trainer": 1,
+            "editor": 2,
+            "converter": 3,
+        }
+        if section not in indexes:
+            return
+        self.current_main_section = section
+        if section != "trainer" and hasattr(self, "trainer_panel"):
+            self.trainer_panel.deactivate()
+        elif section == "trainer" and hasattr(self, "trainer_panel"):
+            self.trainer_panel.refresh_songs()
+        self.main_stack.setCurrentIndex(indexes[section])
+        for name, button in self.navigation_buttons.items():
+            active = name == section
+            button.setChecked(active)
+            button.setProperty("role", "primary" if active else "icon")
+            button.style().unpolish(button)
+            button.style().polish(button)
+        if section == "editor":
+            current_row = self.song_list.currentRow()
+            current_name = (
+                self.bot.playlist[current_row][0]
+                if 0 <= current_row < len(self.bot.playlist)
+                else self.bot.song_name
+            )
+            if current_name:
+                self.editor_selected_song.setText(
+                    tr("navigation.editor_selected", name=current_name)
+                )
+                self.editor_open_btn.setEnabled(True)
+            else:
+                self.editor_selected_song.setText(
+                    tr("navigation.editor_no_song")
+                )
+                self.editor_open_btn.setEnabled(False)
+
     def _retranslate_ui(self):
         for key, items in self._i18n_widgets.items():
             text = tr(key)
@@ -4053,13 +4231,21 @@ class BotGUI(QtWidgets.QWidget):
         self.mode_combo.addItems([tr('settings.mode1'), tr('settings.mode2')])
         self.mode_combo.setCurrentIndex(self.bot.mode - 1)
         self.mode_combo.blockSignals(False)
-        self.tabs.setTabText(0, tr('settings.tab_params'))
-        self.tabs.setTabText(1, tr('settings.tab_midi'))
+        if self.tabs.count() > 0:
+            self.tabs.setTabText(0, tr('settings.tab_params'))
+        if self.tabs.count() > 1:
+            self.tabs.setTabText(1, tr('settings.tab_midi'))
         self.playlist_tabs.setTabText(0, tr('playlist.local_tab'))
-        self.playlist_tabs.setTabText(1, tr('playlist.shared_tab'))
+        if self.playlist_tabs.count() > 1:
+            self.playlist_tabs.setTabText(1, tr('playlist.shared_tab'))
         self._fill_shared_search_types()
         self.refresh_shared_catalog()
         self._refresh_midi_ports()
+        self.trainer_panel.retranslate()
+        self.composition_editor.retranslate()
+        self.set_main_section(
+            getattr(self, "current_main_section", "autoplayer")
+        )
         if hasattr(self, 'overlay_window') and self.overlay_window:
             self.overlay_window.refresh_tooltips()
         self.refresh()
@@ -4169,6 +4355,8 @@ class BotGUI(QtWidgets.QWidget):
 
     def open_song_notes_editor(self):
         index = self.song_list.currentRow()
+        if not 0 <= index < len(self.bot.playlist):
+            index = self.bot.song_index
         if not 0 <= index < len(self.bot.playlist):
             return
         _name, content = self.bot.playlist[index]
@@ -4292,6 +4480,46 @@ class BotGUI(QtWidgets.QWidget):
         dialog.add_to_player.connect(self._add_converted_song)
         dialog.exec()
 
+    def _export_composition_to_midi(self, notes, bpm, filename):
+        """Write a visual composition as a standard beat-based MIDI file."""
+        if not HAS_MIDI:
+            QtWidgets.QMessageBox.warning(
+                self,
+                tr("ui.error"),
+                tr("composer.midi_unavailable"),
+            )
+            return False
+        try:
+            midi_notes = composition_to_midi_notes(notes)
+            if not midi_notes:
+                self.composition_editor.status_label.setText(
+                    tr("composer.empty")
+                )
+                return False
+            midi_file = MIDIFile(1)
+            midi_file.addTempo(0, 0, int(bpm))
+            for pitch, start_beats, duration_beats, velocity in midi_notes:
+                midi_file.addNote(
+                    0, 0, pitch, start_beats, duration_beats, velocity
+                )
+            with open(filename, "wb") as output:
+                midi_file.writeFile(output)
+            if not os.path.isfile(filename) or os.path.getsize(filename) <= 0:
+                raise OSError("MIDI export produced an empty file")
+        except Exception as exc:
+            logger.exception("Could not export composition MIDI: %s", exc)
+            QtWidgets.QMessageBox.warning(
+                self,
+                tr("ui.error"),
+                tr("composer.midi_export_failed", error=str(exc)),
+            )
+            return False
+
+        self.composition_editor.status_label.setText(
+            tr("composer.midi_saved", filename=os.path.basename(filename))
+        )
+        return True
+
     def _add_converted_song(self, content, suggested_name):
         sanitized = self.bot.sanitize_song(content)
         if not sanitized.strip():
@@ -4320,6 +4548,7 @@ class BotGUI(QtWidgets.QWidget):
         self._song_display_cache = None
         self._song_display_last_pos = -1
         self.refresh_list()
+        self.trainer_panel.refresh_songs()
         self._save_playlist_silent()
         self.song_input.clear()
         self.refresh()
@@ -4563,13 +4792,21 @@ class BotGUI(QtWidgets.QWidget):
 
     def add_song(self):
         """Compatibility delegate to the dedicated playlist controller."""
-        return self.playlist_controller.add_song()
+        result = self.playlist_controller.add_song()
+        self.trainer_panel.refresh_songs()
+        return result
+
     def remove_song(self):
         """Compatibility delegate to the dedicated playlist controller."""
-        return self.playlist_controller.remove_song()
+        result = self.playlist_controller.remove_song()
+        self.trainer_panel.refresh_songs()
+        return result
+
     def rename_song(self):
         """Compatibility delegate to the dedicated playlist controller."""
-        return self.playlist_controller.rename_song()
+        result = self.playlist_controller.rename_song()
+        self.trainer_panel.refresh_songs()
+        return result
     def _save_playlist_silent(self):
         """Compatibility delegate to the dedicated playlist controller."""
         return self.playlist_controller._save_playlist_silent()
@@ -4949,8 +5186,10 @@ class BotGUI(QtWidgets.QWidget):
             self.play_btn.setToolTip(tr('player.start_tooltip'))
         if self.bot.is_recording:
             self.rec_btn.setText("■ " + tr('player.btn_stop_rec'))
+            self.trainer_record_btn.setText("■ " + tr('player.btn_stop_rec'))
         else:
             self.rec_btn.setText("● " + tr('player.btn_record'))
+            self.trainer_record_btn.setText(tr('trainer.record'))
         if self.bot.playback_paused:
             self.pause_btn.setText("▶ " + tr('player.btn_resume_playback'))
         else:
@@ -5399,6 +5638,8 @@ class BotGUI(QtWidgets.QWidget):
     
     def closeEvent(self, event):
         try:
+            self.bot.note_input_callback = None
+            self.trainer_panel.deactivate()
             self.bot._log_play_end()
             if self.bot.is_recording:
                 try:

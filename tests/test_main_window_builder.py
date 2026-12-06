@@ -38,3 +38,33 @@ def test_extracted_ui_builders_import_without_application_composition_root():
     )
 
     subprocess.run([sys.executable, "-c", script], check=True)
+
+
+
+def test_compact_main_window_keeps_all_four_primary_sections():
+    import inspect
+
+    source = inspect.getsource(build_main_window)
+    for section in (
+        "navigation.converter",
+        "navigation.autoplayer",
+        "navigation.trainer",
+        "navigation.editor",
+    ):
+        assert section in source
+
+    assert "QtWidgets.QStackedWidget" in source
+    assert "QtCore.Qt.Orientation.Vertical" in source
+
+
+def test_compact_player_keeps_add_edit_humanization_and_midi_controls():
+    import inspect
+
+    source = inspect.getsource(build_main_window)
+    assert "songs.add_to_playlist" in source
+    assert "self.add_song" in source
+    assert "itemDoubleClicked.connect" in source
+    assert "self.edit_notes_btn.clicked.connect(self.open_song_notes_editor)" in source
+    assert "build_settings_tab(self, translate=translate)" in source
+    assert "build_midi_tab(self, translate=translate)" in source
+    assert "self.tabs.setVisible(False)" in source
