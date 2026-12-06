@@ -6,13 +6,40 @@ import html
 import json
 import logging
 import re
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
-from typing import Any
+from typing import Protocol
 
 from PyQt6 import QtCore, QtWidgets
 
 logger = logging.getLogger(__name__)
+
+
+class OverlayWindowState(Protocol):
+    title: str
+    visible: bool
+    minimized: bool
+    bounds: tuple[int, int, int, int]
+
+
+class OverlayWindowBackend(Protocol):
+    @property
+    def available(self) -> bool: ...
+
+    def list_visible_windows(
+        self,
+        *,
+        exclude_handles: Iterable[int] = (),
+    ) -> list[tuple[str, int]]: ...
+
+    def resolve_window(
+        self,
+        title: str,
+        *,
+        preferred_handle: int | None = None,
+    ) -> int | None: ...
+
+    def get_window_state(self, handle: int) -> OverlayWindowState | None: ...
 
 
 class NoteOverlayWindow(QtWidgets.QWidget):
@@ -24,7 +51,7 @@ class NoteOverlayWindow(QtWidgets.QWidget):
         translate: Callable[..., str],
         theme_provider: Callable[[], Mapping[str, str]],
         settings_path: str | Path,
-        window_backend: Any,
+        window_backend: OverlayWindowBackend,
     ):
         # Keep the overlay as an independent top-level window so it remains
         # visible over the selected app even when the main AstraKeys window is minimised.
