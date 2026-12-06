@@ -1,4 +1,5 @@
 from PyQt6 import QtWidgets
+
 from astrakeys_ui.playlist_controller import PlaylistController
 
 
