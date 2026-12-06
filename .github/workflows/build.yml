@@ -218,10 +218,10 @@ jobs:
           from pathlib import Path
 
           from scripts.release_metadata import (
-    read_app_version,
-    version_tuple,
-    prepare_or_reuse_changelog_for_release,
-)
+              read_app_version,
+              version_tuple,
+              prepare_or_reuse_changelog_for_release,
+          )
 
           version = os.environ["RELEASE_VERSION"]
           latest = os.environ["LATEST_VERSION"]
