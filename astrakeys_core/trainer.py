@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from collections.abc import Iterable
 from dataclasses import dataclass
 
@@ -11,6 +12,7 @@ from .notes import (
     TRANSPOSE_END,
     TRANSPOSE_START,
     is_valid_key,
+    parse_timed_note_text,
 )
 
 
@@ -19,6 +21,7 @@ class PracticeNote:
     """One expected piano input; multiple keys represent a chord."""
 
     keys: tuple[str, ...]
+    time_seconds: float | None = None
 
     @property
     def label(self) -> str:
@@ -36,17 +39,18 @@ def extract_practice_notes(
 
     notes: list[PracticeNote] = []
     if str(song or "").startswith(TIMED_MARKER):
-        for match in MIXED_TOKEN_RE.finditer(source):
-            token = match.group(1).strip()
-            action = (match.group(4) or "").casefold()
-            if not token or action == "release":
+        events = parse_timed_note_text(source) or []
+        for event in events:
+            if event.get("action") != "press":
                 continue
-            if token.startswith("[") and token.endswith("]"):
-                token = token[1:-1]
-            token = token.replace("~", "")
-            keys = tuple(dict.fromkeys(char for char in token if is_valid_key(char)))
+            token = event.get("key", "")
+            keys = tuple(dict.fromkeys(
+                char for char in str(token) if is_valid_key(char)
+            ))
             if keys:
-                notes.append(PracticeNote(keys=keys))
+                notes.append(
+                    PracticeNote(keys=keys, time_seconds=float(event["time"]))
+                )
     else:
         # Match the normal playback parser: unbracketed characters are
         # successive notes, while each [ ... ] group is one chord.
@@ -88,8 +92,14 @@ def extract_practice_notes(
 class TrainerSession:
     """Score physical key presses against a short sequence of expected notes."""
 
-    def __init__(self, notes: Iterable[PracticeNote]):
+    def __init__(
+        self,
+        notes: Iterable[PracticeNote],
+        *,
+        timing_tolerance_ms: float = 160.0,
+    ):
         self.notes = list(notes)
+        self.timing_tolerance_ms = max(1.0, float(timing_tolerance_ms))
         self.restart()
 
     def restart(self) -> None:
@@ -97,6 +107,12 @@ class TrainerSession:
         self.correct = 0
         self.wrong = 0
         self._pending: set[str] = set()
+        self._pending_started_at: float | None = None
+        self._first_actual_time: float | None = None
+        self._first_expected_time: float | None = None
+        self.timing_errors_ms: list[float] = []
+        self.timing_scores: list[int] = []
+        self.last_timing_error_ms: float | None = None
         self.last_result = "ready"
 
     @property
@@ -110,6 +126,16 @@ class TrainerSession:
     @property
     def pending_keys(self) -> tuple[str, ...]:
         return tuple(sorted(self._pending))
+
+    @property
+    def timing_accuracy(self) -> int | None:
+        if not self.timing_scores:
+            return None
+        return round(sum(self.timing_scores) / len(self.timing_scores))
+
+    @property
+    def timing_scored(self) -> int:
+        return len(self.timing_scores)
 
     @property
     def completed(self) -> bool:
@@ -126,12 +152,19 @@ class TrainerSession:
         attempts = self.correct + self.wrong
         return round(self.correct * 100 / attempts) if attempts else 100
 
-    def press(self, key: str) -> str:
-        """Register one normalized piano key-down and return its result."""
+    def press(self, key: str, *, timestamp: float | None = None) -> str:
+        """Register a physical key-down and optionally grade its rhythmic timing."""
         if self.completed:
             self.last_result = "completed"
             return self.last_result
         if not isinstance(key, str) or len(key) != 1:
+            return "ignored"
+
+        try:
+            event_time = time.perf_counter() if timestamp is None else float(timestamp)
+        except (TypeError, ValueError, OverflowError):
+            return "ignored"
+        if not (event_time >= 0 and event_time < float("inf")):
             return "ignored"
 
         expected = set(self.current.keys)
@@ -140,14 +173,44 @@ class TrainerSession:
         if key not in expected:
             self.wrong += 1
             self._pending.clear()
+            self._pending_started_at = None
             self.last_result = "wrong"
             return self.last_result
 
+        if not self._pending:
+            self._pending_started_at = event_time
         self._pending.add(key)
         if self._pending == expected:
+            note = self.current
+            actual_onset = (
+                self._pending_started_at
+                if self._pending_started_at is not None
+                else event_time
+            )
+            if note.time_seconds is not None:
+                if self._first_actual_time is None:
+                    self._first_actual_time = actual_onset
+                    self._first_expected_time = note.time_seconds
+                expected_offset = (
+                    note.time_seconds - self._first_expected_time
+                )
+                actual_offset = actual_onset - self._first_actual_time
+                error_ms = (actual_offset - expected_offset) * 1000.0
+                score = max(
+                    0,
+                    round(
+                        100
+                        * (1.0 - abs(error_ms) / self.timing_tolerance_ms)
+                    ),
+                )
+                self.timing_errors_ms.append(error_ms)
+                self.timing_scores.append(score)
+                self.last_timing_error_ms = error_ms
+
             self.correct += 1
             self.index += 1
             self._pending.clear()
+            self._pending_started_at = None
             self.last_result = "completed" if self.completed else "correct"
             return self.last_result
 
