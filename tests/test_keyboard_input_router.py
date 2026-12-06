@@ -62,12 +62,15 @@ def test_router_matches_hotkeys_with_exact_modifier_state():
     backend.on_release(key_event(name="f1"))
     backend.on_release(backend.key.ctrl_l)
 
-    backend.on_press(backend.key.ctrl_l)
     backend.on_press(key_event(name="f1"))
     backend.on_release(key_event(name="f1"))
-    backend.on_release(backend.key.ctrl_l)
 
-    assert actions == ["toggle_play", "toggle_play"]
+    backend.on_press(backend.key.alt_l)
+    backend.on_press(key_event(name="f1"))
+    backend.on_release(key_event(name="f1"))
+    backend.on_release(backend.key.alt_l)
+
+    assert actions == ["toggle_play", "pause_playback"]
     assert pedals == []
     assert notes == []
 
