@@ -9,6 +9,8 @@ changing the existing BotGUI behaviour.
 from __future__ import annotations
 
 from PyQt6 import QtCore, QtWidgets
+
+from .settings_panels import build_midi_tab, build_settings_tab
 from .widgets import HoverButton
 from .settings_panels import build_midi_tab, build_settings_tab
 
