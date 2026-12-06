@@ -71,6 +71,7 @@ from astrakeys_core.recordings import (
     _safe_archive_filename,
     atomic_write_json,
 )
+from astrakeys_core import recording_editor as _recording_editor_ops
 from astrakeys_core.recording_editor import (
     finalize_recording_events,
     reconstruct_legacy_recording_events,
@@ -1562,6 +1563,7 @@ class PedalSettingsDialog(_PedalSettingsDialog):
             translate=tr,
             button_factory=HoverButton,
             safe_filename=_safe_archive_filename,
+            operations=_recording_editor_ops,
             default_keys=DEFAULT_PEDAL_KEYS,
             save_callback=bot.pedal_store.save,
             parent=parent,
