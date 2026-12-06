@@ -1,0 +1,60 @@
+from __future__ import annotations
+
+import pytest
+
+from astrakeys_core.composition import serialize_composition
+from astrakeys_core.notes import TIMED_MARKER, parse_timed_note_text
+
+
+def test_serialize_composition_produces_paired_timed_events():
+    result = serialize_composition(
+        [{"key": "q", "start": 0, "duration": 1}],
+        bpm=120,
+    )
+
+    assert result.startswith(TIMED_MARKER)
+    parsed = parse_timed_note_text(result[len(TIMED_MARKER):])
+    assert parsed is not None
+    assert parsed == [
+        {"time": 0.0, "key": "q", "action": "press", "ctrl": False},
+        {"time": 0.5, "key": "q", "action": "release", "ctrl": False},
+    ]
+
+
+def test_serialize_composition_preserves_chords_and_overlapping_notes():
+    result = serialize_composition(
+        [
+            {"key": "q", "start": 0, "duration": 2},
+            {"key": "e", "start": 0, "duration": 1},
+            {"key": "w", "start": 1, "duration": 1},
+        ],
+        bpm=120,
+    )
+    parsed = parse_timed_note_text(result[len(TIMED_MARKER):])
+
+    assert parsed is not None
+    assert [(event["time"], event["key"], event["action"]) for event in parsed] == [
+        (0.0, "e", "press"),
+        (0.0, "q", "press"),
+        (0.5, "e", "release"),
+        (0.5, "w", "press"),
+        (1.0, "q", "release"),
+        (1.0, "w", "release"),
+    ]
+
+
+@pytest.mark.parametrize("bpm", [0, 19, 401])
+def test_serialize_composition_rejects_invalid_tempo(bpm):
+    with pytest.raises(ValueError):
+        serialize_composition([{"key": "q", "start": 0, "duration": 1}], bpm=bpm)
+
+
+def test_serialize_composition_rejects_invalid_note_and_timing():
+    with pytest.raises(ValueError):
+        serialize_composition([{"key": "?"}], bpm=120)
+    with pytest.raises(ValueError):
+        serialize_composition([{"key": "q", "start": float("nan")}], bpm=120)
+
+
+def test_serialize_composition_returns_empty_text_for_no_notes():
+    assert serialize_composition([], bpm=120) == ""
