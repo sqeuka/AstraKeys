@@ -75,6 +75,22 @@ def test_router_matches_hotkeys_with_exact_modifier_state():
     assert notes == []
 
 
+
+def test_hotkey_release_does_not_leak_into_manual_note_recording():
+    backend, actions, pedals, notes = make_router(
+        hotkeys={"record": "ctrl+q"}
+    )
+
+    backend.on_press(backend.key.ctrl_l)
+    backend.on_press(key_event(char="q"))
+    backend.on_release(key_event(char="q"))
+    backend.on_release(backend.key.ctrl_l)
+
+    assert actions == ["record"]
+    assert pedals == []
+    assert notes == []
+
+
 def test_router_dispatches_manual_notes_and_pedal_edges():
     backend, actions, pedals, notes = make_router(pedal_keys={"-"})
 

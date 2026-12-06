@@ -44,6 +44,7 @@ class KeyboardInputRouter:
         self._windows = (os.name == "nt") if platform_name is None else platform_name == "nt"
         self._pressed: set[str] = set()
         self._held_key_state = KeyboardKeyState()
+        self._suppressed_hotkey_releases: set[tuple[str, object]] = set()
 
     def _key_identity(self, key: Any) -> tuple[str, object]:
         virtual_key = getattr(key, "vk", None)
@@ -123,10 +124,14 @@ class KeyboardInputRouter:
             if base is None:
                 return
 
-            self._held_key_state.press(self._key_identity(key), key_char, base)
+            identity = self._key_identity(key)
+            self._held_key_state.press(identity, key_char, base)
             self._pressed.add(base)
             matched_action = self._matched_hotkey(base)
             if matched_action is not None:
+                # A hotkey may be bound to a normal piano character. Its key-up
+                # must not leak into recording as an orphan note-release event.
+                self._suppressed_hotkey_releases.add(identity)
                 self.on_hotkey(matched_action)
             elif key_char is not None and key_char in set(self.get_pedal_keys()):
                 self.on_pedal_state(True)
@@ -143,7 +148,8 @@ class KeyboardInputRouter:
                 self._pressed.discard(modifier)
                 return
 
-            stored_key = self._held_key_state.release(self._key_identity(key))
+            identity = self._key_identity(key)
+            stored_key = self._held_key_state.release(identity)
             if stored_key is None:
                 key_char = self._normalized_key_char(key)
                 base = self._base_name(key)
@@ -152,6 +158,10 @@ class KeyboardInputRouter:
 
             if base:
                 self._pressed.discard(base)
+
+            if identity in self._suppressed_hotkey_releases:
+                self._suppressed_hotkey_releases.discard(identity)
+                return
 
             if key_char is not None and key_char in set(self.get_pedal_keys()):
                 self.on_pedal_state(False)
