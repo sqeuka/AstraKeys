@@ -5,7 +5,12 @@ import sys
 from pathlib import Path
 from types import SimpleNamespace
 
-from astrakeys_core.notes import MIXED_TOKEN_RE, TIMED_MARKER, TRANSPOSE_END, TRANSPOSE_START
+from astrakeys_core.notes import (
+    MIXED_TOKEN_RE,
+    TIMED_MARKER,
+    TRANSPOSE_END,
+    TRANSPOSE_START,
+)
 from astrakeys_ui.song_display import update_song_display
 
 
