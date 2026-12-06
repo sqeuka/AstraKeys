@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-AstraKeys v1.4.0 — music studio with integrated MIDI converter
+AstraKeys v1.5.4 — desktop music studio and Roblox piano player
 + mixed timed-notes format:  C {1441ms release}   I   [Q I] {214842ms press}
 + optimized "play without pedal" (progressive sleep instead of busy-wait)
 + no virtual keyboard widget
@@ -3590,6 +3590,10 @@ def _run_packaged_self_test(report_path=None):
     keyboard_backend = PynputKeyboardBackend()
     checks = {
         "frozen_runtime": IS_PACKAGED_EXECUTABLE,
+        "self_update_platform_gate": (
+            IS_WINDOWS_UPDATE_SUPPORTED
+            == bool(sys.platform == "win32" and IS_PACKAGED_EXECUTABLE)
+        ),
         "bundle_directory": bool(
             (getattr(sys, "_MEIPASS", None) and os.path.isdir(getattr(sys, "_MEIPASS", "")))
             or (IS_PACKAGED_EXECUTABLE and os.path.isfile(APP_EXECUTABLE_PATH))

@@ -10,6 +10,13 @@
 - Use the precision deadline waiter for ordinary text-song timing as well as timed recordings, with cancellation-aware short slices and a final 2 ms precision window.
 - Close native timing resources only after managed playback workers have exited.
 - Clarify that the Android companion is attached to the latest public GitHub Release rather than pinning documentation to an old version.
+- Extract release checking, download verification and restart orchestration into platform, worker and UI modules; preserve the existing BotGUI update methods as compatibility delegates.
+- Restrict automatic self-update to recognized Windows Full/Lite executables, validate staging and target filenames, and show localized guidance on macOS/Linux.
+- Move the community catalogue and VP Sheets import flow into a GUI-thread controller, and move bulk collection import into the local playlist controller.
+- Make playlist add, remove, rename, reorder and bulk-import mutations roll back when atomic persistence fails; do not stop active playback before a requested removal is safely saved.
+- Extract cached note-preview rendering into its own UI module and test timed-note previews, transpose markers, cursor caching and HTML escaping.
+- Simplify the title bar with palette and overflow menus, combine player metadata into one compact status strip, and replace blinking recording animation with a stable recording indicator.
+- Localize bulk-import results and file-error summaries in Russian and English.
 
 ## 1.5.4
 
