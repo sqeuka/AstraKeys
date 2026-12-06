@@ -19,7 +19,6 @@ __all__ = [
     "AudioNotePlayer",
     "KeyboardBackend",
     "KeyboardPermissionReport",
-    "inspect_keyboard_permissions",
     "LinuxX11WindowBackend",
     "MacOSWindowBackend",
     "MidiOutputService",
@@ -31,4 +30,5 @@ __all__ = [
     "WindowsKeyStateBackend",
     "WindowsWindowBackend",
     "create_window_backend",
+    "inspect_keyboard_permissions",
 ]

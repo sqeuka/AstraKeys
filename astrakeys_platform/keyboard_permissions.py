@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+import logging
 import os
 import platform
 from collections.abc import Callable, Mapping
 from dataclasses import asdict, dataclass
 from typing import Any
+
+
+logger = logging.getLogger("AstraKeys.keyboard_permissions")
 
 
 @dataclass(frozen=True, slots=True)
@@ -202,8 +206,8 @@ def load_macos_permission_probes() -> dict[str, Callable[[], object]]:
             probes["listen"] = listen_probe
         if callable(post_probe):
             probes["post"] = post_probe
-    except Exception:  # noqa: BLE001 - PyObjC is optional
-        pass
+    except Exception as exc:  # noqa: BLE001 - PyObjC is optional
+        logger.debug("CoreGraphics permission probes are unavailable: %s", exc)
 
     try:
         import ApplicationServices
@@ -211,6 +215,6 @@ def load_macos_permission_probes() -> dict[str, Callable[[], object]]:
         accessibility_probe = getattr(ApplicationServices, "AXIsProcessTrusted", None)
         if callable(accessibility_probe):
             probes["accessibility"] = accessibility_probe
-    except Exception:  # noqa: BLE001 - PyObjC is optional
-        pass
+    except Exception as exc:  # noqa: BLE001 - PyObjC is optional
+        logger.debug("Accessibility permission probe is unavailable: %s", exc)
     return probes
