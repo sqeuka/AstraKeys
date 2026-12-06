@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import hashlib
 import threading
-from pathlib import Path
 
 from astrakeys_platform import updater
 
@@ -81,6 +80,7 @@ def test_download_asset_removes_partial_file_when_stream_exceeds_limit(tmp_path,
         "https://github.com/sqeuka/AstraKeys/releases/download/v1.0/asset.bin",
         destination,
         expected_size=2,
+        max_retries=1,
     )
 
     assert ok is False

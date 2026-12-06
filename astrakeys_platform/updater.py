@@ -9,7 +9,6 @@ import sys
 import time
 
 import requests
-
 from astrakeys_core.update_manager import MAX_UPDATE_ASSET_BYTES
 
 
@@ -68,9 +67,12 @@ def download_asset_to_file(
 
                 if declared_size is not None and declared_size <= 0:
                     raise RuntimeError("The update server returned an invalid Content-Length.")
-                if expected_size is not None and declared_size is not None:
-                    if declared_size != expected_size:
-                        raise RuntimeError(
+                if (
+                    expected_size is not None
+                    and declared_size is not None
+                    and declared_size != expected_size
+                ):
+                    raise RuntimeError(
                             f"Update size mismatch: server declared {declared_size} "
                             f"bytes, release metadata declares {expected_size}."
                         )
@@ -119,7 +121,13 @@ def download_asset_to_file(
                     continue
                 remove_partial()
                 return False, size_error
-        except Exception as exc:
+        except (
+            requests.RequestException,
+            OSError,
+            RuntimeError,
+            TypeError,
+            ValueError,
+        ) as exc:
             if cancel_event is not None and cancel_event.is_set():
                 remove_partial()
                 return False, "__cancelled__"
@@ -187,6 +195,6 @@ exit
         output.write(bat)
     try:
         os.startfile(bat_path)
-    except Exception:
+    except (AttributeError, OSError):
         os.system(f'start "" "{bat_path}"')
     sys.exit(0)

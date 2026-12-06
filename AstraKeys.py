@@ -160,6 +160,9 @@ WINDOWS_BACKEND = WindowsWindowBackend()
 WINDOW_BACKEND = create_window_backend()
 from astrakeys_core.update_manager import (
     FLAVORS as UPDATE_FLAVORS,
+    MAX_UPDATE_ASSET_BYTES,
+    fetch_release_catalog,
+    parse_checksum_file,
     select_release,
 )
 from astrakeys_converter import ConverterDialog
