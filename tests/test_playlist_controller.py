@@ -193,3 +193,93 @@ def test_playlist_controller_is_a_gui_affine_qobject_when_host_is_qt_widget():
     assert controller.parent() is host
     assert controller.thread() == application.thread()
     host.close()
+
+def test_playlist_controller_commit_rolls_back_failed_persistence():
+    from types import SimpleNamespace
+
+    from astrakeys_ui.playlist_controller import PlaylistController
+
+    original = [("Before", "q w e")]
+    host = SimpleNamespace(
+        bot=SimpleNamespace(playlist=list(original)),
+        _save_playlist_silent=lambda: False,
+        refresh_count=0,
+        refresh_list=lambda: setattr(host, "refresh_count", host.refresh_count + 1),
+    )
+    controller = PlaylistController(
+        host,
+        translate=lambda key, **values: key,
+        backup_playlist=lambda: None,
+        save_draft=lambda _value: None,
+        playlist_file="playlist.json",
+    )
+
+    assert not controller._commit_playlist([("After", "r t y")])
+    assert host.bot.playlist == original
+    assert host.refresh_count == 1
+
+
+def test_playlist_controller_commit_keeps_candidate_after_successful_save():
+    from types import SimpleNamespace
+
+    from astrakeys_ui.playlist_controller import PlaylistController
+
+    host = SimpleNamespace(
+        bot=SimpleNamespace(playlist=[("Before", "q w e")]),
+        _save_playlist_silent=lambda: True,
+        refresh_list=lambda: None,
+    )
+    controller = PlaylistController(
+        host,
+        translate=lambda key, **values: key,
+        backup_playlist=lambda: None,
+        save_draft=lambda _value: None,
+        playlist_file="playlist.json",
+    )
+
+    candidate = [("After", "r t y")]
+    assert controller._commit_playlist(candidate)
+    assert host.bot.playlist == candidate
+
+
+def test_playlist_controller_add_does_not_change_playlist_when_save_fails(monkeypatch):
+    from types import SimpleNamespace
+
+    from PyQt6 import QtWidgets
+    from astrakeys_ui.playlist_controller import PlaylistController
+
+    monkeypatch.setattr(QtWidgets.QInputDialog, "getText", lambda *_a, **_k: ("New", True))
+    warnings = []
+    monkeypatch.setattr(QtWidgets.QMessageBox, "warning", lambda *args: warnings.append(args))
+
+    original = [("Existing", "q w e")]
+    host = SimpleNamespace(
+        bot=SimpleNamespace(playlist=list(original)),
+        song_input=SimpleNamespace(toPlainText=lambda: "r t y"),
+        playlist_service=SimpleNamespace(
+            add_song=lambda *_a, **_k: SimpleNamespace(
+                reason=None,
+                songs=original + [("New", "r t y")],
+                was_empty=False,
+                index=1,
+                name="New",
+                content="r t y",
+            )
+        ),
+        _save_playlist_silent=lambda: False,
+        refresh_count=0,
+        refresh_list=lambda: setattr(host, "refresh_count", host.refresh_count + 1),
+    )
+    controller = PlaylistController(
+        host,
+        translate=lambda key, **values: key.format(**values) if values else key,
+        backup_playlist=lambda: None,
+        save_draft=lambda _value: None,
+        playlist_file="playlist.json",
+    )
+
+    controller.add_song()
+
+    assert host.bot.playlist == original
+    assert host.refresh_count == 1
+    assert len(warnings) == 1

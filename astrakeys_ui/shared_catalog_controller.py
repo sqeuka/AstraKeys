@@ -233,6 +233,14 @@ class SharedCatalogController(QtCore.QObject):
         name = result.name
         sanitized = result.content
         was_empty = result.was_empty
+        if not host._save_playlist_silent():
+            host.bot.playlist = previous_playlist
+            host.refresh_list()
+            QtWidgets.QMessageBox.warning(
+                host, self._tr("ui.error"), self._tr("playlist.save_failed")
+            )
+            return False
+
         if was_empty:
             host.bot.song_index = 0
             host.bot.song_name = name
@@ -242,17 +250,6 @@ class SharedCatalogController(QtCore.QObject):
             host.bot.progress = 0
             host.bot._reset_ctrl_state()
             host.bot._apply_song_profile()
-
-        if not host._save_playlist_silent():
-            host.bot.playlist = previous_playlist
-            if was_empty:
-                host.bot.song_index = 0
-                host.bot.song_name = ""
-                host.bot.song = ""
-            QtWidgets.QMessageBox.warning(
-                host, self._tr("ui.error"), self._tr("playlist.save_failed")
-            )
-            return False
 
         host.local_search_input.clear()
         host._local_playlist_search_timer.stop()

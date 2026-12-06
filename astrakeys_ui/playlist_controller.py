@@ -218,11 +218,11 @@ class PlaylistController(QtCore.QObject):
         if not text:
             return
 
-        default = self.translate('songs.default_name', n=len(host.bot.playlist) + 1)
+        default = self.translate("songs.default_name", n=len(host.bot.playlist) + 1)
         name, ok = QtWidgets.QInputDialog.getText(
             host,
-            self.translate('songs.name_title'),
-            self.translate('songs.name_label'),
+            self.translate("songs.name_title"),
+            self.translate("songs.name_label"),
             text=default,
         )
         if not ok or not name.strip():
@@ -231,11 +231,18 @@ class PlaylistController(QtCore.QObject):
         result = host.playlist_service.add_song(host.bot.playlist, name, text)
         if result.reason == "empty":
             QtWidgets.QMessageBox.warning(
-                host, self.translate('ui.error'), self.translate('recording.empty')
+                host, self.translate("ui.error"), self.translate("recording.empty")
             )
             return
 
-        host.bot.playlist = list(result.songs)
+        if not self._commit_playlist(result.songs):
+            QtWidgets.QMessageBox.warning(
+                host,
+                self.translate("ui.error"),
+                self.translate("playlist.save_failed"),
+            )
+            return
+
         if result.was_empty:
             host.bot.song_index = 0
             host.bot.song_name = result.name
@@ -251,10 +258,8 @@ class PlaylistController(QtCore.QObject):
         host._local_playlist_search_timer.stop()
         host.refresh_list()
         host.song_list.setCurrentRow(result.index)
-        host._save_playlist_silent()
         host.song_input.clear()
         self.save_draft("")
-
 
     def remove_song(self):
         host = self.host
@@ -264,8 +269,8 @@ class PlaylistController(QtCore.QObject):
 
         reply = QtWidgets.QMessageBox.question(
             host,
-            self.translate('songs.delete_title'),
-            self.translate('songs.delete_text', name=host.bot.playlist[row][0]),
+            self.translate("songs.delete_title"),
+            self.translate("songs.delete_text", name=host.bot.playlist[row][0]),
             QtWidgets.QMessageBox.StandardButton.Yes
             | QtWidgets.QMessageBox.StandardButton.No,
         )
@@ -279,8 +284,14 @@ class PlaylistController(QtCore.QObject):
         )
         if result is None:
             return
+        if not self._commit_playlist(result.songs):
+            QtWidgets.QMessageBox.warning(
+                host,
+                self.translate("ui.error"),
+                self.translate("playlist.save_failed"),
+            )
+            return
 
-        host.bot.playlist = list(result.songs)
         host.bot.song_index = result.selected_index
         removing_current = result.removed_current
 
@@ -309,8 +320,8 @@ class PlaylistController(QtCore.QObject):
             host.bot._apply_song_profile()
 
         host.refresh_list()
-        host._save_playlist_silent()
-
+        if hasattr(host, "trainer_panel"):
+            host.trainer_panel.refresh_songs()
 
     def rename_song(self):
         host = self.host
@@ -321,8 +332,8 @@ class PlaylistController(QtCore.QObject):
         current_name, _content = host.bot.playlist[row]
         new_name, ok = QtWidgets.QInputDialog.getText(
             host,
-            self.translate('recordings.rename'),
-            self.translate('songs.new_name'),
+            self.translate("recordings.rename"),
+            self.translate("songs.new_name"),
             text=str(current_name or "Song"),
         )
         if not ok or not new_name.strip():
@@ -335,8 +346,14 @@ class PlaylistController(QtCore.QObject):
         )
         if result is None:
             return
+        if not self._commit_playlist(result.songs):
+            QtWidgets.QMessageBox.warning(
+                host,
+                self.translate("ui.error"),
+                self.translate("playlist.save_failed"),
+            )
+            return
 
-        host.bot.playlist = list(result.songs)
         if row == host.bot.song_index:
             host.bot.song_name = result.name
         item = host.song_list.item(row)
@@ -346,8 +363,25 @@ class PlaylistController(QtCore.QObject):
         if row < len(host._local_playlist_search_names):
             host._local_playlist_search_names[row] = result.name.casefold()
         host._apply_local_playlist_filter()
-        host._save_playlist_silent()
+        if hasattr(host, "trainer_panel"):
+            host.trainer_panel.refresh_songs()
 
+    def _commit_playlist(self, candidate, *, refresh_on_failure=True):
+        """Persist a candidate playlist atomically or restore the previous model."""
+        host = self.host
+        previous = list(host.bot.playlist)
+        host.bot.playlist = list(candidate)
+        try:
+            saved = bool(host._save_playlist_silent())
+        except (OSError, RuntimeError, TypeError, ValueError):
+            saved = False
+        if saved:
+            return True
+
+        host.bot.playlist = previous
+        if refresh_on_failure:
+            host.refresh_list()
+        return False
 
     def _save_playlist_silent(self):
         host = self.host
@@ -399,41 +433,48 @@ class PlaylistController(QtCore.QObject):
         host.song_list.setUpdatesEnabled(False)
         old_index = host.bot.song_index
         current_song = (host.bot.song_name, host.bot.song)
+        committed = False
         try:
-            new_playlist = []
+            reordered = []
             for row in range(host.song_list.count()):
                 item = host.song_list.item(row)
                 content = item.data(QtCore.Qt.ItemDataRole.UserRole) or ""
-                new_playlist.append((item.text(), content))
+                reordered.append((item.text(), content))
 
             result = host.playlist_service.reorder_playlist(
-                new_playlist,
+                reordered,
                 current_song,
                 old_index,
             )
-            host.bot.playlist = list(result.songs)
-            host.bot.song_index = result.selected_index
-            if result.songs:
-                host.bot.song_name, host.bot.song = result.songs[result.selected_index]
-            else:
-                host.bot.song_index = 0
-                host.bot.song_name = ""
-                host.bot.song = ""
+            committed = self._commit_playlist(
+                result.songs,
+                refresh_on_failure=False,
+            )
+            if committed:
+                host.bot.song_index = result.selected_index
+                if result.songs:
+                    host.bot.song_name, host.bot.song = result.songs[result.selected_index]
+                else:
+                    host.bot.song_index = 0
+                    host.bot.song_name = ""
+                    host.bot.song = ""
 
-            host._local_playlist_search_names = [
-                name.casefold() for name, _content in new_playlist
-            ]
-            if new_playlist:
-                host.song_list.setCurrentRow(result.selected_index)
+                host._local_playlist_search_names = [
+                    name.casefold() for name, _content in result.songs
+                ]
+                if result.songs:
+                    host.song_list.setCurrentRow(result.selected_index)
         finally:
             host.song_list.blockSignals(was_signals_blocked)
             host.song_list.setUpdatesEnabled(was_updates_enabled)
             if was_updates_enabled:
                 host.song_list.update()
 
-        host._save_playlist_silent()
+        if not committed:
+            host.refresh_list()
+            return False
         host._apply_local_playlist_filter()
-
+        return True
 
     def _apply_local_playlist_filter(self):
         host = self.host
