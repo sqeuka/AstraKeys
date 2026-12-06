@@ -11,7 +11,6 @@ from typing import Any, Protocol
 
 from PyQt6 import QtCore, QtWidgets
 
-from astrakeys_core.recordings import _safe_archive_filename
 from astrakeys_core.recording_editor import (
     delete_recording_note,
     edit_recording_note,
@@ -22,6 +21,7 @@ from astrakeys_core.recording_editor import (
     reconstruct_legacy_recording_events,
     shift_recording_events,
 )
+from astrakeys_core.recordings import _safe_archive_filename
 
 
 logger = logging.getLogger("AstraKeys.recording_editor_dialog")
@@ -349,7 +349,7 @@ class RecordingEditorDialog(QtWidgets.QDialog):
             self._tr("editor.discard"),
             QtWidgets.QMessageBox.ButtonRole.DestructiveRole,
         )
-        cancel_button = box.addButton(
+        box.addButton(
             self._tr("ui.cancel"),
             QtWidgets.QMessageBox.ButtonRole.RejectRole,
         )
