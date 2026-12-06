@@ -189,7 +189,7 @@ def perform_replacement_and_restart(new_file, target_name, is_frozen):
     executable_path = sys.argv[0] if sys.argv else None
     if not is_self_update_supported(is_frozen, executable_path):
         raise RuntimeError(
-            "Self-update is supported only in packaged Windows AstraKeys EXE builds"
+            "Self-update is supported only in packaged EXE builds on Windows"
         )
     if not is_valid_update_target_name(target_name):
         raise RuntimeError("The update target filename is not a supported AstraKeys edition.")
