@@ -6028,7 +6028,7 @@ class BotGUI(QtWidgets.QWidget):
                 name.casefold() for name, _content in new_playlist
             ]
             if new_playlist:
-                self.song_list.setCurrentRow(selected_index)
+                self.song_list.setCurrentRow(result.selected_index)
         finally:
             self.song_list.blockSignals(was_signals_blocked)
             self.song_list.setUpdatesEnabled(was_updates_enabled)
