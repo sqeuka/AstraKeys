@@ -2,8 +2,6 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
-from PyQt6 import QtCore, QtWidgets
-
 from astrakeys_ui.shared_catalog_controller import SharedCatalogController
 
 
