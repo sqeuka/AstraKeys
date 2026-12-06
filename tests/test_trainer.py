@@ -116,7 +116,7 @@ def test_trainer_reduces_rhythm_score_for_late_or_early_notes():
     session.press("q", timestamp=10.0)
     session.press("w", timestamp=10.2)
 
-    assert session.last_timing_error_ms == -300.0 or session.last_timing_error_ms == 300.0
+    assert abs(session.last_timing_error_ms + 300.0) < 0.001
     assert session.timing_accuracy == 50
 
 
