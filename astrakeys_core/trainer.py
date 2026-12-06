@@ -7,7 +7,6 @@ from typing import Iterable
 
 from .notes import (
     MIXED_TOKEN_RE,
-    ROBLOX_KEYS,
     TIMED_MARKER,
     TRANSPOSE_END,
     TRANSPOSE_START,
