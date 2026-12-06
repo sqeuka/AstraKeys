@@ -249,6 +249,7 @@ class CompositionEditorWidget(QtWidgets.QWidget):
     """Create songs from clickable piano keys and a visual timed-note grid."""
 
     composition_created = QtCore.pyqtSignal(str, str)
+    save_midi_requested = QtCore.pyqtSignal(object, int, str)
 
     def __init__(self, *, translate, parent=None):
         super().__init__(parent)
@@ -340,6 +341,9 @@ class CompositionEditorWidget(QtWidgets.QWidget):
         self.clear_btn.clicked.connect(self.clear)
         tools.addWidget(self.clear_btn)
         tools.addStretch(1)
+        self.save_midi_btn = QtWidgets.QPushButton(self._tr("composer.save_midi"))
+        self.save_midi_btn.clicked.connect(self.save_midi)
+        tools.addWidget(self.save_midi_btn)
         self.create_btn = QtWidgets.QPushButton(self._tr("composer.add_to_playlist"))
         self.create_btn.setProperty("role", "primary")
         self.create_btn.clicked.connect(self.create_song)
@@ -436,10 +440,32 @@ class CompositionEditorWidget(QtWidgets.QWidget):
         self.undo_btn.setText(self._tr("composer.undo"))
         self.delete_btn.setText(self._tr("composer.delete_note"))
         self.clear_btn.setText(self._tr("composer.clear"))
+        self.save_midi_btn.setText(self._tr("composer.save_midi"))
         self.create_btn.setText(self._tr("composer.add_to_playlist"))
         if not self.notes:
             self.status_label.setText(self._tr("composer.empty"))
         self._render()
+
+    def save_midi(self):
+        if not self.notes:
+            self.status_label.setText(self._tr("composer.empty"))
+            return
+        name = self.name_edit.text().strip() or self._tr("composer.default_name")
+        filename, _selected_filter = QtWidgets.QFileDialog.getSaveFileName(
+            self,
+            self._tr("composer.save_midi"),
+            f"{name}.mid",
+            self._tr("composer.midi_filter"),
+        )
+        if not filename:
+            return
+        if not filename.casefold().endswith(".mid"):
+            filename += ".mid"
+        self.save_midi_requested.emit(
+            copy.deepcopy(self.notes),
+            int(self.bpm_spin.value()),
+            filename,
+        )
 
     def create_song(self):
         name = self.name_edit.text().strip() or self._tr("composer.default_name")
