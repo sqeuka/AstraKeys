@@ -37,3 +37,18 @@ def test_missing_icon_does_not_break_packaging(tmp_path):
 
 def test_repository_icon_is_within_the_configured_limit():
     assert Path(build_windows.ICON_FILE).stat().st_size <= build_windows.MAX_ICON_BYTES
+
+
+
+def test_nuitka_command_includes_the_application_services_package(tmp_path):
+    exe_file = tmp_path / "AstraKeys-lite.exe"
+
+    command = build_windows._build_command(
+        "lite",
+        "1.5.3",
+        build_windows.EXPECTED_NUITKA,
+        tmp_path,
+        exe_file,
+    )
+
+    assert "--include-package=astrakeys_app" in command
