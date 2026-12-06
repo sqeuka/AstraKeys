@@ -51,6 +51,7 @@ from astrakeys_app.playlist_service import PlaylistService
 from astrakeys_app.song_playback_service import SongPlaybackService
 from astrakeys_app.transport_controller import TransportController
 from astrakeys_app.transport_state import PlaybackTransportState
+from astrakeys_app.update_controller import UpdateControllerMixin
 from astrakeys_platform.precision_wait import PrecisionWaiter
 
 from astrakeys_core.notes import (
@@ -2362,7 +2363,7 @@ class SongNotesEditorDialog(_SongNotesEditorDialog):
         super().__init__(song, parent, translate=tr)
 
 
-class BotGUI(QtWidgets.QWidget):
+class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
     _update_requested = QtCore.pyqtSignal()
     _training_note_event = QtCore.pyqtSignal(str, str, float)
 
@@ -2408,6 +2409,19 @@ class BotGUI(QtWidgets.QWidget):
     def __init__(self, bot):
         super().__init__()
         self.bot = bot
+        self._configure_update_controller(
+            translate=tr,
+            packaged_executable=IS_PACKAGED_EXECUTABLE,
+            build_flavor=BUILD_FLAVOR,
+            current_version=CURRENT_VERSION,
+            select_release=select_release,
+            version_parser=version_tuple,
+            selection_dialog_factory=UpdateSelectionDialog,
+            progress_dialog_factory=UpdateProgressDialog,
+            release_worker_factory=_ReleaseCatalogWorker,
+            download_worker_factory=_UpdateDownloadWorker,
+            replace_and_restart=perform_replacement_and_restart,
+        )
         self.playlist_service = PlaylistService()
         self.playlist_store = PlaylistStore(PLAYLIST_FILE)
         self.playlist_controller = PlaylistController(
@@ -2436,10 +2450,6 @@ class BotGUI(QtWidgets.QWidget):
         self._save_settings_timer.setSingleShot(True)
         self._save_settings_timer.setInterval(500)
         self._save_settings_timer.timeout.connect(self.bot.save_app_settings)
-        self.update_progress = None
-        self._update_dialog = None
-        self._update_pause_event = None
-        self._update_cancel_event = None
         self._local_playlist_search_names = []
         self._local_playlist_search_timer = QtCore.QTimer(self)
         self._local_playlist_search_timer.setSingleShot(True)
@@ -3955,200 +3965,6 @@ class BotGUI(QtWidgets.QWidget):
                 logger.error("MIDI test error: %s", exc)
 
         self.bot.application_runtime.start_task("midi-test", go)
-
-    def gui_update_client(self, automatic=False):
-        if getattr(self, "_update_in_progress", False):
-            return
-        if not IS_PACKAGED_EXECUTABLE:
-            if not automatic:
-                self.show_message_box(
-                    tr("update.error"),
-                    "Автообновление доступно только в EXE-сборке. "
-                    "Скачайте подходящую редакцию из GitHub Releases.",
-                )
-            return
-
-        self._update_in_progress = True
-        self._update_automatic = bool(automatic)
-
-        thread = QtCore.QThread(self)
-        worker = _ReleaseCatalogWorker()
-        worker.moveToThread(thread)
-        thread.started.connect(worker.run)
-        worker.completed.connect(self._on_update_catalog_loaded)
-        worker.completed.connect(thread.quit)
-        worker.completed.connect(worker.deleteLater)
-        thread.finished.connect(thread.deleteLater)
-        thread.finished.connect(
-            lambda: setattr(self, "_release_lookup_thread", None)
-        )
-        self._release_lookup_thread = thread
-        self._release_lookup_worker = worker
-        thread.start()
-
-    def _on_update_catalog_loaded(self, releases, error):
-        if error:
-            logger.warning("Could not check AstraKeys updates: %s", error)
-            self._finish_update(
-                tr("update.error") + ": " + str(error),
-                show_message=not self._update_automatic,
-            )
-            return
-        if not releases:
-            self._finish_update(
-                tr("update.no_compatible"),
-                show_message=not self._update_automatic,
-            )
-            return
-
-        current_flavor = BUILD_FLAVOR
-        if self._update_automatic:
-            release = select_release(releases, current_flavor)
-            flavor = current_flavor
-            if not release or release["version_tuple"] <= version_tuple(CURRENT_VERSION):
-                self._finish_update()
-                return
-        else:
-            dialog = UpdateSelectionDialog(releases, current_flavor, self)
-            if dialog.exec() != QtWidgets.QDialog.DialogCode.Accepted:
-                self._finish_update()
-                return
-            release, flavor = dialog.selected_update()
-            if not release or not flavor:
-                self._finish_update(
-                    tr("update.no_compatible"),
-                    show_message=True,
-                )
-                return
-
-            selected_version = release["version_tuple"]
-            current_version = version_tuple(CURRENT_VERSION)
-            if selected_version < current_version:
-                answer = QtWidgets.QMessageBox.question(
-                    self,
-                    tr("update.choose_title"),
-                    tr(
-                        "update.downgrade",
-                        selected=f"v{release['version']}",
-                        current=f"v{CURRENT_VERSION}",
-                    ),
-                    QtWidgets.QMessageBox.StandardButton.Yes
-                    | QtWidgets.QMessageBox.StandardButton.No,
-                    QtWidgets.QMessageBox.StandardButton.No,
-                )
-                if answer != QtWidgets.QMessageBox.StandardButton.Yes:
-                    self._finish_update()
-                    return
-            elif (
-                selected_version == current_version
-                and flavor == current_flavor
-            ):
-                self._finish_update(
-                    tr("update.latest"),
-                    show_message=True,
-                )
-                return
-
-        self._start_update_download(release, flavor)
-
-    def _start_update_download(self, release, flavor):
-        self._update_pause_event = threading.Event()
-        self._update_pause_event.set()
-        self._update_cancel_event = threading.Event()
-        edition = tr("update.full") if flavor == "full" else tr("update.lite")
-        self._update_dialog = UpdateProgressDialog(
-            release.get("version", CURRENT_VERSION), edition, self
-        )
-        self.update_progress = self._update_dialog.progress_bar
-        self._update_dialog.pause_requested.connect(self.toggle_update_pause)
-        self._update_dialog.cancel_requested.connect(self.cancel_update_download)
-        self._update_dialog.show()
-
-        thread = QtCore.QThread(self)
-        worker = _UpdateDownloadWorker(
-            release,
-            flavor,
-            pause_event=self._update_pause_event,
-            cancel_event=self._update_cancel_event,
-        )
-        worker.moveToThread(thread)
-        thread.started.connect(worker.run)
-        worker.progress.connect(self._update_dialog.set_progress)
-        worker.completed.connect(self._on_update_download_completed)
-        worker.completed.connect(thread.quit)
-        worker.completed.connect(worker.deleteLater)
-        thread.finished.connect(thread.deleteLater)
-        thread.finished.connect(
-            lambda: setattr(self, "_update_download_thread", None)
-        )
-        self._update_download_thread = thread
-        self._update_download_worker = worker
-        thread.start()
-
-    def toggle_update_pause(self):
-        pause_event = self._update_pause_event
-        if pause_event is None or self._update_cancel_event is None:
-            return
-        if pause_event.is_set():
-            pause_event.clear()
-            paused = True
-        else:
-            pause_event.set()
-            paused = False
-        if self._update_dialog is not None:
-            self._update_dialog.set_paused(paused)
-
-    def cancel_update_download(self):
-        cancel_event = self._update_cancel_event
-        if cancel_event is not None:
-            cancel_event.set()
-        if self._update_dialog is not None:
-            self._update_dialog.set_cancelling()
-
-    def _on_update_download_completed(
-        self,
-        success,
-        temporary_path,
-        target_name,
-        error,
-    ):
-        self._update_in_progress = False
-        self._close_update_progress_dialog()
-        if not success:
-            if str(error) == "__cancelled__":
-                logger.info("AstraKeys update was cancelled by the user.")
-                self._finish_update()
-                return
-            logger.error("AstraKeys update failed: %s", error)
-            self.show_message_box(tr("update.error"), str(error))
-            return
-        try:
-            perform_replacement_and_restart(
-                temporary_path,
-                target_name,
-                IS_PACKAGED_EXECUTABLE,
-            )
-        except Exception as exc:
-            logger.exception("Could not restart after AstraKeys update")
-            try:
-                if os.path.exists(temporary_path):
-                    os.remove(temporary_path)
-            except OSError:
-                pass
-            self.show_message_box(tr("update.error"), str(exc))
-
-    def _close_update_progress_dialog(self):
-        dialog = self._update_dialog
-        self._update_dialog = None
-        self.update_progress = None
-        if dialog is not None:
-            dialog.allow_close()
-
-    def _finish_update(self, message="", show_message=False):
-        self._update_in_progress = False
-        self._close_update_progress_dialog()
-        if message and show_message:
-            self.show_message_box(tr("settings.update_btn"), message)
 
     def show_message_box(self, title, text):
         QtCore.QTimer.singleShot(0, lambda: QtWidgets.QMessageBox.information(self, title, text))
