@@ -10,6 +10,7 @@ from scripts.release_metadata import (
     changelog_sections,
     next_release_version,
     prepare_changelog_for_release,
+    prepare_or_reuse_changelog_for_release,
     read_app_version,
     render_readme,
     render_windows_version_info,
@@ -170,3 +171,34 @@ def test_prepare_release_creates_section_when_unreleased_is_missing():
     assert sections[0][0] == "1.5.2"
     assert "Include the native Android companion as one APK" in sections[0][1]
     assert "## 1.5.1" in result
+
+
+def test_release_changelog_preparation_is_idempotent_after_metadata_commit():
+    prepared = prepare_changelog_for_release(CHANGELOG, "1.5.2")
+
+    assert prepare_or_reuse_changelog_for_release(
+        prepared, "1.5.2", "1.5.2"
+    ) == prepared
+
+
+def test_release_changelog_retry_rejects_mismatched_application_version():
+    prepared = prepare_changelog_for_release(CHANGELOG, "1.5.2")
+
+    with pytest.raises(ValueError, match="CURRENT_VERSION is 1.5.1"):
+        prepare_or_reuse_changelog_for_release(
+            prepared, "1.5.2", "1.5.1"
+        )
+
+
+def test_release_changelog_retry_rejects_non_newest_version_section():
+    prepared = prepare_changelog_for_release(CHANGELOG, "1.5.2")
+    older_first = prepared.replace(
+        "## 1.5.2", "## 1.5.1", 1
+    ).replace(
+        "## 1.3.2", "## 1.5.2", 1
+    )
+
+    with pytest.raises(ValueError, match="not the newest section"):
+        prepare_or_reuse_changelog_for_release(
+            older_first, "1.5.2", "1.5.2"
+        )
