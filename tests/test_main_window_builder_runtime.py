@@ -96,7 +96,7 @@ class BuilderHost(QtWidgets.QWidget):
 def _build(host, *, flavor="full"):
     build_main_window(
         host,
-        translate=lambda key: key,
+        translate=lambda key, **values: key.format(**values) if values else key,
         translator=SimpleNamespace(lang="en"),
         supported_langs=["en", "ru"] if flavor == "full" else ["en"],
         lang_labels={"en": "English", "ru": "Русский"},
