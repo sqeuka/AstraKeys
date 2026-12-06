@@ -179,6 +179,7 @@ def _build_command(
         "--include-package=pynput",
         "--include-package=astrakeys_platform",
         "--include-package=astrakeys_ui",
+        "--include-package=astrakeys_app",
         "--include-module=pynput.keyboard._win32",
         "--include-module=pynput.mouse._win32",
         "--include-package=mido",
