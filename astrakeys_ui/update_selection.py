@@ -23,7 +23,7 @@ class UpdateSelectionDialog(QtWidgets.QDialog):
         form = QtWidgets.QFormLayout()
         self.version_combo = QtWidgets.QComboBox()
         for release in self.releases:
-            published = sself._tr(release.get("published_at") or "")[:10]
+            published = str(release.get("published_at") or "")[:10]
             label = f"v{release['version']}"
             if published:
                 label += f"  ·  {published}"
