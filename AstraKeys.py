@@ -2909,8 +2909,8 @@ class RobloxPianoBot(QtCore.QObject):
             activate_roblox_window()
 
     def toggle_play_smart(self):
-        """Backward-compatible alias for the shared transport controller."""
-        self.transport_controller.toggle_play()
+        """Backward-compatible entry point for legacy callers and plugins."""
+        RobloxPianoBot.toggle_play(self)
 
     def stop_transport(self):
         """Stop both playback engines and release every output device."""
