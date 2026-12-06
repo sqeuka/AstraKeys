@@ -4240,6 +4240,8 @@ class BotGUI(QtWidgets.QWidget):
     def open_song_notes_editor(self):
         index = self.song_list.currentRow()
         if not 0 <= index < len(self.bot.playlist):
+            index = self.bot.song_index
+        if not 0 <= index < len(self.bot.playlist):
             return
         _name, content = self.bot.playlist[index]
         dialog = SongNotesEditorDialog(content, self)
