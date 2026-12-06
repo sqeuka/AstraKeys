@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from PyQt6 import QtCore, QtGui, QtWidgets
+from PyQt6 import QtCore, QtWidgets
 
 from astrakeys_core.trainer import TrainerSession, extract_practice_notes
 
@@ -132,7 +132,7 @@ class TrainerPanel(QtWidgets.QWidget):
         self.setStyleSheet(
             "#trainer_card { border: 1px solid palette(mid); border-radius: 10px; }"
             "#trainer_target { border: 1px solid palette(highlight); border-radius: 14px; }"
-            "#trainer_target_note { font-size:  thirtypt; font-size: 30pt; font-weight: 700; }"
+            "#trainer_target_note { font-size: 30pt; font-weight: 700; }"
             "#status_success { color: #43b581; font-weight: 600; }"
             "#status_error { color: #e06b6b; font-weight: 600; }"
         )
