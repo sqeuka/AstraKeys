@@ -284,12 +284,13 @@ class SongPlaybackService:
 
                 host._release_ctrl()
                 # Pedal-triggered note timing is independent of the no-pedal BPM timer.
-                wait_cancelled = lambda: (
-                    (not host.playing) or host.restart
-                    or host.freeze_note or host.hold_star
-                    or host._force_release_all
-                    or host._pedal_generation != pedal_generation
-                )
+                def wait_cancelled(generation: int = pedal_generation) -> bool:
+                    return (
+                        (not host.playing) or host.restart
+                        or host.freeze_note or host.hold_star
+                        or host._force_release_all
+                        or host._pedal_generation != generation
+                    )
                 if host.hold_star and not (
                     pedal_was_down and host._pedal_generation != pedal_generation
                 ):
