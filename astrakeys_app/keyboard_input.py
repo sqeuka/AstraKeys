@@ -157,7 +157,7 @@ class KeyboardInputRouter:
                 self.on_pedal_state(False)
             elif key_char is not None and len(key_char) == 1 and is_valid_key(key_char):
                 self.on_note_event(key_char, "release")
-        except Exception:  # noqa: BLE001 - a malformed key event must not kill the global listener
+        except Exception:
             logger.exception("Keyboard input on_release callback failed")
 
     def run(self) -> bool:
