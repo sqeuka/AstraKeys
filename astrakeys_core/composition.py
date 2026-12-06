@@ -51,3 +51,33 @@ def serialize_composition(
         for time_ms, action, key in events
     ]
     return TIMED_MARKER + " ".join(tokens)
+
+
+
+def composition_to_midi_notes(
+    notes: Iterable[Mapping[str, Any]],
+) -> list[tuple[int, float, float, int]]:
+    """Convert editor notes to (pitch, start_beats, duration_beats, velocity)."""
+    from .notes import key_to_midi
+
+    result: list[tuple[int, float, float, int]] = []
+    for note in notes:
+        key = note.get("key")
+        pitch = key_to_midi(key) if isinstance(key, str) else None
+        if pitch is None:
+            raise ValueError(f"unsupported piano key: {key!r}")
+        try:
+            start = float(note.get("start", 0))
+            duration = float(note.get("duration", 1))
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise ValueError("note timing must be numeric") from exc
+        if (
+            not math.isfinite(start)
+            or not math.isfinite(duration)
+            or start < 0
+            or duration <= 0
+            or start > 100_000
+        ):
+            raise ValueError("note timing is outside the supported range")
+        result.append((pitch, start, duration, 100))
+    return sorted(result, key=lambda item: (item[1], item[0]))
