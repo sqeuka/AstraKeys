@@ -46,6 +46,7 @@ except ImportError:
 
 from astrakeys_app.playlist_service import PlaylistService
 from astrakeys_app.playback_service import TimedPlaybackService
+from astrakeys_app.keyboard_input import KeyboardInputRouter
 
 from astrakeys_core.notes import (
     MIXED_TOKEN_RE,
@@ -63,8 +64,6 @@ from astrakeys_core.notes import (
     is_timed_note_text,
     is_valid_key,
     key_to_midi,
-    KeyboardKeyState,
-    normalize_keyboard_char,
     parse_timed_note_text,
     preprocess_song_text,
     sanitize_note_text,
@@ -3140,157 +3139,68 @@ class RobloxPianoBot(QtCore.QObject):
         if self.playing and not self.is_playback:
             activate_roblox_window()
 
-    def listen_keys(self):
-        pressed = set()
-        held_key_state = KeyboardKeyState()
-
-        def _key_identity(key):
-            virtual_key = getattr(key, "vk", None)
-            try:
-                if virtual_key is not None:
-                    return ("vk", int(virtual_key))
-            except (TypeError, ValueError, OverflowError):
-                pass
-            name = getattr(key, "name", None)
-            if name:
-                return ("name", str(name).lower())
-            return ("char", getattr(key, "char", None))
-
-        def _normalized_key_char(key):
-            return normalize_keyboard_char(
-                getattr(key, "char", None),
-                getattr(key, "vk", None),
-                shift_pressed=("shift" in pressed),
-                windows=(os.name == "nt"),
+    def _handle_hotkey_action(self, matched_action):
+        """Apply an already-matched keyboard command to the playback facade."""
+        try:
+            if matched_action == "toggle_play":
+                self.toggle_play_smart()
+                self._gui_update()
+            elif matched_action == "restart":
+                self.restart = True
+            elif matched_action == "skip_fwd":
+                self.skip_notes += 25
+            elif matched_action == "skip_back":
+                self.skip_notes -= 25
+            elif matched_action == "pause_playback":
+                self.toggle_playback_pause()
+            elif matched_action == "freeze":
+                self.freeze_note = not self.freeze_note
+                self._gui_update()
+            elif matched_action == "next_mode":
+                self.mode = 2 if self.mode == 1 else 1
+                self.save_app_settings()
+                self._gui_update()
+            elif matched_action == "next_song":
+                self.next_song()
+            elif matched_action == "stop":
+                self._log_play_end()
+                self.playing = False
+                self.freeze_note = False
+                self.hold_star = False
+                self.stop_playback()
+                self.release_all()
+                self._gui_update()
+            elif matched_action == "last_rec":
+                self._play_latest_recording()
+            elif matched_action == "record":
+                if self.is_recording:
+                    self.stop_recording()
+                else:
+                    self.start_recording()
+                self._gui_update()
+            elif matched_action == "speed_up":
+                self.speed = min(2.0, self.speed + 0.05)
+                self._gui_update()
+            elif matched_action == "speed_down":
+                self.speed = max(0.5, self.speed - 0.05)
+                self._gui_update()
+        except Exception as exc:  # noqa: BLE001 - command failures must not kill the global listener
+            logger.exception(
+                "Hotkey action %s failed: %s",
+                matched_action,
+                exc,
             )
 
-        def _base_name(key):
-            try:
-                name = getattr(key, "name", None)
-                if name:
-                    return name.lower()
-            except Exception:
-                pass
-            ch = _normalized_key_char(key)
-            return ch.lower() if ch else None
-
-        def on_press(key):
-            try:
-                # Модификаторы
-                if key == self.keyboard_backend.key.ctrl_l or key == self.keyboard_backend.key.ctrl_r:
-                    pressed.add('ctrl'); return
-                if key == self.keyboard_backend.key.alt_l or key == self.keyboard_backend.key.alt_r:
-                    pressed.add('alt'); return
-                if key == self.keyboard_backend.key.shift_l or key == self.keyboard_backend.key.shift_r:
-                    pressed.add('shift'); return
-
-                key_char = _normalized_key_char(key)
-                base = _base_name(key)
-                if base is None:
-                    return
-                held_key_state.press(_key_identity(key), key_char, base)
-                pressed.add(base)
-
-                matched_action = None
-                for action, combo in self.hotkeys.items():
-                    if not combo:
-                        continue
-                    combo_parts = combo.lower().split("+")
-                    main = combo_parts[-1]
-                    req_ctrl = "ctrl" in combo_parts
-                    req_alt = "alt" in combo_parts
-                    req_shift = "shift" in combo_parts
-                    if main != base:
-                        continue
-                    if req_ctrl != ('ctrl' in pressed):
-                        continue
-                    if req_alt != ('alt' in pressed):
-                        continue
-                    if req_shift != ('shift' in pressed):
-                        continue
-                    matched_action = action
-                    break
-
-                if matched_action == "toggle_play":
-                    self.toggle_play_smart()
-                    self._gui_update()
-                elif matched_action == "restart":
-                    self.restart = True
-                elif matched_action == "skip_fwd":
-                    self.skip_notes += 25
-                elif matched_action == "skip_back":
-                    self.skip_notes -= 25
-                elif matched_action == "pause_playback":
-                    self.toggle_playback_pause()
-                elif matched_action == "freeze":
-                    self.freeze_note = not self.freeze_note
-                    self._gui_update()
-                elif matched_action == "next_mode":
-                    self.mode = 2 if self.mode == 1 else 1
-                    self.save_app_settings()
-                    self._gui_update()
-                elif matched_action == "next_song":
-                    self.next_song()
-                elif matched_action == "stop":
-                    self._log_play_end()
-                    self.playing = False
-                    self.freeze_note = False
-                    self.hold_star = False
-                    self.stop_playback()
-                    self.release_all()
-                    self._gui_update()
-                elif matched_action == "last_rec":
-                    self._play_latest_recording()
-                elif matched_action == "record":
-                    if self.is_recording:
-                        self.stop_recording()
-                    else:
-                        self.start_recording()
-                    self._gui_update()
-                elif matched_action == "speed_up":
-                    self.speed = min(2.0, self.speed + 0.05)
-                    self._gui_update()
-                elif matched_action == "speed_down":
-                    self.speed = max(0.5, self.speed - 0.05)
-                    self._gui_update()
-                elif key_char is not None and key_char in self.pedal_keys:
-                    self._set_pedal_state(True)
-                else:
-                    if key_char and len(key_char) == 1 and is_valid_key(key_char):
-                        self._append_recording_event(key_char, "press")
-            except Exception as e:
-                logger.error(f"on_press error: {e}")
-
-        def on_release(key):
-            try:
-                if key == self.keyboard_backend.key.ctrl_l or key == self.keyboard_backend.key.ctrl_r:
-                    pressed.discard('ctrl'); return
-                if key == self.keyboard_backend.key.alt_l or key == self.keyboard_backend.key.alt_r:
-                    pressed.discard('alt'); return
-                if key == self.keyboard_backend.key.shift_l or key == self.keyboard_backend.key.shift_r:
-                    pressed.discard('shift'); return
-
-                stored_key = held_key_state.release(_key_identity(key))
-                if stored_key is None:
-                    key_char = _normalized_key_char(key)
-                    base = _base_name(key)
-                else:
-                    key_char, base = stored_key
-                if base:
-                    pressed.discard(base)
-
-                if key_char is not None and key_char in self.pedal_keys:
-                    self._set_pedal_state(False)
-                else:
-                    if key_char and len(key_char) == 1 and is_valid_key(key_char):
-                        self._append_recording_event(key_char, "release")
-            except Exception as e:
-                logger.error(f"on_release error: {e}")
-
-        try:
-            self.keyboard_backend.listen(on_press=on_press, on_release=on_release)
-        except Exception as e:
-            logger.error(f"Listener failed: {e}")
+    def listen_keys(self):
+        router = KeyboardInputRouter(
+            backend=self.keyboard_backend,
+            get_hotkeys=lambda: self.hotkeys,
+            get_pedal_keys=lambda: self.pedal_keys,
+            on_hotkey=self._handle_hotkey_action,
+            on_pedal_state=self._set_pedal_state,
+            on_note_event=self._append_recording_event,
+        )
+        router.run()
 
 
 
