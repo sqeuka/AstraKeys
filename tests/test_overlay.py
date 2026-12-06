@@ -12,13 +12,15 @@ class FakeWindowBackend:
 
     def __init__(self):
         self.excluded_handles = set()
+        self.resolved_request = None
 
     def list_visible_windows(self, *, exclude_handles=()):
         self.excluded_handles = {int(handle) for handle in exclude_handles}
         return [("Sample Window", 42)]
 
-    def resolve_window(self, current_handle, title):
-        return current_handle
+    def resolve_window(self, title, *, preferred_handle=None):
+        self.resolved_request = (title, preferred_handle)
+        return preferred_handle or 84
 
     def get_window_state(self, handle):
         return None
@@ -63,6 +65,11 @@ def test_overlay_injects_theme_window_backend_and_settings_path(tmp_path):
     assert overlay.text_color == "#eeeeee"
     assert overlay._visible_windows() == [("Sample Window", 42)]
     assert int(overlay.winId()) in backend.excluded_handles
+
+    overlay.target_title = "Sample Window"
+    overlay.target_hwnd = 42
+    assert overlay._resolve_target_hwnd() == 42
+    assert backend.resolved_request == ("Sample Window", 42)
 
     overlay.font_size = 27
     overlay.save_settings()
