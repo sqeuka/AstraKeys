@@ -380,17 +380,26 @@ jobs:
         env:
           ASTRAKEYS_RELEASE_TAG: ${{ needs.prepare_release.outputs.release_tag }}
 
-      - name: Stage release files
+      - name: Stage separate Windows editions
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force release-staging | Out-Null
-          Copy-Item dist/AstraKeys-full.exe, dist/AstraKeys-full.exe.sha256, dist/AstraKeys-full-build.json, dist/AstraKeys-lite.exe, dist/AstraKeys-lite.exe.sha256, dist/AstraKeys-lite-build.json -Destination release-staging/
+          New-Item -ItemType Directory -Force release-staging/full, release-staging/lite | Out-Null
+          Copy-Item dist/AstraKeys-full.exe, dist/AstraKeys-full.exe.sha256, dist/AstraKeys-full-build.json -Destination release-staging/full/
+          Copy-Item dist/AstraKeys-lite.exe, dist/AstraKeys-lite.exe.sha256, dist/AstraKeys-lite-build.json -Destination release-staging/lite/
 
-      - name: Upload verified Windows build
+      - name: Upload verified Windows Full edition
         uses: actions/upload-artifact@v6
         with:
-          name: AstraKeys-windows-x64
-          path: release-staging/*
+          name: AstraKeys-windows-x64-full
+          path: release-staging/full/*
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload verified Windows Lite edition
+        uses: actions/upload-artifact@v6
+        with:
+          name: AstraKeys-windows-x64-lite
+          path: release-staging/lite/*
           if-no-files-found: error
           retention-days: 30
 
@@ -522,16 +531,19 @@ jobs:
           QT_QPA_PLATFORM: offscreen
         run: python scripts/build_unix.py
 
-      - name: Upload verified Unix packages
+      - name: Upload verified Unix Full edition
         uses: actions/upload-artifact@v6
         with:
-          name: AstraKeys-${{ matrix.target }}
-          path: |
-            dist/AstraKeys-*-linux-*.tar.gz
-            dist/AstraKeys-*-linux-*-build.json
-            dist/AstraKeys-*-macos-*.zip
-            dist/AstraKeys-*-macos-*-build.json
-            dist/AstraKeys-*.sha256
+          name: AstraKeys-${{ matrix.target }}-full
+          path: dist/AstraKeys-full-${{ matrix.target }}*
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload verified Unix Lite edition
+        uses: actions/upload-artifact@v6
+        with:
+          name: AstraKeys-${{ matrix.target }}-lite
+          path: dist/AstraKeys-lite-${{ matrix.target }}*
           if-no-files-found: error
           retention-days: 30
 
@@ -547,10 +559,16 @@ jobs:
       attestations: write
 
     steps:
-      - name: Download verified Windows build
+      - name: Download verified Windows Full edition
         uses: actions/download-artifact@v7
         with:
-          name: AstraKeys-windows-x64
+          name: AstraKeys-windows-x64-full
+          path: release
+
+      - name: Download verified Windows Lite edition
+        uses: actions/download-artifact@v7
+        with:
+          name: AstraKeys-windows-x64-lite
           path: release
 
       - name: Download verified Android APK
@@ -559,16 +577,28 @@ jobs:
           name: AstraKeys-Android
           path: release
 
-      - name: Download verified Linux x64 packages
+      - name: Download verified Linux x64 Full edition
         uses: actions/download-artifact@v7
         with:
-          name: AstraKeys-linux-x86_64
+          name: AstraKeys-linux-x86_64-full
           path: release
 
-      - name: Download verified macOS ARM64 packages
+      - name: Download verified Linux x64 Lite edition
         uses: actions/download-artifact@v7
         with:
-          name: AstraKeys-macos-arm64
+          name: AstraKeys-linux-x86_64-lite
+          path: release
+
+      - name: Download verified macOS ARM64 Full edition
+        uses: actions/download-artifact@v7
+        with:
+          name: AstraKeys-macos-arm64-full
+          path: release
+
+      - name: Download verified macOS ARM64 Lite edition
+        uses: actions/download-artifact@v7
+        with:
+          name: AstraKeys-macos-arm64-lite
           path: release
 
       - name: Generate Android APK checksum
