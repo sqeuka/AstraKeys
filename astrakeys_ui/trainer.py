@@ -212,7 +212,7 @@ class TrainerPanel(QtWidgets.QWidget):
         self.feedback_label.setText(self._tr("trainer.listening"))
         self._render_session()
 
-    @QtCore.pyqtSlot(str, str)
+    @QtCore.pyqtSlot(str, str, float)
     def handle_keyboard_event(
         self, key: str, action: str, timestamp: float
     ):
