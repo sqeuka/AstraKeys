@@ -23,8 +23,8 @@ def _get_application():
     return application
 
 
-def _translate(key: str, **_kwargs) -> str:
-    return key
+def _translate(message_key: str, **_kwargs) -> str:
+    return message_key
 
 
 class FakeBot:
