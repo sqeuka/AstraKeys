@@ -129,6 +129,7 @@ def test_rebuild_playlist_preserves_current_song_across_reorder_and_saves():
     )
     host = SimpleNamespace(
         bot=bot,
+        playlist_service=bot.playlist_service,
         song_list=QtWidgets.QListWidget(),
         local_search_input=QtWidgets.QLineEdit(),
         local_playlist_count=QtWidgets.QLabel(),
