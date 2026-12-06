@@ -146,6 +146,7 @@ from astrakeys_ui.song_profile import SongProfileDialog as _SongProfileDialog
 from astrakeys_ui.song_notes_editor import SongNotesEditorDialog as _SongNotesEditorDialog
 from astrakeys_ui.widgets import HoverButton
 from astrakeys_ui.main_window_builder import build_main_window
+from astrakeys_ui.playlist_controller import PlaylistController
 from astrakeys_ui.overlay import NoteOverlayWindow as _NoteOverlayWindow
 from astrakeys_ui.update_progress import UpdateProgressDialog as _UpdateProgressDialog
 from astrakeys_ui.recordings_manager import RecordingsManagerDialog as _RecordingsManagerDialog
@@ -3743,6 +3744,13 @@ class BotGUI(QtWidgets.QWidget):
         self.bot = bot
         self.playlist_service = PlaylistService()
         self.playlist_store = PlaylistStore(PLAYLIST_FILE)
+        self.playlist_controller = PlaylistController(
+            self,
+            translate=tr,
+            backup_playlist=backup_playlist,
+            save_draft=save_draft,
+            playlist_file=PLAYLIST_FILE,
+        )
         self.shared_catalog = []
         self.bundled_shared_catalog = []
         self.online_shared_catalog = []
@@ -4553,148 +4561,21 @@ class BotGUI(QtWidgets.QWidget):
             tr("playlist.bulk_added", count=len(additions))
         )
 
-    def add_song(self):
-        text = self.song_input.toPlainText().strip()
-        if not text:
-            return
-
-        default = tr('songs.default_name', n=len(self.bot.playlist) + 1)
-        name, ok = QtWidgets.QInputDialog.getText(
-            self,
-            tr('songs.name_title'),
-            tr('songs.name_label'),
-            text=default,
-        )
-        if not ok or not name.strip():
-            name = default
-
-        result = self.playlist_service.add_song(self.bot.playlist, name, text)
-        if result.reason == "empty":
-            QtWidgets.QMessageBox.warning(
-                self, tr('ui.error'), tr('recording.empty')
-            )
-            return
-
-        self.bot.playlist = list(result.songs)
-        if result.was_empty:
-            self.bot.song_index = 0
-            self.bot.song_name = result.name
-            self.bot.song = result.content
-            self.bot.note_index = 0
-            self.bot.frozen_note_index = 0
-            self.bot.playback_start_index = 0
-            self.bot.progress = 0
-            self.bot._reset_ctrl_state()
-            self.bot._apply_song_profile()
-
-        self.local_search_input.clear()
-        self._local_playlist_search_timer.stop()
-        self.refresh_list()
-        self.song_list.setCurrentRow(result.index)
-        self._save_playlist_silent()
-        self.song_input.clear()
-        save_draft("")
-
-    def remove_song(self):
-        row = self.song_list.currentRow()
-        if not 0 <= row < len(self.bot.playlist):
-            return
-
-        reply = QtWidgets.QMessageBox.question(
-            self,
-            tr('songs.delete_title'),
-            tr('songs.delete_text', name=self.bot.playlist[row][0]),
-            QtWidgets.QMessageBox.StandardButton.Yes
-            | QtWidgets.QMessageBox.StandardButton.No,
-        )
-        if reply != QtWidgets.QMessageBox.StandardButton.Yes:
-            return
-
-        result = self.playlist_service.remove_song(
-            self.bot.playlist,
-            row,
-            self.bot.song_index,
-        )
-        if result is None:
-            return
-
-        self.bot.playlist = list(result.songs)
-        self.bot.song_index = result.selected_index
-        removing_current = result.removed_current
-
-        if not self.bot.playlist:
-            self.bot.playing = False
-            if self.bot.is_playback:
-                self.bot.stop_playback()
-            self.bot.release_all()
-            self.bot.song_index = 0
-            self.bot.song_name = ""
-            self.bot.song = ""
-            self.bot.note_index = 0
-            self.bot.playback_start_index = 0
-            self.song_display.clear()
-        elif removing_current:
-            self.bot.playing = False
-            if self.bot.is_playback:
-                self.bot.stop_playback()
-            self.bot.release_all()
-            self.bot.song_name, self.bot.song = self.bot.playlist[self.bot.song_index]
-            self.bot.note_index = 0
-            self.bot.frozen_note_index = 0
-            self.bot.playback_start_index = 0
-            self.bot.progress = 0
-            self.bot._reset_ctrl_state()
-            self.bot._apply_song_profile()
-
-        self.refresh_list()
-        self._save_playlist_silent()
-
-    def rename_song(self):
-        row = self.song_list.currentRow()
-        if not 0 <= row < len(self.bot.playlist):
-            return
-
-        current_name, _content = self.bot.playlist[row]
-        new_name, ok = QtWidgets.QInputDialog.getText(
-            self,
-            tr('recordings.rename'),
-            tr('songs.new_name'),
-            text=str(current_name or "Song"),
-        )
-        if not ok or not new_name.strip():
-            return
-
-        result = self.playlist_service.rename_song(
-            self.bot.playlist,
-            row,
-            new_name,
-        )
-        if result is None:
-            return
-
-        self.bot.playlist = list(result.songs)
-        if row == self.bot.song_index:
-            self.bot.song_name = result.name
-        item = self.song_list.item(row)
-        if item:
-            item.setText(result.name)
-            item.setData(QtCore.Qt.ItemDataRole.UserRole, result.content)
-        if row < len(self._local_playlist_search_names):
-            self._local_playlist_search_names[row] = result.name.casefold()
-        self._apply_local_playlist_filter()
-        self._save_playlist_silent()
-
-    def _save_playlist_silent(self):
-        backup_playlist()
-        return self.playlist_store.save(self.bot.playlist)
-
-    def save_playlist(self):
-        try:
-            self._save_playlist_silent()
-            QtWidgets.QMessageBox.information(self, tr('ui.done'), PLAYLIST_FILE)
-        except Exception as e:
-            QtWidgets.QMessageBox.critical(self, tr('ui.error'), str(e))
-
+    def add_song(self, *args, **kwargs):
+        """Compatibility delegate to the dedicated playlist controller."""
+        return self.playlist_controller.add_song(*args, **kwargs)
+    def remove_song(self, *args, **kwargs):
+        """Compatibility delegate to the dedicated playlist controller."""
+        return self.playlist_controller.remove_song(*args, **kwargs)
+    def rename_song(self, *args, **kwargs):
+        """Compatibility delegate to the dedicated playlist controller."""
+        return self.playlist_controller.rename_song(*args, **kwargs)
+    def _save_playlist_silent(self, *args, **kwargs):
+        """Compatibility delegate to the dedicated playlist controller."""
+        return self.playlist_controller._save_playlist_silent(*args, **kwargs)
+    def save_playlist(self, *args, **kwargs):
+        """Compatibility delegate to the dedicated playlist controller."""
+        return self.playlist_controller.save_playlist(*args, **kwargs)
     def _load_bundled_catalog(self):
         """Load release-bundled songs without mixing them into the local playlist."""
         self.bundled_shared_catalog = []
@@ -5002,141 +4883,21 @@ class BotGUI(QtWidgets.QWidget):
     def _queue_local_playlist_filter(self, *_args):
         self._local_playlist_search_timer.start()
 
-    def _apply_local_playlist_filter(self):
-        if not hasattr(self, "song_list") or not hasattr(self, "local_search_input"):
-            return
-
-        visible_rows = filter_playlist_indices(
-            self._local_playlist_search_names,
-            self.local_search_input.text(),
-        )
-        was_updates_enabled = self.song_list.updatesEnabled()
-        was_signals_blocked = self.song_list.blockSignals(True)
-        current_item = self.song_list.currentItem()
-        self.song_list.setUpdatesEnabled(False)
-        try:
-            for row in range(self.song_list.count()):
-                item = self.song_list.item(row)
-                if item is not None:
-                    should_hide = row not in visible_rows
-                    if item.isHidden() != should_hide:
-                        item.setHidden(should_hide)
-
-            query_active = bool(self.local_search_input.text().strip())
-            self.song_list.setDragDropMode(
-                QtWidgets.QAbstractItemView.DragDropMode.NoDragDrop
-                if query_active
-                else QtWidgets.QAbstractItemView.DragDropMode.InternalMove
-            )
-
-            if query_active:
-                if current_item is not None and current_item.isHidden():
-                    self.song_list.setCurrentRow(-1)
-            elif 0 <= self.bot.song_index < self.song_list.count():
-                self.song_list.setCurrentRow(self.bot.song_index)
-
-            self.local_playlist_count.setText(
-                tr(
-                    "playlist.local_count",
-                    shown=len(visible_rows),
-                    total=len(self._local_playlist_search_names),
-                )
-            )
-        finally:
-            self.song_list.blockSignals(was_signals_blocked)
-            self.song_list.setUpdatesEnabled(was_updates_enabled)
-            if was_updates_enabled:
-                self.song_list.update()
-
-    def refresh_list(self):
-        was_updates_enabled = self.song_list.updatesEnabled()
-        was_signals_blocked = self.song_list.blockSignals(True)
-        self.song_list.setUpdatesEnabled(False)
-        try:
-            self.song_list.clear()
-            names = [str(name) for name, _content in self.bot.playlist]
-            self._local_playlist_search_names = [
-                name.casefold() for name in names
-            ]
-            self.song_list.addItems(names)
-            for row, (_name, content) in enumerate(self.bot.playlist):
-                self.song_list.item(row).setData(
-                    QtCore.Qt.ItemDataRole.UserRole, content
-                )
-            if 0 <= self.bot.song_index < len(self.bot.playlist):
-                self.song_list.setCurrentRow(self.bot.song_index)
-        finally:
-            self.song_list.blockSignals(was_signals_blocked)
-            self.song_list.setUpdatesEnabled(was_updates_enabled)
-            if was_updates_enabled:
-                self.song_list.update()
-        self._apply_local_playlist_filter()
-
-    def _on_song_selected(self, row):
-        if row < 0 or row >= len(self.bot.playlist):
-            return
-        if row == self.bot.song_index:
-            return
-        self.bot._log_play_end()
-        if self.bot.is_playback:
-            self.bot.stop_playback()
-        self.bot.playing = False
-        self.bot.song_index = row
-        self.bot.song_name, self.bot.song = self.bot.playlist[row]
-        self.bot.note_index = 0
-        self.bot.frozen_note_index = 0
-        self.bot.progress = 0
-        self.bot.playback_start_index = 0
-        self.bot._reset_ctrl_state()
-        self.bot._apply_song_profile()
-        if self.bot.current_transpose != self.bot.initial_transpose:
-            self.bot._handle_transpose(self.bot.initial_transpose)
-        self._apply_profile_to_ui()
-
-    def handle_rows_moved(self, *args):
-        QtCore.QTimer.singleShot(0, self._rebuild_playlist_from_list)
-
-    def _rebuild_playlist_from_list(self):
-        was_updates_enabled = self.song_list.updatesEnabled()
-        was_signals_blocked = self.song_list.blockSignals(True)
-        self.song_list.setUpdatesEnabled(False)
-        old_index = self.bot.song_index
-        current_song = (self.bot.song_name, self.bot.song)
-        try:
-            new_playlist = []
-            for row in range(self.song_list.count()):
-                item = self.song_list.item(row)
-                content = item.data(QtCore.Qt.ItemDataRole.UserRole) or ""
-                new_playlist.append((item.text(), content))
-
-            result = self.playlist_service.reorder_playlist(
-                new_playlist,
-                current_song,
-                old_index,
-            )
-            self.bot.playlist = list(result.songs)
-            self.bot.song_index = result.selected_index
-            if result.songs:
-                self.bot.song_name, self.bot.song = result.songs[result.selected_index]
-            else:
-                self.bot.song_index = 0
-                self.bot.song_name = ""
-                self.bot.song = ""
-
-            self._local_playlist_search_names = [
-                name.casefold() for name, _content in new_playlist
-            ]
-            if new_playlist:
-                self.song_list.setCurrentRow(result.selected_index)
-        finally:
-            self.song_list.blockSignals(was_signals_blocked)
-            self.song_list.setUpdatesEnabled(was_updates_enabled)
-            if was_updates_enabled:
-                self.song_list.update()
-
-        self._save_playlist_silent()
-        self._apply_local_playlist_filter()
-
+    def _apply_local_playlist_filter(self, *args, **kwargs):
+        """Compatibility delegate to the dedicated playlist controller."""
+        return self.playlist_controller._apply_local_playlist_filter(*args, **kwargs)
+    def refresh_list(self, *args, **kwargs):
+        """Compatibility delegate to the dedicated playlist controller."""
+        return self.playlist_controller.refresh_list(*args, **kwargs)
+    def _on_song_selected(self, *args, **kwargs):
+        """Compatibility delegate to the dedicated playlist controller."""
+        return self.playlist_controller._on_song_selected(*args, **kwargs)
+    def handle_rows_moved(self, *args, **kwargs):
+        """Compatibility delegate to the dedicated playlist controller."""
+        return self.playlist_controller.handle_rows_moved(*args, **kwargs)
+    def _rebuild_playlist_from_list(self, *args, **kwargs):
+        """Compatibility delegate to the dedicated playlist controller."""
+        return self.playlist_controller._rebuild_playlist_from_list(*args, **kwargs)
     def refresh(self):
         song_is_timed = bool(self.bot.song) and self.bot.song.startswith(TIMED_MARKER)
         if self.bot.is_recording: st = tr('status.recording')
