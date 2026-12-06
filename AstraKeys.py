@@ -144,6 +144,7 @@ from astrakeys_ui.song_profile import SongProfileDialog as _SongProfileDialog
 from astrakeys_ui.song_notes_editor import SongNotesEditorDialog as _SongNotesEditorDialog
 from astrakeys_ui.widgets import HoverButton
 from astrakeys_ui.overlay import NoteOverlayWindow as _NoteOverlayWindow
+from astrakeys_ui.update_progress import UpdateProgressDialog as _UpdateProgressDialog
 from astrakeys_ui.diagnostics import BugReportDialog as _BugReportDialog, LogViewerDialog as _LogViewerDialog
 
 WINDOWS_BACKEND = WindowsWindowBackend()
@@ -5375,86 +5376,11 @@ class VPSheetsBrowserDialog(QtWidgets.QDialog):
         preview.exec()
 
 
-class UpdateProgressDialog(QtWidgets.QDialog):
-    pause_requested = QtCore.pyqtSignal()
-    cancel_requested = QtCore.pyqtSignal()
+class UpdateProgressDialog(_UpdateProgressDialog):
+    """Compatibility facade injecting application localization."""
 
     def __init__(self, version, edition, parent=None):
-        super().__init__(parent)
-        self.setWindowTitle(tr("update.progress_title"))
-        self.setWindowModality(QtCore.Qt.WindowModality.WindowModal)
-        self.setMinimumWidth(440)
-        self._allow_close = False
-
-        layout = QtWidgets.QVBoxLayout(self)
-        layout.setContentsMargins(22, 20, 22, 18)
-        layout.setSpacing(12)
-
-        self.heading = QtWidgets.QLabel(
-            tr("update.progress_heading", version=version, edition=edition)
-        )
-        self.heading.setWordWrap(True)
-        self.heading.setObjectName("section_label")
-        layout.addWidget(self.heading)
-
-        self.status = QtWidgets.QLabel(tr("update.progress_downloading"))
-        self.status.setWordWrap(True)
-        self.status.setObjectName("status_normal")
-        layout.addWidget(self.status)
-
-        self.progress_bar = QtWidgets.QProgressBar()
-        self.progress_bar.setRange(0, 100)
-        self.progress_bar.setValue(0)
-        self.progress_bar.setTextVisible(False)
-        self.progress_bar.setFixedHeight(12)
-        layout.addWidget(self.progress_bar)
-
-        self.percent_label = QtWidgets.QLabel("0%")
-        self.percent_label.setObjectName("status_accent")
-        self.percent_label.setAlignment(QtCore.Qt.AlignmentFlag.AlignRight)
-        layout.addWidget(self.percent_label)
-
-        buttons = QtWidgets.QHBoxLayout()
-        buttons.addStretch()
-        self.pause_button = QtWidgets.QPushButton(tr("update.pause"))
-        self.pause_button.clicked.connect(self.pause_requested.emit)
-        buttons.addWidget(self.pause_button)
-        self.cancel_button = QtWidgets.QPushButton(tr("ui.cancel"))
-        self.cancel_button.clicked.connect(self.cancel_requested.emit)
-        buttons.addWidget(self.cancel_button)
-        layout.addLayout(buttons)
-
-    def set_progress(self, value):
-        value = max(0, min(100, int(value)))
-        self.progress_bar.setValue(value)
-        self.percent_label.setText(f"{value}%")
-        if value >= 96:
-            self.status.setText(tr("update.progress_verifying"))
-
-    def set_paused(self, paused):
-        self.pause_button.setText(
-            tr("update.resume") if paused else tr("update.pause")
-        )
-        self.status.setText(
-            tr("update.progress_paused")
-            if paused else tr("update.progress_downloading")
-        )
-
-    def set_cancelling(self):
-        self.pause_button.setEnabled(False)
-        self.cancel_button.setEnabled(False)
-        self.status.setText(tr("update.progress_cancelling"))
-
-    def allow_close(self):
-        self._allow_close = True
-        self.close()
-
-    def closeEvent(self, event):
-        if not self._allow_close:
-            self.cancel_requested.emit()
-            event.ignore()
-            return
-        super().closeEvent(event)
+        super().__init__(version, edition, parent, translate=tr)
 
 
 class SongNotesEditorDialog(_SongNotesEditorDialog):
