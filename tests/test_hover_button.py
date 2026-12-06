@@ -4,7 +4,6 @@ from PyQt6 import QtWidgets
 
 from astrakeys_ui.widgets import HoverButton
 
-
 _APP = None
 
 
