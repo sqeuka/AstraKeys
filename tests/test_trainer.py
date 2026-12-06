@@ -28,6 +28,14 @@ def test_extract_practice_notes_supports_selected_fragments():
     )] == ["e", "r"]
 
 
+def test_extract_practice_notes_treats_unbracketed_characters_as_separate_notes():
+    assert [note.label for note in extract_practice_notes("qwe")] == ["q", "w", "e"]
+
+
+def test_extract_practice_notes_treats_only_bracketed_characters_as_a_chord():
+    assert [note.label for note in extract_practice_notes("[qwe]")] == ["qwe"]
+
+
 def test_trainer_session_scores_single_notes_and_chords():
     session = TrainerSession(extract_practice_notes("q [we] r"))
 
