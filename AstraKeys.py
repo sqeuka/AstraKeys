@@ -4114,7 +4114,6 @@ class BotGUI(QtWidgets.QWidget):
         self.custom_theme_btn.hide()
         self.log_btn.hide()
         self.converter_nav_btn.hide()
-        self.trainer_nav_btn.hide()
         if self.playlist_tabs.count() > 1:
             self.playlist_tabs.removeTab(1)
         self.playlist_tabs.tabBar().hide()
@@ -4736,13 +4735,21 @@ class BotGUI(QtWidgets.QWidget):
 
     def add_song(self):
         """Compatibility delegate to the dedicated playlist controller."""
-        return self.playlist_controller.add_song()
+        result = self.playlist_controller.add_song()
+        self.trainer_panel.refresh_songs()
+        return result
+
     def remove_song(self):
         """Compatibility delegate to the dedicated playlist controller."""
-        return self.playlist_controller.remove_song()
+        result = self.playlist_controller.remove_song()
+        self.trainer_panel.refresh_songs()
+        return result
+
     def rename_song(self):
         """Compatibility delegate to the dedicated playlist controller."""
-        return self.playlist_controller.rename_song()
+        result = self.playlist_controller.rename_song()
+        self.trainer_panel.refresh_songs()
+        return result
     def _save_playlist_silent(self):
         """Compatibility delegate to the dedicated playlist controller."""
         return self.playlist_controller._save_playlist_silent()
@@ -5574,6 +5581,8 @@ class BotGUI(QtWidgets.QWidget):
     
     def closeEvent(self, event):
         try:
+            self.bot.note_input_callback = None
+            self.trainer_panel.deactivate()
             self.bot._log_play_end()
             if self.bot.is_recording:
                 try:
