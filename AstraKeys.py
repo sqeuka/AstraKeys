@@ -68,6 +68,7 @@ from astrakeys_core.notes import (
     suggest_transpose,
 )
 from astrakeys_core.recordings import (
+    _safe_archive_filename,
     atomic_write_json,
 )
 from astrakeys_core.recording_editor import (
@@ -1560,6 +1561,7 @@ class PedalSettingsDialog(_PedalSettingsDialog):
             bot,
             translate=tr,
             button_factory=HoverButton,
+            safe_filename=_safe_archive_filename,
             default_keys=DEFAULT_PEDAL_KEYS,
             save_callback=bot.pedal_store.save,
             parent=parent,
