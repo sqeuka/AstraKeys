@@ -328,6 +328,7 @@ def build_main_window(
         "player.edit_notes", notes_tools
     )
     self.edit_notes_btn.setToolTip(translate("player.notes_click_hint"))
+    self.edit_notes_btn.clicked.connect(self.open_song_notes_editor)
     notes_tools.addStretch()
     right.addLayout(notes_tools)
 
