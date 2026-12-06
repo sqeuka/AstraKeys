@@ -90,8 +90,8 @@ def test_overlay_import_does_not_load_application_composition_root():
         [
             sys.executable,
             "-c",
-            "import sys; import astrakeys_ui.overlay; "
-            "assert 'AstraKeys' not in sys.modules",
+            ("import sys; import astrakeys_ui.overlay; "
+            "assert 'AstraKeys' not in sys.modules"),
         ],
         cwd=repository_root,
         capture_output=True,
