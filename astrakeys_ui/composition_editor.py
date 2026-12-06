@@ -142,14 +142,14 @@ class PianoRollWidget(QtWidgets.QWidget):
 
     def _refresh_size(self):
         used_steps = max(
-            [float(self.steps)]
+            [16.0]
             + [
                 float(note["start"]) + float(note["duration"])
                 for note in self.notes
             ]
             + [float(self.next_step)]
         )
-        self.steps = min(max(16, math.ceil(used_steps) + 1), 256)
+        self.steps = min(max(16, math.ceil(used_steps)), 256)
         self.setMinimumSize(
             self.LEFT + self.steps * self.STEP_WIDTH + 8,
             self.TOP + len(self._ordered_keys) * self.ROW_HEIGHT + 8,
