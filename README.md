@@ -30,7 +30,7 @@
 
 <sub>
 <!-- ASTRAKEYS:VERSION:START -->
-<img src="https://img.shields.io/badge/version-v1.5.3-d4af37?style=flat-square&labelColor=0a0a0a" alt="Version v1.5.3">
+<img src="https://img.shields.io/badge/version-v1.5.4-d4af37?style=flat-square&labelColor=0a0a0a" alt="Version v1.5.4">
 <!-- ASTRAKEYS:VERSION:END -->
 <img src="https://img.shields.io/badge/Windows_10/11-0078D6?style=flat-square&logo=windows11&logoColor=white&labelColor=0a0a0a" alt="Windows 10/11">
 <img src="https://img.shields.io/badge/Python_3.10+-3776AB?style=flat-square&logo=python&logoColor=white&labelColor=0a0a0a" alt="Python 3.10+">
@@ -72,17 +72,9 @@
 ## 🆕 What's new
 
 <!-- ASTRAKEYS:CHANGELOG:START -->
-<p><strong>Current version: <code>v1.5.3</code></strong> · <a href="CHANGELOG.md">Full changelog</a></p>
+<p><strong>Current version: <code>v1.5.4</code></strong> · <a href="CHANGELOG.md">Full changelog</a></p>
 
-### v1.5.3
-
-- Add a shared event timeline for timed playback and expand regression coverage for note scheduling.
-- Make Windows piano input follow physical keyboard keys across Russian and English layouts; keep press/release pairs matched when modifier state changes.
-- Improve Android permission onboarding and make first playback startup safer.
-- Present VP Sheets imports as a clean title list and focus searches on the selected title field.
-- Add bounded, sanitized `.log` / `.txt` attachments to bug reports, with credential and local-path redaction.
-- Update repository, catalogue, issue and release links to the canonical `sqeuka/AstraKeys` location.
-- Add feedback automation that groups incoming issues and suggestions into batches of three.
+### v1.5.4
 
 - Include the native Android companion as one APK alongside the Windows Full and Lite builds in this release.
 <!-- ASTRAKEYS:CHANGELOG:END -->

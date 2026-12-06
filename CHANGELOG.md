@@ -1,6 +1,10 @@
 # Changelog
 
 
+
+## 1.5.4
+
+- Include the native Android companion as one APK alongside the Windows Full and Lite builds in this release.
 ## 1.5.3
 
 - Add a shared event timeline for timed playback and expand regression coverage for note scheduling.
