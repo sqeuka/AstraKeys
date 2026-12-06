@@ -1005,6 +1005,8 @@ LANGUAGES = {
         'trainer.wrong': 'Не та нота: {key}. Попробуй ещё раз.',
         'trainer.chord_partial': 'Аккорд: {keys} · нажми остальные ноты',
         'trainer.completed': 'Фрагмент пройден! Отличная работа.',
+        'trainer.rhythm_unavailable': 'Ритм: —',
+        'trainer.rhythm_score': 'Ритм: {score}%',
         'composer.title': 'Создание композиции',
         'composer.name_placeholder': 'Название композиции',
         'composer.default_name': 'Новая композиция',
@@ -1339,6 +1341,8 @@ LANGUAGES = {
         'trainer.wrong': 'Incorrect note: {key}. Try again.',
         'trainer.chord_partial': 'Chord: {keys} · press the remaining notes',
         'trainer.completed': 'Phrase completed! Great work.',
+        'trainer.rhythm_unavailable': 'Rhythm: —',
+        'trainer.rhythm_score': 'Rhythm: {score}%',
         'composer.title': 'Compose a song',
         'composer.name_placeholder': 'Composition name',
         'composer.default_name': 'New composition',
@@ -3101,7 +3105,7 @@ class RobloxPianoBot(QtCore.QObject):
         callback = self.note_input_callback
         if callable(callback):
             try:
-                callback(key, action)
+                callback(key, action, time.perf_counter())
             except RuntimeError:
                 # The owning Qt window may already be closing.
                 self.note_input_callback = None
@@ -3821,7 +3825,7 @@ class SongNotesEditorDialog(_SongNotesEditorDialog):
 
 class BotGUI(QtWidgets.QWidget):
     _update_requested = QtCore.pyqtSignal()
-    _training_note_event = QtCore.pyqtSignal(str, str)
+    _training_note_event = QtCore.pyqtSignal(str, str, float)
 
 
     def _fill_shared_search_types(self):
