@@ -85,6 +85,37 @@ def changelog_sections(changelog: str) -> list[tuple[str, str]]:
     return sections
 
 
+
+def prepare_or_reuse_changelog_for_release(
+    changelog: str, version: str, current_version: str
+) -> str:
+    """Prepare release notes once, or reuse a fully prepared version on retry."""
+    target = version_tuple(version)
+    current = version_tuple(current_version)
+    sections = changelog_sections(changelog)
+    matching = [
+        heading.strip().lstrip("vV")
+        for heading, _ in sections
+        if heading.strip().lstrip("vV") == version
+    ]
+
+    if not matching:
+        return prepare_changelog_for_release(changelog, version)
+    if len(matching) != 1:
+        raise ValueError(
+            f"CHANGELOG.md has multiple sections for version {version}"
+        )
+    if current != target:
+        raise ValueError(
+            f"CHANGELOG.md already has a section for version {version}, "
+            f"but CURRENT_VERSION is {current_version}"
+        )
+    if not sections or sections[0][0].strip().lstrip("vV") != version:
+        raise ValueError(
+            f"CHANGELOG.md section for version {version} is not the newest section"
+        )
+    return changelog
+
 def prepare_changelog_for_release(changelog: str, version: str) -> str:
     """Move all Unreleased notes into a new version section at the top."""
     version_tuple(version)
