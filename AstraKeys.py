@@ -3733,14 +3733,9 @@ class BotGUI(QtWidgets.QWidget):
         return " · ".join(parts)
 
     def _debounce_save_settings(self):
+        """Schedule persistence on the GUI thread, coalescing rapid changes."""
         if self._save_settings_timer is not None:
-            try:
-                self._save_settings_timer.cancel()
-            except Exception:
-                pass
-        self._save_settings_timer = threading.Timer(0.5, self.bot.save_app_settings)
-        self._save_settings_timer.daemon = True
-        self._save_settings_timer.start()
+            self._save_settings_timer.start()
 
     def __init__(self, bot):
         super().__init__()
@@ -3762,7 +3757,10 @@ class BotGUI(QtWidgets.QWidget):
         self._last_playback = False
         self._theme_anim = None
         self._status_flash_effect = None
-        self._save_settings_timer = None
+        self._save_settings_timer = QtCore.QTimer(self)
+        self._save_settings_timer.setSingleShot(True)
+        self._save_settings_timer.setInterval(500)
+        self._save_settings_timer.timeout.connect(self.bot.save_app_settings)
         self.update_progress = None
         self._update_dialog = None
         self._update_pause_event = None
@@ -5863,17 +5861,25 @@ class BotGUI(QtWidgets.QWidget):
         if not (self.bot.midi_out_enabled and self.bot.midi_port):
             return
 
+        stop_event = self.bot.application_runtime.stop_event
+
         def go():
             try:
                 for note in (60, 62, 64, 65, 67, 69, 71, 72):
-                    self.bot._midi_note_on(note, velocity=90)
-                    time.sleep(0.15)
-                    self.bot._midi_note_off(note)
-                    time.sleep(0.05)
+                    if stop_event.is_set():
+                        break
+                    try:
+                        self.bot._midi_note_on(note, velocity=90)
+                        if stop_event.wait(0.15):
+                            break
+                    finally:
+                        self.bot._midi_note_off(note)
+                    if stop_event.wait(0.05):
+                        break
             except Exception as exc:
                 logger.error("MIDI test error: %s", exc)
 
-        threading.Thread(target=go, daemon=True).start()
+        self.bot.application_runtime.start_task("midi-test", go)
 
     def gui_update_client(self, automatic=False):
         if getattr(self, "_update_in_progress", False):

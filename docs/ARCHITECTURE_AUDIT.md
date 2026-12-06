@@ -630,3 +630,9 @@ requests a named transient task instead of creating a thread, and asks the
 runtime to join it after setting its cancellation flag. The runtime rejects
 new tasks after application shutdown and prevents duplicate workers for a task
 that is already active.
+
+
+The MIDI output test now runs as a named runtime task and observes the runtime
+shutdown event, ensuring a held test note is released even when the app closes.
+Debounced settings writes use a parent-owned Qt timer rather than a Python
+threading.Timer, so persistence callbacks stay on the GUI thread.
