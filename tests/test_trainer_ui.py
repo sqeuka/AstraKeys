@@ -9,8 +9,8 @@ def _app():
     return QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
 
 
-def _translate(key, **values):
-    return key.format(**values) if values else key
+def _translate(message, **values):
+    return message.format(**values) if values else message
 
 
 class FakeBot:
@@ -147,8 +147,8 @@ def test_trainer_retranslates_controls_and_preserves_live_session_state():
     translations = {"trainer.title": "Practice", "trainer.stop": "Stop now"}
     panel = TrainerPanel(
         FakeBot(),
-        translate=lambda key, **values: translations.get(key, key).format(**values)
-        if values else translations.get(key, key),
+        translate=lambda message, **values: translations.get(message, message).format(**values)
+        if values else translations.get(message, message),
     )
     panel.toggle_training()
     panel.retranslate()
