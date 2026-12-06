@@ -54,10 +54,10 @@ jobs:
         run: python scripts/update_readme.py --check
 
       - name: Compile Python sources
-        run: python -m compileall -q AstraKeys.py astrakeys_converter.py astrakeys_core astrakeys_platform astrakeys_ui scripts tests
+        run: python -m compileall -q AstraKeys.py astrakeys_converter.py astrakeys_app astrakeys_core astrakeys_platform astrakeys_ui scripts tests
 
       - name: Lint reusable core and release tools
-        run: ruff check astrakeys_core astrakeys_platform astrakeys_ui astrakeys_converter.py scripts tests
+        run: ruff check astrakeys_app astrakeys_core astrakeys_platform astrakeys_ui astrakeys_converter.py scripts tests
 
       - name: Run tests on Linux with a virtual display
         if: runner.os == 'Linux'
