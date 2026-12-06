@@ -26,7 +26,7 @@ def test_add_song_distinguishes_empty_content_from_duplicate_content():
     service = PlaylistService()
     playlist = [("Existing", "qwe")]
 
-    empty = service.add_song(playlist, "Empty", "!!!")
+    empty = service.add_song(playlist, "Empty", "💩")
     duplicate = service.add_song(
         playlist,
         "Copy",
