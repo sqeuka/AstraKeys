@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass
-from typing import Iterable
 
 from .notes import (
     MIXED_TOKEN_RE,
@@ -32,9 +32,7 @@ def extract_practice_notes(
     count: int | None = None,
 ) -> list[PracticeNote]:
     """Extract playable note/chord tokens from plain or timed song notation."""
-    source = str(song or "")
-    if source.startswith(TIMED_MARKER):
-        source = source[len(TIMED_MARKER):]
+    source = str(song or "").removeprefix(TIMED_MARKER)
 
     notes: list[PracticeNote] = []
     if str(song or "").startswith(TIMED_MARKER):
