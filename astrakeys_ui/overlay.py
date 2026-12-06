@@ -12,7 +12,6 @@ from typing import Any
 
 from PyQt6 import QtCore, QtWidgets
 
-
 logger = logging.getLogger(__name__)
 
 
@@ -201,8 +200,8 @@ class NoteOverlayWindow(QtWidgets.QWidget):
                     parts.append(f'<span style="color:{self.text_color};">{html.escape(line)}</span>')
             self.note_label.setText("<br>".join(parts))
             self.pos_label.setText(f"{pos}/{len(song)}")
-        except Exception as e:
-            logger.error(f"overlay update: {e}")
+        except (AttributeError, IndexError, RuntimeError, TypeError, ValueError) as exc:
+            logger.error("Overlay update failed: %s", exc)
 
     def apply_settings(self):
         self.note_label.setStyleSheet(f"""QLabel {{background: {self.bg_color}; color: {self.text_color};
@@ -228,8 +227,8 @@ class NoteOverlayWindow(QtWidgets.QWidget):
                             "target_title", "target_anchor"):
                     if k in s:
                         setattr(self, k, s[k])
-        except Exception:
-            pass
+        except (OSError, UnicodeError, TypeError, ValueError, json.JSONDecodeError) as exc:
+            logger.debug("Overlay settings could not be loaded: %s", exc)
 
     def save_settings(self):
         try:
@@ -254,8 +253,8 @@ class NoteOverlayWindow(QtWidgets.QWidget):
                     file,
                     indent=2,
                 )
-        except Exception:
-            pass
+        except (OSError, TypeError, ValueError) as exc:
+            logger.warning("Overlay settings could not be saved: %s", exc)
 
     def contextMenuEvent(self, e):
         m = QtWidgets.QMenu(self)
@@ -327,13 +326,13 @@ class NoteOverlayWindow(QtWidgets.QWidget):
         own_handles = set()
         try:
             own_handles.add(int(self.winId()))
-        except Exception:
-            pass
+        except (RuntimeError, TypeError, ValueError) as exc:
+            logger.debug("Could not read overlay window handle: %s", exc)
         if self.parent_gui is not None:
             try:
                 own_handles.add(int(self.parent_gui.winId()))
-            except Exception:
-                pass
+            except (RuntimeError, TypeError, ValueError) as exc:
+                logger.debug("Could not read parent window handle: %s", exc)
         return self._window_backend.list_visible_windows(exclude_handles=own_handles)
 
     def select_target_window(self):
@@ -470,7 +469,7 @@ class NoteOverlayWindow(QtWidgets.QWidget):
             if not self.isVisible():
                 self.setWindowOpacity(self.opacity)
                 self.show()
-        except Exception as exc:
+        except (AttributeError, OSError, RuntimeError, TypeError, ValueError) as exc:
             logger.debug("Overlay target tracking skipped: %s", exc)
 
     def toggle_pin(self):
