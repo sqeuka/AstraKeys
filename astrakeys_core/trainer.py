@@ -7,7 +7,6 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 
 from .notes import (
-    MIXED_TOKEN_RE,
     TIMED_MARKER,
     TRANSPOSE_END,
     TRANSPOSE_START,
