@@ -44,6 +44,8 @@ except ImportError:
     QWebEnginePage = QWebEngineProfile = QWebEngineScript = QWebEngineSettings = QWebEngineView = None
     HAS_WEBENGINE = False
 
+from astrakeys_app.playlist_service import PlaylistService
+
 from astrakeys_core.notes import (
     MIXED_TOKEN_RE,
     KEY_TO_MIDI,
@@ -97,7 +99,6 @@ from astrakeys_core.playlist_library import (
     load_bundled_playlist,
     load_playlist_sources,
 )
-from astrakeys_app.playlist_service import PlaylistService
 from astrakeys_core.vp_sheets import (
     VP_CAPTURE_PAGE_SCRIPT,
     VP_RESPONSE_CAPTURE_SCRIPT,
