@@ -217,7 +217,11 @@ jobs:
           import os
           from pathlib import Path
 
-          from scripts.release_metadata import read_app_version, version_tuple, prepare_changelog_for_release
+          from scripts.release_metadata import (
+    read_app_version,
+    version_tuple,
+    prepare_or_reuse_changelog_for_release,
+)
 
           version = os.environ["RELEASE_VERSION"]
           latest = os.environ["LATEST_VERSION"]
@@ -255,7 +259,7 @@ jobs:
 
           changelog_path = Path("CHANGELOG.md")
           changelog = changelog_path.read_text(encoding="utf-8")
-          changelog = prepare_changelog_for_release(changelog, version)
+          changelog = prepare_or_reuse_changelog_for_release(changelog, version, current)
           changelog_path.write_text(changelog, encoding="utf-8", newline="\n")
           PY
 
