@@ -141,6 +141,7 @@ def test_rebuild_playlist_preserves_current_song_across_reorder_and_saves():
         item.setData(QtCore.Qt.ItemDataRole.UserRole, song_text)
         host.song_list.addItem(item)
     controller = _controller(host)
+    host._apply_local_playlist_filter = lambda: filtered.append(True)
 
     controller._rebuild_playlist_from_list()
 
