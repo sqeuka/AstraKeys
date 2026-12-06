@@ -17,7 +17,7 @@ from astrakeys_core.recordings import (
     _safe_archive_filename,
     write_recordings_archive,
 )
-from astrakeys_ui.widgets import HoverButton
+from .widgets import HoverButton
 
 
 logger = logging.getLogger("AstraKeys.recordings_manager")
@@ -460,7 +460,7 @@ class RecordingsManagerDialog(QtWidgets.QDialog):
             QtWidgets.QMessageBox.information(
                 self, self._tr("ui.done"), self._tr("recordings.exported", path=file_path)
             )
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - present archive/export failures in the UI.
             QtWidgets.QMessageBox.critical(self, self._tr("ui.error"), str(exc))
 
     def import_recordings_zip(self):
@@ -538,7 +538,7 @@ class RecordingsManagerDialog(QtWidgets.QDialog):
             QtWidgets.QMessageBox.information(
                 self, self._tr("ui.done"), self._tr("recordings.import_ok", n=len(new_entries))
             )
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - roll back every partial archive import.
             self.bot.recordings_index = old_index
             for path in created_files:
                 try:
