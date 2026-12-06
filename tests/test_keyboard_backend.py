@@ -19,6 +19,7 @@ class FakeListener:
         self.on_press = on_press
         self.on_release = on_release
         self.joined = False
+        self.stop_called = False
         self.__class__.instances.append(self)
 
     def __enter__(self):
@@ -29,6 +30,9 @@ class FakeListener:
 
     def join(self):
         self.joined = True
+
+    def stop(self):
+        self.stop_called = True
 
 
 class FakeKeyboardModule:
@@ -112,3 +116,43 @@ def test_listener_startup_errors_propagate():
         assert "permission denied" in str(exc)
     else:
         raise AssertionError("listener startup error should propagate")
+
+
+
+def test_backend_can_stop_an_active_listener_from_another_thread():
+    from threading import Event, Thread
+
+    class BlockingListener(FakeListener):
+        entered = Event()
+        stopped = Event()
+
+        def join(self):
+            self.__class__.entered.set()
+            self.__class__.stopped.wait(1)
+
+        def stop(self):
+            self.stop_called = True
+            self.__class__.stopped.set()
+
+    class BlockingKeyboardModule:
+        Key = FakeKeyboardModule.Key
+        Controller = FakeController
+        Listener = BlockingListener
+
+    BlockingListener.instances.clear()
+    BlockingListener.entered.clear()
+    BlockingListener.stopped.clear()
+    backend = PynputKeyboardBackend(keyboard_module=BlockingKeyboardModule)
+    worker = Thread(
+        target=backend.listen,
+        kwargs={"on_press": lambda _key: None, "on_release": lambda _key: None},
+    )
+    worker.start()
+
+    assert BlockingListener.entered.wait(1)
+    assert backend.stop_listening() is True
+    worker.join(1)
+
+    assert not worker.is_alive()
+    assert BlockingListener.instances[0].stop_called
+    assert backend.stop_listening() is False

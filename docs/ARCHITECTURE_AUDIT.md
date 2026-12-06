@@ -600,3 +600,20 @@ desktop sessions: macOS может потребовать Screen Recording/Acces
 Эти артефакты предназначены для CI-проверки, не для публичного релиза:
 macOS package ещё требует ручной проверки TCC, подписи/notarization и реального
 переноса на целевые устройства; Linux tarball проверяется пока на Ubuntu 24.04.
+
+
+## Runtime ownership and transport commands
+
+The desktop composition root creates an `ApplicationRuntime` after the Qt
+window has been constructed. The runtime owns the long-running song worker,
+global keyboard listener and Windows pedal watchdog, and stops them when the
+application exits. The bot no longer starts those application-wide threads
+from its constructor. Shutdown is cooperative: it stops playback, clears pedal
+and freeze state, asks the keyboard backend to stop its active listener, then
+releases held keys and joins managed workers.
+
+UI playback controls and global hotkeys now issue commands through
+`TransportController`. The controller depends on a small `PlaybackTransport`
+protocol (toggle, stop, restart and skip), so a future learning-mode engine can
+implement the same command surface without teaching the UI about its internal
+playback loop. Legacy bot methods remain as compatibility adapters.

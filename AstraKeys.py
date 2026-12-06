@@ -44,11 +44,13 @@ except ImportError:
     QWebEnginePage = QWebEngineProfile = QWebEngineScript = QWebEngineSettings = QWebEngineView = None
     HAS_WEBENGINE = False
 
-from astrakeys_app.playlist_service import PlaylistService
-from astrakeys_app.transport_state import PlaybackTransportState
-from astrakeys_app.playback_service import TimedPlaybackService
-from astrakeys_app.song_playback_service import SongPlaybackService
+from astrakeys_app.application_runtime import ApplicationRuntime
 from astrakeys_app.keyboard_input import KeyboardInputRouter
+from astrakeys_app.playback_service import TimedPlaybackService
+from astrakeys_app.playlist_service import PlaylistService
+from astrakeys_app.song_playback_service import SongPlaybackService
+from astrakeys_app.transport_controller import TransportController
+from astrakeys_app.transport_state import PlaybackTransportState
 
 from astrakeys_core.notes import (
     MIXED_TOKEN_RE,
@@ -1662,6 +1664,7 @@ class RobloxPianoBot(QtCore.QObject):
     ):
         super().__init__()
         self._transport_state = PlaybackTransportState()
+        self.transport_controller = TransportController(self)
         self.settings_store = get_settings_store(SETTINGS_FILE)
         self.keyboard_backend = keyboard_backend or PynputKeyboardBackend()
         self.keyboard = self.keyboard_backend.controller
@@ -1778,11 +1781,8 @@ class RobloxPianoBot(QtCore.QObject):
         self.current_transpose = self.initial_transpose
 
         logger.info(f"Bot initialized. auto_play_no_pedal={self.auto_play_no_pedal}")
-        if self.keyboard_backend.listener_available:
-            threading.Thread(target=self.listen_keys, daemon=True).start()
+        # ApplicationRuntime owns all application-wide worker threads.
         self.key_state_backend = WindowsKeyStateBackend()
-        if self.key_state_backend.available:
-            threading.Thread(target=self._pedal_watchdog, daemon=True).start()
 
     @property
     def playing(self):
@@ -2585,14 +2585,14 @@ class RobloxPianoBot(QtCore.QObject):
             except Exception:
                 pass
 
-    def _pedal_watchdog(self):
+    def _pedal_watchdog(self, stop_event=None):
         """Watch for a missed physical pedal release on Windows."""
         monitor = self.key_state_backend
         if not monitor.available:
             return
 
         logger.info("pedal watchdog started")
-        while True:
+        while stop_event is None or not stop_event.is_set():
             try:
                 if not self.playing:
                     time.sleep(0.05)
@@ -2608,6 +2608,8 @@ class RobloxPianoBot(QtCore.QObject):
                 time.sleep(0.01)
             except Exception as exc:
                 logger.error("pedal watchdog loop error: %s", exc)
+                if stop_event is not None and stop_event.is_set():
+                    break
                 time.sleep(0.1)
 
 
@@ -2870,10 +2872,13 @@ class RobloxPianoBot(QtCore.QObject):
         if self.overlay_window:
             self.overlay_window.update_notes(self.song, self.note_index)
 
-    def play_song(self):
-        SongPlaybackService.run(self)
+    def play_song(self, *, stop_event=None):
+        if stop_event is None:
+            SongPlaybackService.run(self)
+        else:
+            SongPlaybackService.run(self, stop_event=stop_event)
 
-    def toggle_play_smart(self):
+    def toggle_play(self):
         if self.song.startswith(TIMED_MARKER):
             if self.is_playback:
                 # F1 is a pause/resume control for timed notes, not a restart.
@@ -2899,18 +2904,37 @@ class RobloxPianoBot(QtCore.QObject):
         if self.playing and not self.is_playback:
             activate_roblox_window()
 
+    def toggle_play_smart(self):
+        """Backward-compatible alias for the shared transport controller."""
+        self.transport_controller.toggle_play()
+
+    def stop_transport(self):
+        """Stop both playback engines and release every output device."""
+        self._log_play_end()
+        self.playing = False
+        self.freeze_note = False
+        self.hold_star = False
+        self.stop_playback()
+        self.release_all()
+
+    def request_restart(self):
+        self._transport_state.request_restart()
+
+    def request_skip(self, delta):
+        self._transport_state.request_skip(delta)
+
     def _handle_hotkey_action(self, matched_action):
         """Apply an already-matched keyboard command to the playback facade."""
         try:
             if matched_action == "toggle_play":
-                self.toggle_play_smart()
+                self.transport_controller.toggle_play()
                 self._gui_update()
             elif matched_action == "restart":
-                self._transport_state.request_restart()
+                self.transport_controller.restart()
             elif matched_action == "skip_fwd":
-                self._transport_state.request_skip(25)
+                self.transport_controller.skip(25)
             elif matched_action == "skip_back":
-                self._transport_state.request_skip(-25)
+                self.transport_controller.skip(-25)
             elif matched_action == "pause_playback":
                 self.toggle_playback_pause()
             elif matched_action == "freeze":
@@ -2923,12 +2947,7 @@ class RobloxPianoBot(QtCore.QObject):
             elif matched_action == "next_song":
                 self.next_song()
             elif matched_action == "stop":
-                self._log_play_end()
-                self.playing = False
-                self.freeze_note = False
-                self.hold_star = False
-                self.stop_playback()
-                self.release_all()
+                self.transport_controller.stop()
                 self._gui_update()
             elif matched_action == "last_rec":
                 self._play_latest_recording()
@@ -4538,7 +4557,7 @@ class BotGUI(QtWidgets.QWidget):
             self._animate_theme("custom", duration=200)
 
     def toggle_play(self):
-        self.bot.toggle_play_smart()
+        self.bot.transport_controller.toggle_play()
         self.refresh()
 
     def _on_freeze_toggled(self, checked):
@@ -6204,7 +6223,6 @@ def main(argv=None):
         pass
 
     bot = RobloxPianoBot(default_playlist)
-    threading.Thread(target=bot.play_song, daemon=True).start()
 
     qt_arguments = [sys.argv[0], *arguments]
     app = QtWidgets.QApplication(qt_arguments)
@@ -6213,6 +6231,9 @@ def main(argv=None):
     apply_theme(app)
 
     gui = BotGUI(bot)
+    runtime = ApplicationRuntime(bot)
+    app.aboutToQuit.connect(runtime.stop)
+    runtime.start()
     gui.show()
     logger.info("Application started")
     return app.exec()

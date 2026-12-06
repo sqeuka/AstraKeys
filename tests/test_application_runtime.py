@@ -1,0 +1,99 @@
+from threading import Event
+
+from astrakeys_app.application_runtime import ApplicationRuntime
+
+
+class FakeKeyboardBackend:
+    listener_available = True
+
+    def __init__(self):
+        self.listener_stopped = Event()
+
+    def stop_listening(self):
+        self.listener_stopped.set()
+        return True
+
+
+class FakeKeyStateBackend:
+    available = True
+
+
+class FakeRuntimeHost:
+    def __init__(self):
+        self.keyboard_backend = FakeKeyboardBackend()
+        self.key_state_backend = FakeKeyStateBackend()
+        self.song_started = Event()
+        self.listener_started = Event()
+        self.watchdog_started = Event()
+        self.playing = True
+        self.freeze_note = True
+        self.stop_playback_calls = 0
+        self.release_calls = 0
+        self.pedal_states = []
+
+    def play_song(self, *, stop_event=None):
+        self.song_started.set()
+        stop_event.wait(2)
+
+    def listen_keys(self):
+        self.listener_started.set()
+        self.keyboard_backend.listener_stopped.wait(2)
+
+    def _pedal_watchdog(self, stop_event=None):
+        self.watchdog_started.set()
+        stop_event.wait(2)
+
+    def _set_pedal_state(self, is_down):
+        self.pedal_states.append(is_down)
+
+    def stop_playback(self):
+        self.stop_playback_calls += 1
+
+    def release_all(self):
+        self.release_calls += 1
+
+
+def test_application_runtime_owns_worker_start_and_shutdown():
+    host = FakeRuntimeHost()
+    runtime = ApplicationRuntime(host, join_timeout=1)
+
+    assert runtime.start() is True
+    assert runtime.start() is False
+    assert host.song_started.wait(1)
+    assert host.listener_started.wait(1)
+    assert host.watchdog_started.wait(1)
+
+    runtime.stop()
+
+    assert runtime.stop_event.is_set()
+    assert host.keyboard_backend.listener_stopped.is_set()
+    assert host.playing is False
+    assert host.freeze_note is False
+    assert host.stop_playback_calls == 1
+    assert host.release_calls == 1
+    assert host.pedal_states == [False]
+    assert all(not worker.is_alive() for worker in runtime.workers.values())
+    assert runtime.start() is False
+
+
+def test_application_runtime_can_stop_before_starting_workers():
+    host = FakeRuntimeHost()
+    runtime = ApplicationRuntime(host)
+
+    runtime.stop()
+    runtime.stop()
+
+    assert runtime.stop_event.is_set()
+    assert host.release_calls == 1
+    assert runtime.start() is False
+
+
+def test_application_runtime_rejects_negative_join_timeout():
+    host = FakeRuntimeHost()
+
+    try:
+        ApplicationRuntime(host, join_timeout=-0.1)
+    except ValueError as exc:
+        assert "join_timeout" in str(exc)
+    else:
+        raise AssertionError("negative join timeout should be rejected")

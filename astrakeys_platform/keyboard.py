@@ -7,6 +7,7 @@ this adapter without changing note scheduling or recording logic.
 
 import os
 import platform
+from threading import Lock
 from collections.abc import Callable, Mapping
 from typing import Any, Protocol
 
@@ -36,6 +37,8 @@ class KeyboardBackend(Protocol):
     ) -> bool: ...
 
     def permission_status(self) -> KeyboardPermissionReport: ...
+
+    def stop_listening(self) -> bool: ...
 
 
 class PynputKeyboardBackend:
@@ -74,6 +77,8 @@ class PynputKeyboardBackend:
         self.controller = None
         self._listener_factory = None
         self.controller_error: Exception | None = None
+        self._listener_lock = Lock()
+        self._active_listener: Any | None = None
 
         if keyboard_module is None:
             return
@@ -119,8 +124,27 @@ class PynputKeyboardBackend:
             on_press=on_press,
             on_release=on_release,
         )
-        with listener as active_listener:
-            active_listener.join()
+        with self._listener_lock:
+            self._active_listener = listener
+        try:
+            with listener as active_listener:
+                active_listener.join()
+            return True
+        finally:
+            with self._listener_lock:
+                if self._active_listener is listener:
+                    self._active_listener = None
+
+    def stop_listening(self) -> bool:
+        """Stop the active global listener when one is running."""
+        with self._listener_lock:
+            listener = self._active_listener
+        if listener is None:
+            return False
+        stop = getattr(listener, "stop", None)
+        if not callable(stop):
+            return False
+        stop()
         return True
 
     def permission_status(self) -> KeyboardPermissionReport:

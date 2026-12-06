@@ -9,6 +9,7 @@ from __future__ import annotations
 import logging
 import time
 from collections.abc import Callable
+from threading import Event
 from typing import Any, Protocol
 
 from astrakeys_core.notes import (
@@ -67,14 +68,23 @@ class SongPlaybackHost(Protocol):
         self, chord: list[str], action: str, ctrl: bool = False
     ) -> None: ...
     def _press_chord_groups(
-        self, no_ctrl: list[str], with_ctrl: list[str], *, pedal_bound: bool
+        self,
+        no_ctrl: list[str],
+        with_ctrl: list[str],
+        *,
+        pedal_bound: bool,
+        cancel_fn: Callable[[], bool] | None = None,
     ) -> dict[str, Any]: ...
     def _wait_pedal_release(self, timeout: float = 10.0) -> None: ...
     def _wait_until(
         self, deadline: float, cancelled: Callable[[], bool]
     ) -> None: ...
     def _release_chord_with_delays(
-        self, delays: dict[str, Any], *, release_origin: float
+        self,
+        delays: dict[str, Any],
+        *,
+        release_origin: float,
+        cancel_fn: Callable[[], bool] | None = None,
     ) -> None: ...
 
 
@@ -82,11 +92,20 @@ class SongPlaybackService:
     """Run the continuous note playback loop against an injected host."""
 
     @staticmethod
-    def run(host: SongPlaybackHost) -> None:
+    def run(
+        host: SongPlaybackHost,
+        *,
+        stop_event: Event | None = None,
+    ) -> None:
+        def should_stop() -> bool:
+            return stop_event is not None and stop_event.is_set()
+
+        if should_stop():
+            return
         time.sleep(0.5)
         current_chord = None
         current_note_delays = {}
-        while True:
+        while not should_stop():
             try:
                 if host.song.startswith(TIMED_MARKER):
                     time.sleep(0.1)
@@ -225,7 +244,16 @@ class SongPlaybackService:
                     host._record_event(chord, "press", ctrl=bool(with_ctrl))
 
                 current_note_delays = host._press_chord_groups(
-                    no_ctrl, with_ctrl, pedal_bound=pedal_was_down
+                    no_ctrl,
+                    with_ctrl,
+                    pedal_bound=pedal_was_down,
+                    cancel_fn=lambda: (
+                        should_stop()
+                        or not host.playing
+                        or host.restart
+                        or host.freeze_note
+                        or host._force_release_all
+                    ),
                 )
                 if not current_note_delays:
                     if host.freeze_note and host.playing and not host.restart:
@@ -254,7 +282,8 @@ class SongPlaybackService:
                 # Pedal-triggered note timing is independent of the no-pedal BPM timer.
                 def wait_cancelled(generation: int = pedal_generation) -> bool:
                     return (
-                        (not host.playing) or host.restart
+                        should_stop()
+                        or (not host.playing) or host.restart
                         or host.freeze_note or host.hold_star
                         or host._force_release_all
                         or host._pedal_generation != generation
@@ -328,6 +357,7 @@ class SongPlaybackService:
                         host._release_chord_with_delays(
                             current_note_delays,
                             release_origin=release_origin,
+                            cancel_fn=wait_cancelled,
                         )
                     else:
                         host._release_active_chord(
@@ -363,3 +393,18 @@ class SongPlaybackService:
                 host._release_ctrl()
                 time.sleep(0.05)
 
+        # Cooperative shutdown must release any chord that was active when
+        # the worker was asked to stop. This is safe even after a normal stop.
+        if current_chord:
+            try:
+                host._release_active_chord(
+                    current_chord, ctrl=host._current_chord_ctrl
+                )
+            except Exception:
+                logger.exception("Could not release active chord during shutdown")
+        host._release_ctrl()
+        if should_stop():
+            try:
+                host.release_all()
+            except Exception:
+                logger.exception("Could not release all keys during shutdown")

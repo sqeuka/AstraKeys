@@ -30,3 +30,28 @@ def test_legacy_play_song_method_delegates_to_application_service(monkeypatch):
     RobloxPianoBot.play_song(host)
 
     assert called == [host]
+
+
+
+def test_song_playback_service_exits_when_shutdown_is_requested(monkeypatch):
+    from threading import Event
+    from types import SimpleNamespace
+
+    from astrakeys_app.song_playback_service import SongPlaybackService
+
+    stop_event = Event()
+    calls = []
+    host = SimpleNamespace(
+        _current_chord_ctrl=False,
+        _release_ctrl=lambda: calls.append("release_ctrl"),
+        release_all=lambda: calls.append("release_all"),
+    )
+    monkeypatch.setattr(
+        "astrakeys_app.song_playback_service.time.sleep",
+        lambda _seconds: stop_event.set(),
+    )
+
+    SongPlaybackService.run(host, stop_event=stop_event)
+
+    assert stop_event.is_set()
+    assert calls == ["release_ctrl", "release_all"]
