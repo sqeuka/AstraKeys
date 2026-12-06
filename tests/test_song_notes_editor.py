@@ -3,11 +3,12 @@ from __future__ import annotations
 from PyQt6 import QtCore, QtWidgets
 
 import AstraKeys
+from astrakeys_ui.song_notes_editor import SongNotesEditorDialog
 
 
 def test_song_notes_editor_emits_updated_text_and_start_offset():
     app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
-    dialog = AstraKeys.SongNotesEditorDialog("q w e")
+    dialog = SongNotesEditorDialog("q w e", translate=AstraKeys.tr)
 
     emitted = []
     dialog.song_saved.connect(
@@ -33,7 +34,7 @@ def test_timed_note_editor_lists_notes_not_release_events():
         TIMED_MARKER
         + "q {0ms press} q {250ms release} w {300ms press} w {500ms release}"
     )
-    dialog = AstraKeys.SongNotesEditorDialog(song)
+    dialog = SongNotesEditorDialog(song, translate=AstraKeys.tr)
 
     assert dialog.note_list.count() == 2
     assert dialog.note_list.item(0).data(QtCore.Qt.ItemDataRole.UserRole) == len(TIMED_MARKER)

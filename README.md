@@ -213,7 +213,15 @@ graph LR
     classDef final fill:#1a1a1a,stroke:#5cb85c,color:#5cb85c,stroke-width:2px
 ```
 
-1. Открой [**Releases**](https://github.com/sqeuka/AstraKeys/releases/latest) и выбери `AstraKeys-full.exe` или `AstraKeys-lite.exe`.
+1. Скачай **только одну** редакцию со страницы [**Releases**](https://github.com/sqeuka/AstraKeys/releases/latest). Full и Lite — отдельные файлы, скачивать обе не нужно.
+
+   | Платформа | Full | Lite |
+   |---|---|---|
+   | Windows x64 | [Скачать Full](https://github.com/sqeuka/AstraKeys/releases/latest/download/AstraKeys-full.exe) | [Скачать Lite](https://github.com/sqeuka/AstraKeys/releases/latest/download/AstraKeys-lite.exe) |
+   | Linux x86_64 | [Скачать Full](https://github.com/sqeuka/AstraKeys/releases/latest/download/AstraKeys-full-linux-x86_64.tar.gz) | [Скачать Lite](https://github.com/sqeuka/AstraKeys/releases/latest/download/AstraKeys-lite-linux-x86_64.tar.gz) |
+   | macOS ARM64 | [Скачать Full](https://github.com/sqeuka/AstraKeys/releases/latest/download/AstraKeys-full-macos-arm64.zip) | [Скачать Lite](https://github.com/sqeuka/AstraKeys/releases/latest/download/AstraKeys-lite-macos-arm64.zip) |
+
+   **Lite** не содержит встроенный Chromium/Qt WebEngine и комплектный каталог песен — VP Sheets открывается во внешнем браузере. Поэтому Lite должен загружаться быстрее и занимать меньше места.
 2. Запусти **от имени администратора** (иначе Roblox не увидит нажатия).
 3. Вставь ноты в поле ввода → открой Roblox Piano → нажми <kbd>F1</kbd>
 
@@ -227,10 +235,15 @@ graph LR
 
 | | |
 |:---|:---|
-| **OS** | Windows 10 / 11 (x64) |
-| **Права** | Администратор |
-| **Место на диске** | ~80 МБ |
+| **Windows** | Windows 10 / 11 (x64), Full and Lite EXE |
+| **Linux preview** | Ubuntu 24.04 (x86_64), X11 recommended; native Wayland global input is not supported |
+| **macOS preview** | macOS 15 (Apple Silicon / ARM64); Input Monitoring and Accessibility permissions may be required |
+| **Права** | Windows: необходимые права для игры; macOS: разрешения управления клавиатурой |
+| **Место на диске** | ~80 МБ for the Windows executable; Linux/macOS bundles are larger |
 | **Игра** | Roblox Piano или любая игра с раскладкой `1234567890 qwerty...` |
+
+> [!NOTE]
+> Linux и macOS сборки пока экспериментальные. Linux-пакет проверяется на Ubuntu 24.04 x86_64 и использует X11/XWayland; на native Wayland глобальный ввод и управление окнами ограничены. macOS-пакет сейчас собирается для Apple Silicon и не подписан/notarized. In-app self-update пока поддерживается только в Windows.
 
 <br>
 
@@ -490,7 +503,7 @@ Files are written to `dist/`:
 
 The Full build includes Qt WebEngine for the embedded VP Sheets browser. Lite excludes the Chromium-based WebEngine packages; its VP Sheets button opens the official site in the system browser. The Lite self-test verifies that WebEngine was not bundled.
 
-The same build pipeline runs in GitHub Actions, but publication is manual-only. A maintainer must explicitly start `Build and Release AstraKeys` from the Actions tab on `main`; passing CI, merging a PR, or processing feedback never publishes a release. The workflow re-runs checks, builds and smoke-tests both editions, then publishes the two EXEs, SHA-256 files, build manifests and provenance attestations only when all checks pass. See [manual release policy](docs/RELEASE_AUTOMATION.md).
+The `Build and Release AstraKeys` workflow can be started manually from `main`, or by an explicit versioned `release-request: vMAJOR.MINOR.PATCH` marker commit on `main`. The marker starts the release workflow directly; that workflow runs the required checks and builds before publishing. A normal push, passing PR checks, merging a PR, or processing feedback never publishes a release. The workflow builds and smoke-tests Windows Full/Lite EXEs, the Android APK, Linux x86_64 Full/Lite tarballs and macOS ARM64 Full/Lite app archives. It attaches SHA-256 files, build manifests and provenance attestations only after all platform jobs pass. Linux/macOS are still preview targets: Linux is verified on Ubuntu 24.04 under Xvfb, while macOS builds are not signed or notarized. See [release policy](docs/RELEASE_AUTOMATION.md).
 
 </details>
 

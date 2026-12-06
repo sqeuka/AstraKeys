@@ -3,6 +3,8 @@ from __future__ import annotations
 import json
 
 import AstraKeys
+from astrakeys_platform.recording_files import RecordingFileStore
+from astrakeys_platform.recordings import RecordingIndexStore
 
 
 def _recording_bot(tmp_path, monkeypatch):
@@ -13,15 +15,24 @@ def _recording_bot(tmp_path, monkeypatch):
     monkeypatch.setattr(AstraKeys, "RECORDINGS_INDEX", str(index_path))
     monkeypatch.setattr(AstraKeys, "HAS_MIDI", False)
 
+    # QObject must be initialized even when the test intentionally skips the
+    # bot's hardware, listener threads, settings and GUI bootstrap.
     bot = AstraKeys.RobloxPianoBot.__new__(AstraKeys.RobloxPianoBot)
-    bot.recordings_index = [{
-        "name": "Original",
-        "json_file": "recording.json",
-        "midi_file": None,
-        "date": "2026-12-03T00:00:00",
-        "favorite": False,
-        "duration": 0.3,
-    }]
+    AstraKeys.QtCore.QObject.__init__(bot)
+    bot.recording_index_store = RecordingIndexStore(index_path)
+    bot.recording_file_store = RecordingFileStore(
+        recordings_dir, bot.recording_index_store
+    )
+    bot.recordings_index = [
+        {
+            "name": "Original",
+            "json_file": "recording.json",
+            "midi_file": None,
+            "date": "2026-12-03T00:00:00",
+            "favorite": False,
+            "duration": 0.3,
+        }
+    ]
     data = {
         "song_name": "Original",
         "events": [
@@ -60,7 +71,7 @@ def test_failed_index_write_rolls_back_recording_file_and_index(
 ):
     bot, recordings_dir, index_path, old_data = _recording_bot(tmp_path, monkeypatch)
     original_entry = dict(bot.recordings_index[0])
-    bot.save_recordings_index = lambda: False
+    bot.recording_index_store.save = lambda: False
     changed = [
         {"time": 0.4, "key": "e", "action": "press"},
         {"time": 0.9, "key": "e", "action": "release"},
@@ -73,7 +84,6 @@ def test_failed_index_write_rolls_back_recording_file_and_index(
     assert json.loads(index_path.read_text(encoding="utf-8"))[0] == original_entry
 
 
-
 def test_corrupt_recording_index_is_backed_up_before_reset(tmp_path, monkeypatch):
     recordings_dir = tmp_path / "recordings"
     recordings_dir.mkdir()
@@ -83,6 +93,11 @@ def test_corrupt_recording_index_is_backed_up_before_reset(tmp_path, monkeypatch
     monkeypatch.setattr(AstraKeys, "RECORDINGS_INDEX", str(index_path))
 
     bot = AstraKeys.RobloxPianoBot.__new__(AstraKeys.RobloxPianoBot)
+    AstraKeys.QtCore.QObject.__init__(bot)
+    bot.recording_index_store = RecordingIndexStore(index_path)
+    bot.recording_file_store = RecordingFileStore(
+        recordings_dir, bot.recording_index_store
+    )
     bot.recordings_index = []
     bot.load_recordings_index()
 
@@ -127,7 +142,7 @@ def test_failed_edit_keeps_existing_midi_sidecar_when_index_commit_fails(
     bot.recordings_index[0]["midi_file"] = stale_midi.name
     index_path.write_text(json.dumps(bot.recordings_index), encoding="utf-8")
     original_entry = dict(bot.recordings_index[0])
-    bot.save_recordings_index = lambda: False
+    bot.recording_index_store.save = lambda: False
 
     changed = [
         {"time": 0.4, "key": "e", "action": "press"},

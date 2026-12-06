@@ -35,3 +35,10 @@ def test_legacy_ukrainian_language_setting_falls_back_to_russian(tmp_path, monke
     translator = AstraKeys.Translator()
 
     assert translator.lang == "ru"
+
+
+
+def test_translation_allows_key_as_a_format_placeholder(monkeypatch):
+    monkeypatch.setattr(AstraKeys.tr_obj, "tr", lambda _message_key: "Note {key}")
+
+    assert AstraKeys.tr("editor.note_row", key="Q") == "Note Q"

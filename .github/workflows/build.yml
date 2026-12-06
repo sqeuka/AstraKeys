@@ -363,11 +363,11 @@ jobs:
         shell: cmd
 
       - name: Compile sources
-        run: python -m compileall -q AstraKeys.py astrakeys_converter.py astrakeys_core scripts tests
+        run: python -m compileall -q AstraKeys.py astrakeys_converter.py astrakeys_app astrakeys_core astrakeys_platform astrakeys_ui scripts tests
         shell: cmd
 
       - name: Lint project core and release tools
-        run: ruff check astrakeys_core astrakeys_converter.py scripts tests
+        run: ruff check astrakeys_app astrakeys_core astrakeys_platform astrakeys_ui astrakeys_converter.py scripts tests
         shell: cmd
 
       - name: Run regression tests
@@ -380,17 +380,26 @@ jobs:
         env:
           ASTRAKEYS_RELEASE_TAG: ${{ needs.prepare_release.outputs.release_tag }}
 
-      - name: Stage release files
+      - name: Stage separate Windows editions
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force release-staging | Out-Null
-          Copy-Item dist/AstraKeys-full.exe, dist/AstraKeys-full.exe.sha256, dist/AstraKeys-full-build.json, dist/AstraKeys-lite.exe, dist/AstraKeys-lite.exe.sha256, dist/AstraKeys-lite-build.json -Destination release-staging/
+          New-Item -ItemType Directory -Force release-staging/full, release-staging/lite | Out-Null
+          Copy-Item dist/AstraKeys-full.exe, dist/AstraKeys-full.exe.sha256, dist/AstraKeys-full-build.json -Destination release-staging/full/
+          Copy-Item dist/AstraKeys-lite.exe, dist/AstraKeys-lite.exe.sha256, dist/AstraKeys-lite-build.json -Destination release-staging/lite/
 
-      - name: Upload verified Windows build
+      - name: Upload verified Windows Full edition
         uses: actions/upload-artifact@v6
         with:
-          name: AstraKeys-windows-x64
-          path: release-staging/*
+          name: AstraKeys-windows-x64-full
+          path: release-staging/full/*
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload verified Windows Lite edition
+        uses: actions/upload-artifact@v6
+        with:
+          name: AstraKeys-windows-x64-lite
+          path: release-staging/lite/*
           if-no-files-found: error
           retention-days: 30
 
@@ -452,10 +461,96 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+  unix-build:
+    name: Build ${{ matrix.target }} Full/Lite packages
+    needs: [gate, prepare_release]
+    if: ${{ needs.gate.outputs.enabled == 'true' && needs.prepare_release.result == 'success' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            target: linux-x86_64
+          - runner: macos-15
+            target: macos-arm64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout prepared source
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.prepare_release.outputs.release_sha }}
+
+      - name: Install Linux native build and Qt dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            ccache \
+            patchelf \
+            libasound2-dev \
+            libportaudio2 \
+            libgl1 \
+            libegl1 \
+            libxkbcommon-x11-0 \
+            libxcb-cursor0 \
+            xvfb
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.11.9"
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-dev.txt
+            requirements-full.txt
+            requirements-build.txt
+
+      - name: Install pinned compiler and project dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements-build.txt
+          python -m pip check
+
+      - name: Verify source and lint
+        run: |
+          python scripts/update_readme.py --check
+          python -m compileall -q AstraKeys.py astrakeys_converter.py astrakeys_app astrakeys_core astrakeys_platform astrakeys_ui scripts tests
+          ruff check astrakeys_app astrakeys_core astrakeys_platform astrakeys_ui astrakeys_converter.py scripts tests
+
+      - name: Build and smoke-test Linux Full/Lite packages
+        if: runner.os == 'Linux'
+        run: xvfb-run -a python scripts/build_unix.py
+
+      - name: Build and smoke-test macOS Full/Lite packages
+        if: runner.os == 'macOS'
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: python scripts/build_unix.py
+
+      - name: Upload verified Unix Full edition
+        uses: actions/upload-artifact@v6
+        with:
+          name: AstraKeys-${{ matrix.target }}-full
+          path: dist/AstraKeys-full-${{ matrix.target }}*
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload verified Unix Lite edition
+        uses: actions/upload-artifact@v6
+        with:
+          name: AstraKeys-${{ matrix.target }}-lite
+          path: dist/AstraKeys-lite-${{ matrix.target }}*
+          if-no-files-found: error
+          retention-days: 30
+
   publish:
     name: Publish GitHub Release
-    needs: [gate, prepare_release, build, android-build]
-    if: ${{ needs.gate.outputs.enabled == 'true' && needs.prepare_release.result == 'success' && needs.build.result == 'success' && needs.android-build.result == 'success' }}
+    needs: [gate, prepare_release, build, android-build, unix-build]
+    if: ${{ needs.gate.outputs.enabled == 'true' && needs.prepare_release.result == 'success' && needs.build.result == 'success' && needs.android-build.result == 'success' && needs.unix-build.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -464,16 +559,46 @@ jobs:
       attestations: write
 
     steps:
-      - name: Download verified Windows build
+      - name: Download verified Windows Full edition
         uses: actions/download-artifact@v7
         with:
-          name: AstraKeys-windows-x64
+          name: AstraKeys-windows-x64-full
+          path: release
+
+      - name: Download verified Windows Lite edition
+        uses: actions/download-artifact@v7
+        with:
+          name: AstraKeys-windows-x64-lite
           path: release
 
       - name: Download verified Android APK
         uses: actions/download-artifact@v7
         with:
           name: AstraKeys-Android
+          path: release
+
+      - name: Download verified Linux x64 Full edition
+        uses: actions/download-artifact@v7
+        with:
+          name: AstraKeys-linux-x86_64-full
+          path: release
+
+      - name: Download verified Linux x64 Lite edition
+        uses: actions/download-artifact@v7
+        with:
+          name: AstraKeys-linux-x86_64-lite
+          path: release
+
+      - name: Download verified macOS ARM64 Full edition
+        uses: actions/download-artifact@v7
+        with:
+          name: AstraKeys-macos-arm64-full
+          path: release
+
+      - name: Download verified macOS ARM64 Lite edition
+        uses: actions/download-artifact@v7
+        with:
+          name: AstraKeys-macos-arm64-lite
           path: release
 
       - name: Generate Android APK checksum
@@ -497,6 +622,26 @@ jobs:
         with:
           subject-path: release/AstraKeys-Android.apk
 
+      - name: Generate Linux Full build provenance
+        uses: actions/attest@v4
+        with:
+          subject-path: release/AstraKeys-full-linux-x86_64.tar.gz
+
+      - name: Generate Linux Lite build provenance
+        uses: actions/attest@v4
+        with:
+          subject-path: release/AstraKeys-lite-linux-x86_64.tar.gz
+
+      - name: Generate macOS Full build provenance
+        uses: actions/attest@v4
+        with:
+          subject-path: release/AstraKeys-full-macos-arm64.zip
+
+      - name: Generate macOS Lite build provenance
+        uses: actions/attest@v4
+        with:
+          subject-path: release/AstraKeys-lite-macos-arm64.zip
+
       - name: Remove previous release and tag after the replacement build passed
         if: ${{ needs.prepare_release.outputs.rebuild_release == 'true' }}
         env:
@@ -509,7 +654,7 @@ jobs:
         with:
           tag_name: ${{ needs.prepare_release.outputs.release_tag }}
           target_commitish: ${{ needs.prepare_release.outputs.release_sha }}
-          name: AstraKeys ${{ needs.prepare_release.outputs.release_tag }} — Windows + Android
+          name: AstraKeys ${{ needs.prepare_release.outputs.release_tag }} — Windows + macOS + Linux + Android
           files: |
             release/AstraKeys-full.exe
             release/AstraKeys-full.exe.sha256
@@ -519,6 +664,18 @@ jobs:
             release/AstraKeys-lite-build.json
             release/AstraKeys-Android.apk
             release/AstraKeys-Android.apk.sha256
+            release/AstraKeys-full-linux-x86_64.tar.gz
+            release/AstraKeys-full-linux-x86_64.tar.gz.sha256
+            release/AstraKeys-full-linux-x86_64-build.json
+            release/AstraKeys-lite-linux-x86_64.tar.gz
+            release/AstraKeys-lite-linux-x86_64.tar.gz.sha256
+            release/AstraKeys-lite-linux-x86_64-build.json
+            release/AstraKeys-full-macos-arm64.zip
+            release/AstraKeys-full-macos-arm64.zip.sha256
+            release/AstraKeys-full-macos-arm64-build.json
+            release/AstraKeys-lite-macos-arm64.zip
+            release/AstraKeys-lite-macos-arm64.zip.sha256
+            release/AstraKeys-lite-macos-arm64-build.json
           generate_release_notes: true
           fail_on_unmatched_files: true
         env:
