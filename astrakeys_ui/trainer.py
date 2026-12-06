@@ -212,7 +212,7 @@ class TrainerPanel(QtWidgets.QWidget):
             return
         result = self._session.press(key)
         if result == "partial":
-            entered = "".join(sorted(self._session._pending))
+            entered = "".join(self._session.pending_keys)
             self.partial_label.setText(
                 self._tr("trainer.chord_partial", keys=entered)
             )
