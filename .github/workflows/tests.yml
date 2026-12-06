@@ -6,6 +6,12 @@ on:
       - "**"
   pull_request:
 
+# Keep only the newest run for each event and branch. Push and PR runs use
+# separate groups so one validation path never cancels the other.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.head.repo.full_name || github.repository }}-${{ github.event.pull_request.head.ref || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   test:
     name: Tests (${{ matrix.os }})
