@@ -377,7 +377,7 @@ class SongPlaybackService:
                     host.progress = int(host.note_index * 100 / len(host.song))
                 host._gui_update()
 
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - recover playback loop and release active keys
                 logger.error(f"Main loop error: {e}")
                 # Гарантированно отпускаем всё, чтобы не залип ни Ctrl, ни нота
                 if current_chord:
@@ -386,7 +386,9 @@ class SongPlaybackService:
                             current_chord, ctrl=host._current_chord_ctrl
                         )
                     except Exception:
-                        pass
+                        logger.exception(
+                            "Could not release active chord during playback recovery"
+                        )
                     current_chord = None
                     current_note_delays = {}
                 host._release_ctrl()
