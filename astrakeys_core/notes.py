@@ -277,7 +277,7 @@ def parse_timed_note_text(text, default_gap_ms=150, hold_ms=120):
             if times[first] <= 0:
                 step = default_gap_ms
                 for i in range(first):
-                    times[i] = times[first] - (first - i) * step
+                    times[i] = max(0.0, times[first] - (first - i) * step)
             else:
                 step = times[first] / first
                 for i in range(first):
@@ -315,6 +315,7 @@ def parse_timed_note_text(text, default_gap_ms=150, hold_ms=120):
         t = times[i]
         if t is None:
             continue
+        t = min(max(t, 0.0), MAX_TIMED_EVENT_MS)
         keys = tok['keys']
         action = tok['action']
         ctrl_flag = bool(tok.get('ctrl'))
