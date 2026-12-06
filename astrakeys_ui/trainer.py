@@ -112,6 +112,11 @@ class TrainerPanel(QtWidgets.QWidget):
         self.accuracy_label = QtWidgets.QLabel("100%")
         self.accuracy_label.setObjectName("section_label")
         stats.addWidget(self.accuracy_label)
+        self.rhythm_label = QtWidgets.QLabel(
+            self._tr("trainer.rhythm_unavailable")
+        )
+        self.rhythm_label.setObjectName("status_normal")
+        stats.addWidget(self.rhythm_label)
         root.addLayout(stats)
 
         self.feedback_label = QtWidgets.QLabel(self._tr("trainer.ready"))
@@ -208,12 +213,14 @@ class TrainerPanel(QtWidgets.QWidget):
         self._render_session()
 
     @QtCore.pyqtSlot(str, str)
-    def handle_keyboard_event(self, key: str, action: str):
+    def handle_keyboard_event(
+        self, key: str, action: str, timestamp: float
+    ):
         if not self._active or action != "press" or self._session is None:
             return
         if self.bot.playing or self.bot.is_playback:
             return
-        result = self._session.press(key)
+        result = self._session.press(key, timestamp=timestamp)
         if result == "partial":
             entered = "".join(self._session.pending_keys)
             self.partial_label.setText(
@@ -241,6 +248,12 @@ class TrainerPanel(QtWidgets.QWidget):
         self.count_caption.setText(self._tr("trainer.notes_count"))
         self.target_caption.setText(self._tr("trainer.target_now"))
         self.upcoming_title.setText(self._tr("trainer.next_notes"))
+        self.rhythm_label.setText(
+            self._tr("trainer.rhythm_score", score=self._session.timing_accuracy)
+            if self._session is not None
+            and self._session.timing_accuracy is not None
+            else self._tr("trainer.rhythm_unavailable")
+        )
         self.start_btn.setText(
             self._tr("trainer.stop" if self._active else "trainer.start")
         )
@@ -261,6 +274,15 @@ class TrainerPanel(QtWidgets.QWidget):
         self.correct_label.setText(f"✓ {session.correct}")
         self.wrong_label.setText(f"✕ {session.wrong}")
         self.accuracy_label.setText(f"{session.accuracy}%")
+        rhythm_accuracy = session.timing_accuracy
+        if rhythm_accuracy is None:
+            self.rhythm_label.setText(
+                self._tr("trainer.rhythm_unavailable")
+            )
+        else:
+            self.rhythm_label.setText(
+                self._tr("trainer.rhythm_score", score=rhythm_accuracy)
+            )
 
         while self.upcoming_layout.count():
             item = self.upcoming_layout.takeAt(0)
