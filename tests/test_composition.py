@@ -2,7 +2,10 @@ from __future__ import annotations
 
 import pytest
 
-from astrakeys_core.composition import serialize_composition
+from astrakeys_core.composition import (
+    composition_to_midi_notes,
+    serialize_composition,
+)
 from astrakeys_core.notes import TIMED_MARKER, parse_timed_note_text
 
 
@@ -58,3 +61,23 @@ def test_serialize_composition_rejects_invalid_note_and_timing():
 
 def test_serialize_composition_returns_empty_text_for_no_notes():
     assert serialize_composition([], bpm=120) == ""
+
+
+def test_composition_converts_to_midi_note_tuples_in_beat_units():
+    result = composition_to_midi_notes([
+        {"key": "q", "start": 0.0, "duration": 0.5},
+        {"key": "Q", "start": 1.0, "duration": 2.0},
+    ])
+
+    assert result == [
+        (54, 1.0, 2.0, 100),
+        (53, 0.0, 0.5, 100),
+    ] or result == [
+        (53, 0.0, 0.5, 100),
+        (54, 1.0, 2.0, 100),
+    ]
+
+
+def test_composition_to_midi_notes_rejects_unmapped_keys():
+    with pytest.raises(ValueError):
+        composition_to_midi_notes([{"key": "?"}])
