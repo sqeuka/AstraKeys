@@ -213,7 +213,15 @@ graph LR
     classDef final fill:#1a1a1a,stroke:#5cb85c,color:#5cb85c,stroke-width:2px
 ```
 
-1. Открой [**Releases**](https://github.com/sqeuka/AstraKeys/releases/latest) и выбери `AstraKeys-full.exe` или `AstraKeys-lite.exe`.
+1. Скачай **только одну** редакцию со страницы [**Releases**](https://github.com/sqeuka/AstraKeys/releases/latest). Full и Lite — отдельные файлы, скачивать обе не нужно.
+
+   | Платформа | Full | Lite |
+   |---|---|---|
+   | Windows x64 | [Скачать Full](https://github.com/sqeuka/AstraKeys/releases/latest/download/AstraKeys-full.exe) | [Скачать Lite](https://github.com/sqeuka/AstraKeys/releases/latest/download/AstraKeys-lite.exe) |
+   | Linux x86_64 | [Скачать Full](https://github.com/sqeuka/AstraKeys/releases/latest/download/AstraKeys-full-linux-x86_64.tar.gz) | [Скачать Lite](https://github.com/sqeuka/AstraKeys/releases/latest/download/AstraKeys-lite-linux-x86_64.tar.gz) |
+   | macOS ARM64 | [Скачать Full](https://github.com/sqeuka/AstraKeys/releases/latest/download/AstraKeys-full-macos-arm64.zip) | [Скачать Lite](https://github.com/sqeuka/AstraKeys/releases/latest/download/AstraKeys-lite-macos-arm64.zip) |
+
+   **Lite** не содержит встроенный Chromium/Qt WebEngine и комплектный каталог песен — VP Sheets открывается во внешнем браузере. Поэтому Lite должен загружаться быстрее и занимать меньше места.
 2. Запусти **от имени администратора** (иначе Roblox не увидит нажатия).
 3. Вставь ноты в поле ввода → открой Roblox Piano → нажми <kbd>F1</kbd>
 
