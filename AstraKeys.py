@@ -4085,7 +4085,11 @@ class BotGUI(QtWidgets.QWidget):
         self.current_main_section = section
         self.main_stack.setCurrentIndex(indexes[section])
         for name, button in self.navigation_buttons.items():
-            button.setChecked(name == section)
+            active = name == section
+            button.setChecked(active)
+            button.setProperty("role", "primary" if active else "icon")
+            button.style().unpolish(button)
+            button.style().polish(button)
         if section == "editor":
             current_row = self.song_list.currentRow()
             current_name = (
