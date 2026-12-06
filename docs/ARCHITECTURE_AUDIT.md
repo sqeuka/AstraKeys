@@ -687,3 +687,24 @@ This is the first UI composition split, not the end of the GUI refactor.
 Playlist view/actions, update workflow, status/transport controls and the
 remaining stateful `BotGUI` callbacks are still candidates for separate
 controllers or screen components.
+
+## Follow-up: playlist screen controller extraction
+
+The local playlist interaction flow has been moved out of `BotGUI` into
+`astrakeys_ui.playlist_controller.PlaylistController`:
+
+- Add, remove and rename flows now live in the controller and continue to use
+  the pure `PlaylistService` for sanitization, duplicate detection, naming and
+  selection/index calculations.
+- Selection changes, drag reorder, local filtering, list refresh and playlist
+  persistence are owned by the controller.
+- Translation, backup, draft-save and playlist-path dependencies are injected.
+- Existing `BotGUI` method names remain as thin delegates so current signal
+  wiring and callers do not need to change.
+- Controller tests verify injected persistence callbacks and import isolation
+  from the `AstraKeys` application composition module.
+
+This removes the playlist workflow from the Qt window class while retaining
+the current widgets as the controller's host. Online shared-catalog and
+bulk-import workflows remain in `BotGUI` and are candidates for the next
+controller extraction.
