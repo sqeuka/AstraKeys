@@ -99,7 +99,6 @@ def _build_command(
     if system == "Darwin":
         command.extend([
             f"--macos-app-name={output_name}",
-            "--macos-app-mode=gui",
         ])
     else:
         command.append("--linux-app-console-mode=disable")
