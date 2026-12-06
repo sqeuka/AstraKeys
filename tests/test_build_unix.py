@@ -14,6 +14,11 @@ build_unix = importlib.util.module_from_spec(_SPEC)
 _SPEC.loader.exec_module(build_unix)
 
 
+
+def test_64_bit_preflight_interprets_pointer_size_in_bytes():
+    assert build_unix._supports_64bit_runtime(8) is True
+    assert build_unix._supports_64bit_runtime(4) is False
+
 def test_target_label_normalizes_supported_platform_architectures():
     assert build_unix._target_label("Darwin", "arm64") == "macos-arm64"
     assert build_unix._target_label("Darwin", "x86_64") == "macos-x86_64"

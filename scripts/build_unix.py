@@ -9,6 +9,7 @@ import os
 import platform
 import shutil
 import subprocess
+import struct
 import sys
 import tarfile
 from pathlib import Path
@@ -23,6 +24,12 @@ BUILD_CONFIG_FILE = ROOT / "astrakeys_core" / "build_config.py"
 BUNDLED_CATALOG_FILE = ROOT / "assets" / "bundled_playlist.json.gz"
 EXPECTED_NUITKA = "4.4"
 FLAVORS = ("full", "lite")
+
+
+def _supports_64bit_runtime(pointer_size: int | None = None) -> bool:
+    """Return whether the current (or injected) pointer size is 64-bit."""
+    size_bytes = struct.calcsize("P") if pointer_size is None else pointer_size
+    return size_bytes == 8
 
 
 def _target_label(system: str | None = None, machine: str | None = None) -> str:
@@ -299,7 +306,7 @@ def _build_variant(flavor: str, version: str, nuitka_version: str, system: str, 
 def run() -> None:
     system = platform.system()
     target = _target_label(system)
-    if struct_pointer_bits() != 64:
+    if not _supports_64bit_runtime():
         raise SystemExit("macOS/Linux desktop builds require a 64-bit Python runtime.")
 
     version = read_app_version(APP_FILE)
@@ -338,12 +345,6 @@ def run() -> None:
             f"{result['flavor']}: {result['artifact']} "
             f"({result['size_bytes']:,} bytes, SHA-256 {result['sha256']})"
         )
-
-
-def struct_pointer_bits() -> int:
-    import struct
-
-    return struct.calcsize("P")
 
 
 if __name__ == "__main__":
