@@ -14,7 +14,7 @@ AstraKeys does not automatically merge pull requests. Publishing a release requi
 The `.github/workflows/build.yml` workflow can be started in either of two ways from `main`:
 
 1. A maintainer manually dispatches `Build and Release AstraKeys` from GitHub Actions, optionally entering a version.
-2. A maintainer pushes an explicit marker commit whose subject is `release-request: vMAJOR.MINOR.PATCH` and which adds the matching `.release-request-vMAJOR.MINOR.PATCH` file. The release workflow proceeds only after the Tests workflow succeeds for that exact `main` commit.
+2. A maintainer pushes an explicit marker commit whose subject is `release-request: vMAJOR.MINOR.PATCH` and which adds the matching `.release-request-vMAJOR.MINOR.PATCH` file. That marker starts the release workflow directly; the workflow itself runs the required compilation, lint, regression, native packaging and smoke checks before it can publish.
 
 A normal push, a PR, passing PR checks, merging a PR, or an automatic feedback batch does not publish a release.
 
