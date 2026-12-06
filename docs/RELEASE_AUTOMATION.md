@@ -1,6 +1,6 @@
-# Manual release policy
+# AstraKeys release policy
 
-AstraKeys does not automatically merge pull requests and does not automatically publish releases.
+AstraKeys does not automatically merge pull requests. Publishing a release requires an explicit release request.
 
 ## Pull request handling
 
@@ -11,23 +11,29 @@ AstraKeys does not automatically merge pull requests and does not automatically 
 
 ## Release handling
 
-The `.github/workflows/build.yml` workflow is triggered only by `workflow_dispatch` from the `main` branch. A maintainer must explicitly start it from GitHub Actions.
+The `.github/workflows/build.yml` workflow can be started in either of two ways from `main`:
 
-When manually started, it:
-- calculates the next version (or accepts an explicit version);
-- updates version metadata;
-- compiles and lints the project;
-- runs regression tests;
-- builds and smoke-tests AstraKeys Full and Lite on Windows;
+1. A maintainer manually dispatches `Build and Release AstraKeys` from GitHub Actions, optionally entering a version.
+2. A maintainer pushes an explicit marker commit whose subject is `release-request: vMAJOR.MINOR.PATCH` and which adds the matching `.release-request-vMAJOR.MINOR.PATCH` file. The release workflow proceeds only after the Tests workflow succeeds for that exact `main` commit.
+
+A normal push, a PR, passing PR checks, merging a PR, or an automatic feedback batch does not publish a release.
+
+The release workflow calculates/validates the version and then:
+
+- compiles, lints and runs regression tests;
+- builds and smoke-tests Windows Full and Lite executables;
+- builds and smoke-tests Linux x86_64 Full and Lite tar.gz packages on Ubuntu 24.04;
+- builds and smoke-tests macOS ARM64 Full and Lite app archives on macOS 15;
+- builds and tests the Android companion APK;
 - generates SHA-256 files, build manifests and provenance attestations;
-- publishes one GitHub Release only after both editions pass.
+- publishes one GitHub Release only when every required platform job succeeds.
 
-A normal issue, PR, push to `main`, CI success, or automatic feedback batch cannot publish a release.
+Linux and macOS are preview targets at this stage. Linux global keyboard input is intended for X11/XWayland and is not supported on a native Wayland session. macOS packages are not signed or notarized yet; users may need to grant Input Monitoring and Accessibility permissions. In-app self-update is still Windows-only.
 
 ## Emergency pause
 
-Set the repository variable `RUN_WF=false` to block even manually dispatched release runs. When unset or `true`, manually dispatched release builds are allowed.
+Set the repository variable `RUN_WF=false` to block release runs. When unset or `true`, explicit release requests are allowed.
 
 ## Ownership
 
-Only a maintainer should manually merge reviewed PRs and deliberately dispatch a release. The feedback agent is limited to creating code changes and reviewable PRs.
+Only a maintainer should merge reviewed PRs and deliberately dispatch a release or create a release-request marker. Feedback automation is limited to creating reviewable PRs.
