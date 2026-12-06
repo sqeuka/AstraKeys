@@ -86,7 +86,6 @@ class FakeHost:
 
     def _get_pedal_release_time(self, generation):
         self.calls.append(("pedal_release_time", generation))
-        return None
 
     def _record_event(self, chord, action, ctrl=False):
         self.calls.append(("record", tuple(chord), action, ctrl))
