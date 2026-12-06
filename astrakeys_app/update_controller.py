@@ -72,7 +72,6 @@ class UpdateControllerMixin:
         self._update_pause_event = None
         self._update_cancel_event = None
 
-
     def gui_update_client(self, automatic=False):
         if getattr(self, "_update_in_progress", False):
             return
@@ -245,7 +244,7 @@ class UpdateControllerMixin:
                 target_name,
                 self._packaged_executable,
             )
-        except Exception as exc:
+        except (OSError, RuntimeError, TypeError, ValueError) as exc:
             logger.exception("Could not restart after AstraKeys update")
             try:
                 if os.path.exists(temporary_path):

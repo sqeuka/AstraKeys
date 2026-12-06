@@ -2,8 +2,6 @@ from __future__ import annotations
 
 import threading
 
-from PyQt6 import QtWidgets
-
 from astrakeys_app.update_controller import UpdateControllerMixin
 
 
