@@ -67,12 +67,9 @@ class KeyboardInputRouter:
         )
 
     def _base_name(self, key: Any) -> str | None:
-        try:
-            name = getattr(key, "name", None)
-            if name:
-                return str(name).lower()
-        except Exception:  # noqa: BLE001 - event implementations may expose failing properties
-            pass
+        name = getattr(key, "name", None)
+        if name:
+            return str(name).lower()
 
         char = self._normalized_key_char(key)
         return char.lower() if char else None
@@ -92,7 +89,7 @@ class KeyboardInputRouter:
     def _matched_hotkey(self, base: str) -> str | None:
         try:
             hotkeys = self.get_hotkeys()
-        except Exception:  # noqa: BLE001 - configuration provider is supplied by the app
+        except Exception:
             logger.exception("Could not read configured hotkeys")
             return None
 
@@ -135,7 +132,7 @@ class KeyboardInputRouter:
                 self.on_pedal_state(True)
             elif key_char is not None and len(key_char) == 1 and is_valid_key(key_char):
                 self.on_note_event(key_char, "press")
-        except Exception:  # noqa: BLE001 - a malformed key event must not kill the global listener
+        except Exception:
             logger.exception("Keyboard input on_press callback failed")
 
     def on_release(self, key: Any) -> None:
