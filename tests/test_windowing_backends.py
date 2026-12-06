@@ -129,7 +129,7 @@ def test_macos_backend_excludes_own_process_even_when_native_ids_differ():
         platform_name="Darwin",
     )
 
-    assert backend.list_visible_windows() == [("Roblox", 101), ("AstraKeys", 102)]
+    assert backend.list_visible_windows() == [("AstraKeys", 102), ("Roblox", 101)]
 
 
 def test_linux_backend_uses_wmctrl_and_xprop_without_shell_execution():
