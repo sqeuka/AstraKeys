@@ -20,7 +20,6 @@ import random
 import json
 import logging
 import zipfile
-import html
 import shutil
 import stat
 import math
@@ -133,6 +132,7 @@ from astrakeys_ui.custom_theme import CustomThemeDialog as _CustomThemeDialog
 from astrakeys_ui.pedal_settings import PedalSettingsDialog as _PedalSettingsDialog
 from astrakeys_ui.song_profile import SongProfileDialog as _SongProfileDialog
 from astrakeys_ui.song_notes_editor import SongNotesEditorDialog as _SongNotesEditorDialog
+from astrakeys_ui.song_display import update_song_display
 from astrakeys_ui.widgets import HoverButton
 from astrakeys_ui.main_window_builder import build_main_window
 from astrakeys_ui.translations import (
@@ -3587,79 +3587,8 @@ class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
         self.refresh()
 
     def _update_song_display(self):
-        if not self.bot.song:
-            self.song_display.setPlainText("")
-            self._song_display_cache = None
-            self._song_display_last_pos = -1
-            return
-        if self.bot.song.startswith(TIMED_MARKER):
-            content = self.bot.song[len(TIMED_MARKER):]
-            total = len(MIXED_TOKEN_RE.findall(content))
-            preview = content[:400]
-            self.song_display.setPlainText(f"[Timed notes · {total} events]\n{preview}")
-            return
-
-        pos = self.bot.note_index
-        # Кэш по содержимому песни
-        cached = getattr(self, '_song_display_cache', None)
-        if cached is None or cached['song'] != self.bot.song:
-            song = self.bot.song
-            visible = []
-            vis_to_orig = []
-            i = 0
-            while i < len(song):
-                c = song[i]
-                if c == TRANSPOSE_START:
-                    end = song.find(TRANSPOSE_END, i)
-                    if end != -1:
-                        try:
-                            val = int(song[i + 1:end])
-                            marker_text = f'⟨{val:+d}⟩'
-                        except Exception:
-                            marker_text = '⟨?⟩'
-                        for ch in marker_text:
-                            visible.append(ch); vis_to_orig.append(i)
-                        i = end + 1
-                        continue
-                visible.append(c); vis_to_orig.append(i); i += 1
-            cached = {
-                'song': self.bot.song,
-                'vis_str': ''.join(visible),
-                'vis_to_orig': vis_to_orig,
-            }
-            self._song_display_cache = cached
-            # A new song can start at the same note index as the previous one.
-            # Force one repaint even when the cursor position itself is unchanged.
-            self._song_display_last_pos = -1
-
-        # Пропускаем перерисовку, если позиция не изменилась
-        last_pos = getattr(self, '_song_display_last_pos', -1)
-        if last_pos == pos:
-            return
-        self._song_display_last_pos = pos
-
-        vis_str = cached['vis_str']
-        vis_to_orig = cached['vis_to_orig']
-        cpl, lines = 45, 3
-        total = cpl * lines
-        vis_pos = len(vis_str)
-        for vi, oi in enumerate(vis_to_orig):
-            if oi >= pos:
-                vis_pos = vi
-                break
-        start = max(0, vis_pos - total // 3)
-        disp = vis_str[start:start + total]
-        ci = vis_pos - start
-        t = get_theme()
-        if 0 <= ci < len(disp):
-            before = html.escape(disp[:ci]); cur = html.escape(disp[ci:ci+1]); after = html.escape(disp[ci+1:])
-            self.song_display.setHtml(
-                f'<span style="color:{t["text_muted"]};">{before}</span>'
-                f'<span style="background-color:{t["selection"]}; color:{t["accent_press"]}; '
-                f'font-weight:bold; padding:0 4px; border-radius:3px;">{cur}</span>'
-                f'<span style="color:{t["text_muted"]};">{after}</span>')
-        else:
-            self.song_display.setPlainText(disp)
+        """Compatibility facade for the extracted note preview renderer."""
+        return update_song_display(self, theme_provider=get_theme)
 
     def show_about(self):
         flavor_label = tr("update.full") if BUILD_FLAVOR == "full" else tr("update.lite")
