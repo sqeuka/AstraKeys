@@ -23,15 +23,26 @@ import zipfile
 import html
 import shutil
 import stat
-import hashlib
 import math
 import platform
 from datetime import datetime
 
-import requests
 from PyQt6 import QtWidgets, QtCore, QtGui
 
 from astrakeys_app.application_runtime import ApplicationRuntime
+from astrakeys_app.background_workers import (
+    BulkPlaylistImportWorker as _BulkPlaylistImportWorker,
+    ReleaseCatalogWorker as _ReleaseCatalogWorker,
+    SharedCatalogWorker as _SharedCatalogWorker,
+    UpdateDownloadWorker as _UpdateDownloadWorker,
+)
+from astrakeys_platform.updater import (
+    download_asset_to_file,
+    perform_replacement_and_restart,
+    sha256_file,
+    wait_for_update_resume as _wait_for_update_resume,
+)
+from astrakeys_ui.update_selection import UpdateSelectionDialog as _UpdateSelectionDialog
 from astrakeys_app.keyboard_input import KeyboardInputRouter
 from astrakeys_app.playback_service import TimedPlaybackService
 from astrakeys_app.playlist_service import PlaylistService
@@ -88,7 +99,6 @@ from astrakeys_core.playlist_library import (
     allocate_unique_song_name,
     filter_playlist_indices,
     load_bundled_playlist,
-    load_playlist_sources,
 )
 from astrakeys_core.vp_sheets import (
     VP_SHEETS_URL,
@@ -97,7 +107,6 @@ from astrakeys_core.vp_sheets import (
 )
 from astrakeys_core.shared_catalog import (
     build_catalog_submission_url,
-    load_shared_catalog,
 )
 from astrakeys_core.build_config import BUILD_FLAVOR as _BUILD_FLAVOR
 from astrakeys_platform.paths import AppPaths
@@ -151,9 +160,6 @@ WINDOWS_BACKEND = WindowsWindowBackend()
 WINDOW_BACKEND = create_window_backend()
 from astrakeys_core.update_manager import (
     FLAVORS as UPDATE_FLAVORS,
-    MAX_UPDATE_ASSET_BYTES,
-    fetch_release_catalog,
-    parse_checksum_file,
     select_release,
 )
 from astrakeys_converter import ConverterDialog
@@ -745,182 +751,6 @@ def find_roblox_window():
 def activate_roblox_window():
     """Restore and focus the Roblox player window when supported."""
     return WINDOW_BACKEND.activate_window(WINDOW_BACKEND.find_roblox_window())
-
-
-def _wait_for_update_resume(pause_event=None, cancel_event=None):
-    """Wait for an updater pause to clear; return False when cancelled."""
-    while pause_event is not None and not pause_event.is_set():
-        if cancel_event is not None and cancel_event.is_set():
-            return False
-        time.sleep(0.1)
-    return cancel_event is None or not cancel_event.is_set()
-
-
-def download_asset_to_file(
-    url,
-    dest,
-    progress_callback=None,
-    chunk_size=65536,
-    max_retries=3,
-    pause_event=None,
-    cancel_event=None,
-    expected_size=None,
-):
-    """Download one release asset with strict byte limits and cleanup."""
-    try:
-        expected_size = int(expected_size) if expected_size is not None else None
-    except (TypeError, ValueError):
-        return False, "Invalid expected update size."
-    if expected_size is not None and not 0 < expected_size <= MAX_UPDATE_ASSET_BYTES:
-        return False, "Update size is outside the allowed limit."
-
-    byte_limit = expected_size or MAX_UPDATE_ASSET_BYTES
-
-    def remove_partial():
-        try:
-            os.remove(dest)
-        except FileNotFoundError:
-            pass
-        except OSError:
-            logger.warning("Could not remove partial update file: %s", dest)
-
-    for attempt in range(max_retries):
-        try:
-            if not _wait_for_update_resume(pause_event, cancel_event):
-                remove_partial()
-                return False, "__cancelled__"
-            with requests.get(url, stream=True, timeout=30) as response:
-                response.raise_for_status()
-                raw_length = response.headers.get("content-length")
-                try:
-                    declared_size = int(raw_length) if raw_length else None
-                except (TypeError, ValueError) as exc:
-                    raise RuntimeError("The update server returned an invalid Content-Length.") from exc
-
-                if declared_size is not None and declared_size <= 0:
-                    raise RuntimeError("The update server returned an invalid Content-Length.")
-                if expected_size is not None and declared_size is not None:
-                    if declared_size != expected_size:
-                        raise RuntimeError(
-                            f"Update size mismatch: server declared {declared_size} "
-                            f"bytes, release metadata declares {expected_size}."
-                        )
-                total = expected_size or declared_size
-                written = 0
-                cancelled = False
-                with open(dest, "wb") as target:
-                    for chunk in response.iter_content(chunk_size):
-                        if not _wait_for_update_resume(pause_event, cancel_event):
-                            cancelled = True
-                            break
-                        if not chunk:
-                            continue
-                        written += len(chunk)
-                        if written > byte_limit:
-                            raise RuntimeError("The downloaded update exceeds its allowed size.")
-                        target.write(chunk)
-                        if progress_callback and total:
-                            progress_callback(min(100, int(written * 100 // total)))
-
-                if cancelled or (
-                    cancel_event is not None and cancel_event.is_set()
-                ):
-                    remove_partial()
-                    return False, "__cancelled__"
-
-                if expected_size is not None and written != expected_size:
-                    size_error = (
-                        f"Downloaded {written} bytes, expected {expected_size}."
-                    )
-                elif declared_size is not None and written != declared_size:
-                    size_error = (
-                        f"Downloaded {written} bytes, server declared {declared_size}."
-                    )
-                else:
-                    size_error = None
-
-                if size_error is None:
-                    if progress_callback:
-                        progress_callback(100)
-                    return True, None
-
-                if attempt < max_retries - 1:
-                    remove_partial()
-                    time.sleep(1)
-                    continue
-                remove_partial()
-                return False, size_error
-        except Exception as exc:
-            if cancel_event is not None and cancel_event.is_set():
-                remove_partial()
-                return False, "__cancelled__"
-            if attempt < max_retries - 1:
-                remove_partial()
-                time.sleep(2)
-            else:
-                remove_partial()
-                return False, str(exc)
-    remove_partial()
-    return False, "Retries exceeded"
-
-
-def sha256_file(path, pause_event=None, cancel_event=None):
-    digest = hashlib.sha256()
-    with open(path, "rb") as source:
-        while True:
-            if not _wait_for_update_resume(pause_event, cancel_event):
-                raise RuntimeError("__cancelled__")
-            chunk = source.read(1024 * 1024)
-            if not chunk:
-                break
-            digest.update(chunk)
-    return digest.hexdigest()
-
-
-def perform_replacement_and_restart(new_file, target_name, is_frozen):
-    if not (is_frozen or sys.argv[0].lower().endswith(".exe")):
-        raise RuntimeError("Self-update is supported only in packaged EXE builds")
-
-    current_path = os.path.abspath(sys.argv[0])
-    install_dir = os.path.dirname(current_path)
-    current = os.path.basename(current_path)
-    new_file_path = os.path.abspath(new_file)
-    if os.path.normcase(os.path.dirname(new_file_path)) != os.path.normcase(install_dir):
-        raise RuntimeError("Update file must be in the application directory")
-
-    backup = current + ".bak"
-    new_name = os.path.basename(new_file_path)
-    bat_path = os.path.join(install_dir, "update.bat")
-    bat = f"""@echo off
-setlocal
-cd /d "%~dp0"
-:wait_for_exit
-tasklist /fi "IMAGENAME eq {current}" 2>nul | findstr /i /c:"{current}" >nul && (
-  timeout /t 1 /nobreak >nul
-  goto wait_for_exit
-)
-if exist "{backup}" del /f /q "{backup}" >nul 2>&1
-if exist "{current}" move /y "{current}" "{backup}" >nul 2>&1
-if exist "{new_name}" move /y "{new_name}" "{target_name}" >nul 2>&1
-if exist "{target_name}" (
-  start "" "{target_name}"
-  del /f /q "{backup}" >nul 2>&1
-) else (
-  if exist "{backup}" (
-    move /y "{backup}" "{current}" >nul 2>&1
-    start "" "{current}"
-  )
-)
-del /f /q "%~f0" >nul 2>&1
-exit
-"""
-    with open(bat_path, "w", encoding="utf-8") as output:
-        output.write(bat)
-    try:
-        os.startfile(bat_path)
-    except Exception:
-        os.system(f'start "" "{bat_path}"')
-    sys.exit(0)
 
 
 def version_tuple(v):
@@ -2500,199 +2330,17 @@ class BugReportDialog(_BugReportDialog):
         )
 
 
-class _BulkPlaylistImportWorker(QtCore.QObject):
-    progress = QtCore.pyqtSignal(int, int, str)
-    completed = QtCore.pyqtSignal(object, object)
-
-    def __init__(self, sources):
-        super().__init__()
-        self.sources = list(sources)
-
-    @QtCore.pyqtSlot()
-    def run(self):
-        try:
-            songs, errors = load_playlist_sources(
-                self.sources,
-                progress=self.progress.emit,
-            )
-            self.completed.emit(songs, errors)
-        except Exception as exc:  # noqa: BLE001 - return an import error to the GUI thread
-            self.completed.emit([], [str(exc)])
-
-
-class _SharedCatalogWorker(QtCore.QObject):
-    completed = QtCore.pyqtSignal(object, object)
-
-    @QtCore.pyqtSlot()
-    def run(self):
-        try:
-            songs = load_shared_catalog()
-            self.completed.emit(songs, "")
-        except Exception as exc:  # noqa: BLE001 - report network errors to the GUI
-            self.completed.emit([], str(exc))
-
-
-class _ReleaseCatalogWorker(QtCore.QObject):
-    completed = QtCore.pyqtSignal(object, str)
-
-    @QtCore.pyqtSlot()
-    def run(self):
-        try:
-            self.completed.emit(fetch_release_catalog(), "")
-        except Exception as exc:  # noqa: BLE001 - return network/API errors to the UI
-            self.completed.emit([], str(exc))
-
-
-class _UpdateDownloadWorker(QtCore.QObject):
-    progress = QtCore.pyqtSignal(int)
-    completed = QtCore.pyqtSignal(bool, str, str, str)
-
-    def __init__(self, release, flavor, pause_event=None, cancel_event=None):
-        super().__init__()
-        self.release = release
-        self.flavor = flavor
-        self.pause_event = pause_event or threading.Event()
-        if pause_event is None:
-            self.pause_event.set()
-        self.cancel_event = cancel_event or threading.Event()
-
-    @QtCore.pyqtSlot()
-    def run(self):
-        temporary_path = ""
-        try:
-            variant = self.release["variants"][self.flavor]
-            filename = variant["filename"]
-            install_dir = os.path.dirname(os.path.abspath(sys.argv[0]))
-            temporary_path = os.path.join(
-                install_dir,
-                f".AstraKeys-{self.flavor}-{os.getpid()}-update.exe",
-            )
-
-            def report_progress(value):
-                self.progress.emit(max(0, min(95, int(value * 0.95))))
-
-            ok, error = download_asset_to_file(
-                variant["url"],
-                temporary_path,
-                progress_callback=report_progress,
-                pause_event=self.pause_event,
-                cancel_event=self.cancel_event,
-                expected_size=variant.get("size"),
-            )
-            if not ok:
-                raise RuntimeError(error or "Could not download the update.")
-            if not _wait_for_update_resume(self.pause_event, self.cancel_event):
-                raise RuntimeError("__cancelled__")
-
-            self.progress.emit(96)
-            checksum_response = requests.get(
-                variant["checksum_url"],
-                timeout=20,
-                headers={"User-Agent": "AstraKeys-updater"},
-            )
-            checksum_response.raise_for_status()
-            expected_digest = parse_checksum_file(
-                checksum_response.text,
-                filename,
-            )
-            actual_digest = sha256_file(
-                temporary_path,
-                pause_event=self.pause_event,
-                cancel_event=self.cancel_event,
-            )
-            if actual_digest != expected_digest:
-                raise RuntimeError(
-                    "The downloaded update failed SHA-256 verification."
-                )
-
-            published_digest = variant.get("digest", "")
-            if published_digest.startswith("sha256:"):
-                published_digest = published_digest.split(":", 1)[1]
-                if actual_digest != published_digest:
-                    raise RuntimeError(
-                        "The GitHub asset digest does not match the downloaded file."
-                    )
-
-            if self.cancel_event.is_set():
-                raise RuntimeError("__cancelled__")
-            self.progress.emit(100)
-            self.completed.emit(True, temporary_path, filename, "")
-        except Exception as exc:  # noqa: BLE001 - report the failure to the UI
-            if temporary_path and os.path.exists(temporary_path):
-                try:
-                    os.remove(temporary_path)
-                except OSError:
-                    pass
-            self.completed.emit(False, "", "", str(exc))
-
-
-class UpdateSelectionDialog(QtWidgets.QDialog):
-    """Let a user choose a stable release and the Full/Lite edition."""
+class UpdateSelectionDialog(_UpdateSelectionDialog):
+    """Compatibility facade preserving AstraKeys' historical constructor."""
 
     def __init__(self, releases, current_flavor, parent=None):
-        super().__init__(parent)
-        self.releases = list(releases)
-        self.current_flavor = current_flavor if current_flavor in UPDATE_FLAVORS else "full"
-        self.setWindowTitle(tr("update.choose_title"))
-        self.setMinimumWidth(420)
-
-        layout = QtWidgets.QVBoxLayout(self)
-        form = QtWidgets.QFormLayout()
-        self.version_combo = QtWidgets.QComboBox()
-        for release in self.releases:
-            published = str(release.get("published_at") or "")[:10]
-            label = f"v{release['version']}"
-            if published:
-                label += f"  ·  {published}"
-            self.version_combo.addItem(label, release)
-        self.flavor_combo = QtWidgets.QComboBox()
-        form.addRow(tr("update.choose_version"), self.version_combo)
-        form.addRow(tr("update.choose_edition"), self.flavor_combo)
-        layout.addLayout(form)
-
-        self.note_label = QtWidgets.QLabel()
-        self.note_label.setWordWrap(True)
-        self.note_label.setObjectName("status_normal")
-        layout.addWidget(self.note_label)
-
-        buttons = QtWidgets.QDialogButtonBox(
-            QtWidgets.QDialogButtonBox.StandardButton.Ok
-            | QtWidgets.QDialogButtonBox.StandardButton.Cancel
+        super().__init__(
+            releases,
+            current_flavor,
+            parent,
+            translate=tr,
+            update_flavors=UPDATE_FLAVORS,
         )
-        buttons.accepted.connect(self.accept)
-        buttons.rejected.connect(self.reject)
-        layout.addWidget(buttons)
-
-        self.version_combo.currentIndexChanged.connect(self._sync_editions)
-        self._sync_editions()
-
-    def _sync_editions(self):
-        release = self.version_combo.currentData()
-        self.flavor_combo.clear()
-        if not release:
-            self.note_label.setText(tr("update.no_compatible"))
-            return
-        variants = release.get("variants", {})
-        for flavor in UPDATE_FLAVORS:
-            if flavor not in variants:
-                continue
-            label = tr("update.full") if flavor == "full" else tr("update.lite")
-            self.flavor_combo.addItem(label, flavor)
-        preferred_index = self.flavor_combo.findData(self.current_flavor)
-        if preferred_index >= 0:
-            self.flavor_combo.setCurrentIndex(preferred_index)
-        self.note_label.setText(
-            tr("update.selected_edition", version=release["version"])
-        )
-
-    def selected_update(self):
-        release = self.version_combo.currentData()
-        flavor = self.flavor_combo.currentData()
-        if not release or flavor not in release.get("variants", {}):
-            return None, None
-        return release, flavor
-
-
 
 
 class UpdateProgressDialog(_UpdateProgressDialog):
