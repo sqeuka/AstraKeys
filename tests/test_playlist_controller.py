@@ -5,8 +5,6 @@ from astrakeys_ui.playlist_controller import PlaylistController
 def test_playlist_controller_uses_injected_backup_and_playlist_store():
     from types import SimpleNamespace
 
-from PyQt6 import QtWidgets
-from astrakeys_ui.playlist_controller import PlaylistController
 
 
     class FakePlaylistStore:
