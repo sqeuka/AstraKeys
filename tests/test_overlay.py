@@ -1,0 +1,74 @@
+from __future__ import annotations
+
+import json
+
+from PyQt6 import QtWidgets
+
+from astrakeys_ui.overlay import NoteOverlayWindow
+
+
+class FakeWindowBackend:
+    available = True
+
+    def __init__(self):
+        self.excluded_handles = set()
+
+    def list_visible_windows(self, *, exclude_handles=()):
+        self.excluded_handles = {int(handle) for handle in exclude_handles}
+        return [("Sample Window", 42)]
+
+    def resolve_window(self, current_handle, title):
+        return current_handle
+
+    def get_window_state(self, handle):
+        return None
+
+
+def _get_application():
+    return QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+
+
+def _translate(key: str, **_kwargs) -> str:
+    return key
+
+
+def _theme():
+    return {
+        "overlay_bg": "#121212",
+        "overlay_text": "#eeeeee",
+        "overlay_accent": "#44aaff",
+        "overlay_highlight": "rgba(68,170,255,0.25)",
+    }
+
+
+def test_overlay_injects_theme_window_backend_and_settings_path(tmp_path):
+    app = _get_application()
+    settings_path = tmp_path / "overlay.json"
+    settings_path.write_text(
+        json.dumps({"font_size": 22, "lines": 5}),
+        encoding="utf-8",
+    )
+    backend = FakeWindowBackend()
+    overlay = NoteOverlayWindow(
+        translate=_translate,
+        theme_provider=_theme,
+        settings_path=settings_path,
+        window_backend=backend,
+    )
+    overlay.update_timer.stop()
+
+    assert overlay.font_size == 22
+    assert overlay.lines == 5
+    assert overlay.bg_color == "#121212"
+    assert overlay.text_color == "#eeeeee"
+    assert overlay._visible_windows() == [("Sample Window", 42)]
+    assert int(overlay.winId()) in backend.excluded_handles
+
+    overlay.font_size = 27
+    overlay.save_settings()
+    saved = json.loads(settings_path.read_text(encoding="utf-8"))
+    assert saved["font_size"] == 27
+    assert saved["lines"] == 5
+
+    overlay.close()
+    app.processEvents()
