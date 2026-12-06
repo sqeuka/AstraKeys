@@ -73,3 +73,53 @@ def test_composer_undo_delete_and_clear_preserve_model_state():
 
     editor.deleteLater()
     app.processEvents()
+
+
+def test_composer_can_edit_selected_note_duration_and_drag_notes():
+    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    editor = CompositionEditorWidget(translate=_translate)
+
+    editor._add_from_keyboard("q", QtCore.Qt.KeyboardModifier.NoModifier)
+    editor.duration_spin.setValue(1.5)
+    assert editor.notes[0]["duration"] == 1.5
+
+    editor._move_note(0, 0.75, "w")
+    assert editor.notes[0] == {
+        "key": "w",
+        "start": 0.75,
+        "duration": 1.5,
+    }
+    assert editor.next_step == 0.75
+
+    editor._select_step(1.25)
+    assert editor.next_step == 1.25
+
+    editor.deleteLater()
+    app.processEvents()
+
+
+def test_composer_requests_mid_export_with_notes_tempo_and_path(monkeypatch):
+    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    editor = CompositionEditorWidget(translate=_translate)
+    editor._add_from_keyboard("q", QtCore.Qt.KeyboardModifier.NoModifier)
+    editor.bpm_spin.setValue(137)
+
+    requested = []
+    editor.save_midi_requested.connect(
+        lambda notes, bpm, path: requested.append((notes, bpm, path))
+    )
+    monkeypatch.setattr(
+        QtWidgets.QFileDialog,
+        "getSaveFileName",
+        lambda *_args: ("/tmp/my-composition", "MIDI files (*.mid)"),
+    )
+
+    editor.save_midi()
+
+    assert requested == [(
+        [{"key": "q", "start": 0, "duration": 1.0}],
+        137,
+        "/tmp/my-composition.mid",
+    )]
+    editor.deleteLater()
+    app.processEvents()
