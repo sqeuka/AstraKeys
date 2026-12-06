@@ -26,6 +26,7 @@ jobs:
         --cov-branch
         --cov-report=term-missing:skip-covered
         --cov-report=xml:coverage.xml
+        --cov-fail-under=50
     strategy:
       fail-fast: false
       matrix:
@@ -77,6 +78,13 @@ jobs:
       - name: Run tests
         if: runner.os != 'Linux'
         run: pytest -q
+
+      # Protect the well-tested, reusable layers from coverage regressions.
+      # These floors are based on the first measured cross-platform baseline.
+      - name: Enforce core and platform coverage floors
+        run: |
+          python -m coverage report --include="astrakeys_core/*" --fail-under=80
+          python -m coverage report --include="astrakeys_platform/*" --fail-under=75
 
       - name: Upload Python coverage report
         if: always()
