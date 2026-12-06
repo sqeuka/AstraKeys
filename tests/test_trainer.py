@@ -62,7 +62,7 @@ def test_trainer_session_restarts_and_does_not_score_duplicate_chord_keys():
     assert session.index == 0
     assert session.correct == 0
     assert session.wrong == 0
-    assert session.press("e") == "wrong"
+    assert session.press("x") == "wrong"
     assert session.press("w") == "partial"
     assert session.press("e") == "completed"
 
