@@ -371,7 +371,18 @@ def run() -> None:
     finally:
         _write_build_flavor("full")
 
+    sizes = {result["flavor"]: result["size_bytes"] for result in results}
+    if sizes["lite"] >= sizes["full"]:
+        raise SystemExit(
+            "The Lite Unix package is not smaller than the Full package. "
+            "Check that Qt WebEngine and the bundled catalogue are excluded."
+        )
+
     print(f"Both Unix editions built and passed self-tests for {target}.")
+    print(
+        f"Lite is {sizes['full'] - sizes['lite']:,} bytes smaller "
+        f"than Full ({sizes['lite']:,} vs {sizes['full']:,} bytes)."
+    )
     for result in results:
         print(
             f"{result['flavor']}: {result['artifact']} "
