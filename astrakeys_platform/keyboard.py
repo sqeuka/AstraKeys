@@ -5,8 +5,16 @@ throughout the playback engine. Platform-specific implementations can replace
 this adapter without changing note scheduling or recording logic.
 """
 
-from collections.abc import Callable
+import os
+import platform
+from collections.abc import Callable, Mapping
 from typing import Any, Protocol
+
+from .keyboard_permissions import (
+    KeyboardPermissionReport,
+    inspect_keyboard_permissions,
+    load_macos_permission_probes,
+)
 
 _DEFAULT_KEYBOARD_MODULE = object()
 
@@ -27,6 +35,8 @@ class KeyboardBackend(Protocol):
         on_release: Callable[[Any], Any],
     ) -> bool: ...
 
+    def permission_status(self) -> KeyboardPermissionReport: ...
+
 
 class PynputKeyboardBackend:
     """Thin, optional adapter around pynput.keyboard.
@@ -42,7 +52,13 @@ class PynputKeyboardBackend:
         self,
         *,
         keyboard_module: Any = _DEFAULT_KEYBOARD_MODULE,
+        platform_name: str | None = None,
+        environ: Mapping[str, str] | None = None,
+        permission_probes: Mapping[str, Callable[[], object]] | None = None,
     ):
+        self._platform_name = platform_name or platform.system()
+        self._environ = dict(os.environ if environ is None else environ)
+        self._permission_probes = permission_probes
         if keyboard_module is _DEFAULT_KEYBOARD_MODULE:
             try:
                 from pynput import keyboard as keyboard_module
@@ -106,3 +122,20 @@ class PynputKeyboardBackend:
         with listener as active_listener:
             active_listener.join()
         return True
+
+    def permission_status(self) -> KeyboardPermissionReport:
+        """Return a read-only report about capture and synthetic-input access."""
+        probes = self._permission_probes
+        if probes is None and self._platform_name == "Darwin":
+            probes = load_macos_permission_probes()
+        listener_trusted = getattr(self._listener_factory, "IS_TRUSTED", None)
+        return inspect_keyboard_permissions(
+            system=self._platform_name,
+            listener_available=self.listener_available,
+            controller_available=self.controller_available,
+            environ=self._environ,
+            probes=probes,
+            listener_trusted=(
+                listener_trusted if isinstance(listener_trusted, bool) else None
+            ),
+        )

@@ -126,6 +126,7 @@ from astrakeys_platform.backups import PlaylistBackupStore
 from astrakeys_platform.pedal import PedalStore
 from astrakeys_core.recording_session import RecordingSession
 from astrakeys_platform.keyboard import KeyboardBackend, PynputKeyboardBackend
+from astrakeys_platform.keyboard_permissions import KeyboardPermissionReport
 from astrakeys_platform.midi import MidiOutputService
 from astrakeys_platform.recordings import RecordingIndexStore
 from astrakeys_platform.recording_files import RecordingFileStore
@@ -1664,6 +1665,25 @@ class RobloxPianoBot(QtCore.QObject):
         self.settings_store = get_settings_store(SETTINGS_FILE)
         self.keyboard_backend = keyboard_backend or PynputKeyboardBackend()
         self.keyboard = self.keyboard_backend.controller
+        permission_probe = getattr(self.keyboard_backend, "permission_status", None)
+        self.keyboard_permission_report = (
+            permission_probe()
+            if callable(permission_probe)
+            else KeyboardPermissionReport(
+                platform=platform.system(),
+                listener_state="unknown",
+                output_state="unknown",
+                listener_details="This keyboard backend does not expose permission diagnostics.",
+                output_details="This keyboard backend does not expose permission diagnostics.",
+            )
+        )
+        logger.info(
+            "Keyboard capabilities: %s",
+            self.keyboard_permission_report.as_dict(),
+        )
+        if self.keyboard_permission_report.guidance:
+            for guidance_item in self.keyboard_permission_report.guidance:
+                logger.warning("Keyboard setup: %s", guidance_item)
         self.lock = threading.Lock()
         self.playlist = []
         for name, song in playlist_with_names:
@@ -2990,8 +3010,8 @@ class LogViewerDialog(_LogViewerDialog):
         super().__init__(parent, log_path=LOG_FILE, translate=tr)
 
 
-def _collect_bug_report_diagnostics():
-    return {
+def _collect_bug_report_diagnostics(keyboard_backend=None):
+    diagnostics = {
         "app_version": CURRENT_VERSION,
         "edition": BUILD_FLAVOR,
         "operating_system": platform.platform(),
@@ -3001,16 +3021,23 @@ def _collect_bug_report_diagnostics():
         "midi_library": "available" if HAS_MIDI else "unavailable",
         "midi_output": "available" if HAS_MIDI_OUT else "unavailable",
     }
+    if keyboard_backend is not None:
+        permission_probe = getattr(keyboard_backend, "permission_status", None)
+        if callable(permission_probe):
+            diagnostics["keyboard"] = permission_probe().as_dict()
+    return diagnostics
 
 
 class BugReportDialog(_BugReportDialog):
     """Compatibility facade injecting app-owned diagnostics and localization."""
 
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, *, keyboard_backend=None):
         super().__init__(
             parent,
             translate=tr,
-            diagnostics_provider=_collect_bug_report_diagnostics,
+            diagnostics_provider=lambda: _collect_bug_report_diagnostics(
+                keyboard_backend
+            ),
         )
 
 
@@ -3723,7 +3750,7 @@ class BotGUI(QtWidgets.QWidget):
             QtGui.QKeySequence("Ctrl+Shift+B"), self
         )
         self._bug_report_shortcut.activated.connect(
-            lambda: BugReportDialog(self).exec()
+            lambda: BugReportDialog(self, keyboard_backend=self.bot.keyboard_backend).exec()
         )
 
         self.setWindowTitle(tr('app.title'))
@@ -3935,7 +3962,7 @@ class BotGUI(QtWidgets.QWidget):
         self.bug_report_btn.setMinimumWidth(132)
         self.bug_report_btn.setToolTip("Ctrl+Shift+B")
         self.bug_report_btn.clicked.connect(
-            lambda: BugReportDialog(self).exec()
+            lambda: BugReportDialog(self, keyboard_backend=self.bot.keyboard_backend).exec()
         )
         tbl.addWidget(self.bug_report_btn)
         self.log_btn = self._icon_btn("📋", 'titlebar.log_tooltip')
