@@ -11,7 +11,8 @@ def test_next_note_position_moves_over_single_notes_chords_and_transpose_blocks(
 
     assert next_note_position(song, 0) == 1
     assert next_note_position(song, 1) == 5
-    assert next_note_position(song, 5) == 9
+    assert next_note_position(song, 5) == 6
+    assert next_note_position(song, 6) == 10
     assert next_note_position(song, -3) == 0
     assert next_note_position(song, len(song) + 2) == len(song) + 2
 
