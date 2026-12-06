@@ -118,8 +118,7 @@ TRANSPOSE_END = '\x02'
 
 def next_note_position(song: str, index: int) -> int:
     """Return the index after the note, chord, or transpose token at index."""
-    if index < 0:
-        index = 0
+    index = max(index, 0)
     if index >= len(song):
         return index
     if song[index] == TRANSPOSE_START:
