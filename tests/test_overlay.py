@@ -1,6 +1,9 @@
 from __future__ import annotations
 
 import json
+import subprocess
+import sys
+from pathlib import Path
 
 from PyQt6 import QtWidgets
 
@@ -79,3 +82,22 @@ def test_overlay_injects_theme_window_backend_and_settings_path(tmp_path):
 
     overlay.close()
     app.processEvents()
+
+
+
+def test_overlay_import_does_not_load_application_composition_root():
+    repository_root = Path(__file__).resolve().parents[1]
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import sys; import astrakeys_ui.overlay; "
+            "assert 'AstraKeys' not in sys.modules",
+        ],
+        cwd=repository_root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stderr
