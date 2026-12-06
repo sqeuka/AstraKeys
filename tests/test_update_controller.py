@@ -27,7 +27,7 @@ class _Host(UpdateControllerMixin):
         self.messages = []
         self._configure_update_controller(
             translate=lambda key, **kwargs: key.format(**kwargs) if kwargs else key,
-            packaged_executable=packaged,
+            update_supported=packaged,
             build_flavor=build_flavor,
             current_version="1.5.4",
             select_release=lambda releases, flavor: releases[0] if releases else None,
@@ -46,7 +46,7 @@ class _Host(UpdateControllerMixin):
 def test_update_controller_initializes_isolated_state_and_dependencies():
     host = _Host(packaged=True, build_flavor="lite")
 
-    assert host._packaged_executable is True
+    assert host._update_supported is True
     assert host._build_flavor == "lite"
     assert host._current_version == "1.5.4"
     assert host._update_in_progress is False
@@ -65,10 +65,7 @@ def test_update_check_is_disabled_for_source_runs_but_automatic_check_is_silent(
     assert host.messages == [
         (
             "update.error",
-            (
-                "Автообновление доступно только в EXE-сборке. "
-                "Скачайте подходящую редакцию из GitHub Releases."
-            ),
+            "update.windows_only",
         )
     ]
     host.messages.clear()

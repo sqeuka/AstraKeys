@@ -5,14 +5,45 @@ from __future__ import annotations
 import hashlib
 import logging
 import os
+import re
 import sys
 import time
 
 import requests
 
-from astrakeys_core.update_manager import MAX_UPDATE_ASSET_BYTES
+from astrakeys_core.update_manager import (
+    FLAVORS,
+    MAX_UPDATE_ASSET_BYTES,
+    asset_names,
+)
 
 logger = logging.getLogger(__name__)
+
+UPDATE_TARGET_NAMES = frozenset(
+    asset_names(flavor)["executable"] for flavor in FLAVORS
+)
+UPDATE_EXECUTABLE_NAMES = frozenset({"AstraKeys.exe", *UPDATE_TARGET_NAMES})
+
+
+def is_valid_update_target_name(target_name: object) -> bool:
+    """Return whether a release target is one of the known Windows edition EXEs."""
+    return isinstance(target_name, str) and target_name in UPDATE_TARGET_NAMES
+
+
+def is_self_update_supported(
+    is_packaged: bool,
+    executable_path: str | os.PathLike[str] | None,
+    *,
+    platform_name: str | None = None,
+) -> bool:
+    """Return whether this process can safely replace its own Windows EXE."""
+    if not is_packaged or (os.name if platform_name is None else platform_name) != "nt":
+        return False
+    try:
+        executable_name = os.path.basename(os.fspath(executable_path)).casefold()
+    except (TypeError, ValueError):
+        return False
+    return executable_name in {name.casefold() for name in UPDATE_EXECUTABLE_NAMES}
 
 
 def wait_for_update_resume(pause_event=None, cancel_event=None):
@@ -155,8 +186,13 @@ def sha256_file(path, pause_event=None, cancel_event=None):
 
 
 def perform_replacement_and_restart(new_file, target_name, is_frozen):
-    if not (is_frozen or sys.argv[0].lower().endswith(".exe")):
-        raise RuntimeError("Self-update is supported only in packaged EXE builds")
+    executable_path = sys.argv[0] if sys.argv else None
+    if not is_self_update_supported(is_frozen, executable_path):
+        raise RuntimeError(
+            "Self-update is supported only in packaged Windows AstraKeys EXE builds"
+        )
+    if not is_valid_update_target_name(target_name):
+        raise RuntimeError("The update target filename is not a supported AstraKeys edition.")
 
     current_path = os.path.abspath(sys.argv[0])
     install_dir = os.path.dirname(current_path)
@@ -165,8 +201,17 @@ def perform_replacement_and_restart(new_file, target_name, is_frozen):
     if os.path.normcase(os.path.dirname(new_file_path)) != os.path.normcase(install_dir):
         raise RuntimeError("Update file must be in the application directory")
 
+    if current.casefold() not in {
+        name.casefold() for name in UPDATE_EXECUTABLE_NAMES
+    }:
+        raise RuntimeError("The current executable filename is not supported for self-update.")
+
     backup = current + ".bak"
     new_name = os.path.basename(new_file_path)
+    if not re.fullmatch(r"\.AstraKeys-(?:full|lite)-[0-9]+-update\.exe", new_name):
+        raise RuntimeError("The temporary update filename is invalid.")
+    if not os.path.isfile(new_file_path):
+        raise RuntimeError("The temporary update file does not exist.")
     bat_path = os.path.join(install_dir, "update.bat")
     bat = f"""@echo off
 setlocal

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import os
 import threading
 
 from astrakeys_platform import updater
@@ -128,3 +129,28 @@ def test_self_update_rejects_non_packaged_launch():
 
     with pytest.raises(RuntimeError, match="packaged EXE"):
         updater.perform_replacement_and_restart("update.exe", "AstraKeys.exe", False)
+
+def test_self_update_support_requires_a_packaged_windows_astrakeys_executable():
+    assert updater.is_self_update_supported(
+        True, "/app/AstraKeys-full.exe", platform_name="nt"
+    )
+    assert updater.is_self_update_supported(
+        True, "/app/AstraKeys.exe", platform_name="nt"
+    )
+    assert not updater.is_self_update_supported(
+        True, "/app/AstraKeys-full", platform_name="nt"
+    )
+    assert not updater.is_self_update_supported(
+        True, "/app/AstraKeys-full.exe", platform_name="posix"
+    )
+    assert not updater.is_self_update_supported(
+        False, "/app/AstraKeys-full.exe", platform_name="nt"
+    )
+
+
+def test_self_update_target_names_are_limited_to_official_full_and_lite_exes():
+    assert updater.is_valid_update_target_name("AstraKeys-full.exe")
+    assert updater.is_valid_update_target_name("AstraKeys-lite.exe")
+    assert not updater.is_valid_update_target_name("AstraKeys.exe")
+    assert not updater.is_valid_update_target_name("../AstraKeys-full.exe")
+    assert not updater.is_valid_update_target_name('AstraKeys-full.exe" & calc & "')

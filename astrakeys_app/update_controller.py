@@ -23,7 +23,7 @@ class UpdateControllerMixin:
         self,
         *,
         translate,
-        packaged_executable,
+        update_supported,
         build_flavor,
         current_version,
         select_release,
@@ -49,7 +49,7 @@ class UpdateControllerMixin:
                 raise TypeError(f"{name} must be callable")
 
         self._update_translate = translate
-        self._packaged_executable = bool(packaged_executable)
+        self._update_supported = bool(update_supported)
         self._build_flavor = build_flavor
         self._current_version = current_version
         self._select_release = select_release
@@ -74,12 +74,11 @@ class UpdateControllerMixin:
     def gui_update_client(self, automatic=False):
         if getattr(self, "_update_in_progress", False):
             return
-        if not self._packaged_executable:
+        if not self._update_supported:
             if not automatic:
                 self.show_message_box(
                     self._update_translate("update.error"),
-                    "Автообновление доступно только в EXE-сборке. "
-                    "Скачайте подходящую редакцию из GitHub Releases.",
+                    self._update_translate("update.windows_only"),
                 )
             return
 
@@ -241,7 +240,7 @@ class UpdateControllerMixin:
             self._replace_and_restart(
                 temporary_path,
                 target_name,
-                self._packaged_executable,
+                self._update_supported,
             )
         except (OSError, RuntimeError, TypeError, ValueError) as exc:
             logger.exception("Could not restart after AstraKeys update")

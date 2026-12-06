@@ -41,6 +41,7 @@ from astrakeys_app.background_workers import (
 from astrakeys_platform.updater import (
     download_asset_to_file,
     perform_replacement_and_restart,
+    is_self_update_supported,
     sha256_file,
     wait_for_update_resume as _wait_for_update_resume,
 )
@@ -214,6 +215,11 @@ def _is_packaged_executable():
 
 
 IS_PACKAGED_EXECUTABLE = _is_packaged_executable()
+IS_WINDOWS_UPDATE_SUPPORTED = is_self_update_supported(
+    IS_PACKAGED_EXECUTABLE,
+    sys.argv[0] if sys.argv else None,
+)
+
 
 
 def _get_application_path():
@@ -2411,7 +2417,7 @@ class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
         self.bot = bot
         self._configure_update_controller(
             translate=tr,
-            packaged_executable=IS_PACKAGED_EXECUTABLE,
+            update_supported=IS_WINDOWS_UPDATE_SUPPORTED,
             build_flavor=BUILD_FLAVOR,
             current_version=CURRENT_VERSION,
             select_release=select_release,
