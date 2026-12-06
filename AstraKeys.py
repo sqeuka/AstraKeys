@@ -3821,7 +3821,16 @@ class BotGUI(QtWidgets.QWidget):
         )
         self.setGeometry(x, y, width, height)
 
-        self._build()
+        build_main_window(
+            self,
+            translate=tr,
+            translator=tr_obj,
+            supported_langs=SUPPORTED_LANGS,
+            lang_labels=LANG_LABELS,
+            bug_report_dialog=BugReportDialog,
+            log_viewer_dialog=LogViewerDialog,
+            build_flavor=BUILD_FLAVOR,
+        )
         self._update_mode_ui()
 
         self.overlay_window = NoteOverlayWindow(bot=self.bot, parent_gui=self)
@@ -3965,18 +3974,6 @@ class BotGUI(QtWidgets.QWidget):
         except Exception as exc:
             logger.debug("Native title-bar tint is unavailable: %s", exc)
 
-    def _build(self):
-        """Delegate widget construction to the dedicated UI builder."""
-        build_main_window(
-            self,
-            translate=tr,
-            translator=tr_obj,
-            supported_langs=SUPPORTED_LANGS,
-            lang_labels=LANG_LABELS,
-            bug_report_dialog=BugReportDialog,
-            log_viewer_dialog=LogViewerDialog,
-            build_flavor=BUILD_FLAVOR,
-        )
     def _configure_edition_ui(self):
         """Keep Lite focused on playlist, playback and essential game controls."""
         # Mode is already selectable in Settings; the extra toolbar toggle did
