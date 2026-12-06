@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 from types import SimpleNamespace
 
 from astrakeys_platform.windowing import (
@@ -107,6 +108,28 @@ def test_macos_backend_lists_resolves_tracks_and_activates_windows():
     assert backend.activate_window(101) is True
     assert appkit.process_id == 500
     assert appkit.application.options == 2
+
+
+def test_macos_backend_excludes_own_process_even_when_native_ids_differ():
+    quartz = FakeQuartz()
+    quartz.items.append(
+        {
+            "number": 104,
+            "layer": 0,
+            "name": "AstraKeys Overlay",
+            "owner": "AstraKeys",
+            "pid": os.getpid(),
+            "bounds": {"X": 0, "Y": 0, "Width": 300, "Height": 100},
+            "onscreen": True,
+        }
+    )
+    backend = MacOSWindowBackend(
+        quartz=quartz,
+        appkit=FakeAppKit(),
+        platform_name="Darwin",
+    )
+
+    assert backend.list_visible_windows() == [("Roblox", 101), ("AstraKeys", 102)]
 
 
 def test_linux_backend_uses_wmctrl_and_xprop_without_shell_execution():

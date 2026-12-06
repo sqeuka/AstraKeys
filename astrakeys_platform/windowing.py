@@ -159,9 +159,17 @@ class MacOSWindowBackend(_WindowLookupMixin):
             try:
                 handle = int(self._value(info, "kCGWindowNumber", -1))
                 layer = int(self._value(info, "kCGWindowLayer", 0))
+                owner_pid = int(self._value(info, "kCGWindowOwnerPID", -1))
             except (TypeError, ValueError, OverflowError):
                 continue
-            if handle < 0 or handle in excluded or layer != 0:
+            # Qt WIds are not guaranteed to match Quartz CGWindowNumbers.
+            # Exclude our own process so the overlay cannot target AstraKeys.
+            if (
+                handle < 0
+                or handle in excluded
+                or layer != 0
+                or owner_pid == os.getpid()
+            ):
                 continue
             title = str(
                 self._value(info, "kCGWindowName", "")
