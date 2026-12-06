@@ -642,3 +642,10 @@ Shutdown remains idempotent while allowing repeated join attempts after a worker
 exceeds the first timeout. The runtime logs workers that remain alive, and
 one-time shutdown callbacks and key release are not repeated on subsequent
 cleanup attempts.
+
+
+macOS bundle naming: Nuitka app-mode derives the .app directory from the input
+module name, while `--output-filename` controls the executable inside
+`Contents/MacOS`. The Unix packager now locates the edition-specific binary
+inside the generated bundle and normalizes the enclosing folder to the Full or
+Lite name before archiving it.

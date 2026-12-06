@@ -109,3 +109,44 @@ def test_macos_executable_resolution_uses_app_bundle_binary(tmp_path, monkeypatc
 
     assert resolved == executable
     assert bundle == app_bundle
+
+
+
+def test_macos_executable_resolution_normalizes_nuitka_default_bundle_name(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setattr(build_unix, "DIST_DIR", tmp_path)
+    generated_bundle = tmp_path / "AstraKeys.app"
+    executable_dir = generated_bundle / "Contents" / "MacOS"
+    executable_dir.mkdir(parents=True)
+    executable = executable_dir / "AstraKeys-full"
+    executable.write_bytes(b"nuitka")
+    executable.chmod(0o755)
+
+    resolved, bundle = build_unix._find_executable("AstraKeys-full", "Darwin")
+
+    expected_bundle = tmp_path / "AstraKeys-full.app"
+    assert resolved == expected_bundle / "Contents" / "MacOS" / "AstraKeys-full"
+    assert bundle == expected_bundle
+    assert resolved.is_file()
+    assert not generated_bundle.exists()
+
+
+def test_macos_executable_resolution_does_not_rename_unrelated_bundles(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setattr(build_unix, "DIST_DIR", tmp_path)
+    unrelated_bundle = tmp_path / "AstraKeys.app"
+    unrelated_executable = unrelated_bundle / "Contents" / "MacOS" / "AstraKeys"
+    unrelated_executable.parent.mkdir(parents=True)
+    unrelated_executable.write_bytes(b"unrelated")
+    unrelated_executable.chmod(0o755)
+
+    try:
+        build_unix._find_executable("AstraKeys-lite", "Darwin")
+    except SystemExit as exc:
+        assert "AstraKeys-lite" in str(exc)
+    else:
+        raise AssertionError("bundle without the requested edition binary must fail")
+
+    assert unrelated_bundle.exists()

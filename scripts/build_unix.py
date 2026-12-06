@@ -136,18 +136,45 @@ def _find_executable(output_name: str, system: str) -> tuple[Path, Path | None]:
     if system == "Darwin":
         app_bundle = DIST_DIR / f"{output_name}.app"
         executable_dir = app_bundle / "Contents" / "MacOS"
-        if not executable_dir.is_dir():
-            raise SystemExit(f"macOS app bundle was not created: {app_bundle}")
         preferred = executable_dir / output_name
-        if preferred.is_file():
+
+        # Nuitka app-mode derives the .app directory from the input module
+        # (AstraKeys.app), while --output-filename names the executable inside
+        # Contents/MacOS (AstraKeys-full / AstraKeys-lite). Find that exact
+        # binary first, then normalize the bundle name for the edition.
+        if not preferred.is_file():
+            matching_bundles = []
+            for candidate_bundle in sorted(DIST_DIR.glob("*.app")):
+                candidate_binary = (
+                    candidate_bundle / "Contents" / "MacOS" / output_name
+                )
+                if candidate_binary.is_file() and os.access(candidate_binary, os.X_OK):
+                    matching_bundles.append((candidate_bundle, candidate_binary))
+
+            if len(matching_bundles) == 1:
+                source_bundle, source_binary = matching_bundles[0]
+                if source_bundle != app_bundle:
+                    if app_bundle.exists():
+                        raise SystemExit(
+                            f"Cannot normalize macOS bundle name: {app_bundle} already exists."
+                        )
+                    source_bundle.rename(app_bundle)
+                    preferred = app_bundle / "Contents" / "MacOS" / output_name
+                else:
+                    preferred = source_binary
+            elif len(matching_bundles) > 1:
+                found = ", ".join(str(item[0]) for item in matching_bundles)
+                raise SystemExit(
+                    f"Multiple macOS app bundles contain {output_name}: {found}"
+                )
+
+        if preferred.is_file() and os.access(preferred, os.X_OK):
             return preferred, app_bundle
-        candidates = sorted(
-            path for path in executable_dir.iterdir()
-            if path.is_file() and os.access(path, os.X_OK)
+
+        raise SystemExit(
+            f"macOS app bundle with executable {output_name!r} was not created "
+            f"(expected bundle: {app_bundle})"
         )
-        if not candidates:
-            raise SystemExit(f"No executable was found inside {app_bundle}")
-        return candidates[0], app_bundle
 
     candidates = (
         DIST_DIR / output_name,
