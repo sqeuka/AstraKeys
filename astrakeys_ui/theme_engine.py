@@ -159,12 +159,12 @@ def register_theme(theme):
         raise ValueError("theme key must be a lowercase identifier of at most 48 characters")
     if theme_key in _BUILTIN_THEME_KEYS:
         raise ValueError(f"cannot replace built-in AstraKeys theme: {theme_key}")
-    if not isinstance(candidate.get("name_key"), str) or not candidate["name_key"].strip():
-        raise ValueError("theme must define a non-empty name_key")
     missing = _REQUIRED_THEME_FIELDS.difference(candidate)
     if missing:
         names = ", ".join(sorted(missing))
         raise ValueError(f"theme is missing required fields: {names}")
+    if not isinstance(candidate.get("name_key"), str) or not candidate["name_key"].strip():
+        raise ValueError("theme must define a non-empty name_key")
     if not isinstance(candidate["is_dark"], bool):
         raise TypeError("theme is_dark must be a boolean")
     for field in _THEME_COLOR_FIELDS:
