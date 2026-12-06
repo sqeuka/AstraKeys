@@ -493,6 +493,9 @@ def build_main_window(
         translate=translate,
     )
     self.composition_editor.composition_created.connect(self._add_converted_song)
+    self.composition_editor.save_midi_requested.connect(
+        self._export_composition_to_midi
+    )
     self.main_stack.addWidget(editor_page)
     editor_layout.addWidget(self.composition_editor, 1)
 
