@@ -83,6 +83,23 @@ def test_timed_parser_rejects_invalid_timing_defaults(argument: str, value):
         parse_timed_note_text("q", **kwargs)
 
 
+def test_timed_parser_keeps_inferred_pre_anchor_events_non_negative():
+    events = parse_timed_note_text("q w e {0ms press}")
+
+    assert events is not None
+    assert all(event["time"] >= 0 for event in events)
+    assert min(event["time"] for event in events) == 0
+
+
+def test_timed_parser_bounds_extrapolated_events_after_the_last_anchor():
+    events = parse_timed_note_text(
+        f"q {{{MAX_TIMED_EVENT_MS}ms press}} w"
+    )
+
+    assert events is not None
+    assert all(event["time"] <= MAX_TIMED_EVENT_MS / 1000 for event in events)
+
+
 @pytest.mark.parametrize("value", [None, 42, [], {}])
 def test_timed_parser_returns_none_for_non_text_inputs(value):
     assert parse_timed_note_text(value) is None
