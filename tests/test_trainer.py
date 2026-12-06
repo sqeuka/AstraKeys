@@ -73,3 +73,73 @@ def test_empty_trainer_session_is_completed_and_has_zero_progress():
     assert session.completed
     assert session.progress == 0
     assert session.press("q") == "completed"
+
+
+def test_timed_practice_preserves_expected_note_onsets():
+    song = (
+        TIMED_MARKER
+        + "q {0ms press} q {120ms release} "
+        + "w {500ms press} w {700ms release}"
+    )
+    notes = extract_practice_notes(song)
+
+    assert [note.label for note in notes] == ["q", "w"]
+    assert [note.time_seconds for note in notes] == [0.0, 0.5]
+
+
+def test_trainer_scores_relative_rhythm_for_timed_phrases():
+    session = TrainerSession(
+        extract_practice_notes(
+            TIMED_MARKER
+            + "q {0ms press} q {100ms release} "
+            + "w {500ms press} w {600ms release}"
+        ),
+        timing_tolerance_ms=100,
+    )
+
+    assert session.press("q", timestamp=10.0) == "correct"
+    assert session.press("w", timestamp=10.5) == "completed"
+    assert session.timing_errors_ms == [0.0, 0.0]
+    assert session.timing_accuracy == 100
+
+
+def test_trainer_reduces_rhythm_score_for_late_or_early_notes():
+    session = TrainerSession(
+        extract_practice_notes(
+            TIMED_MARKER
+            + "q {0ms press} q {100ms release} "
+            + "w {500ms press} w {600ms release}"
+        ),
+        timing_tolerance_ms=100,
+    )
+
+    session.press("q", timestamp=10.0)
+    session.press("w", timestamp=10.2)
+
+    assert session.last_timing_error_ms == -300.0 or session.last_timing_error_ms == 300.0
+    assert session.timing_accuracy == 50
+
+
+def test_chord_timing_uses_first_key_as_the_actual_onset():
+    session = TrainerSession(
+        extract_practice_notes(
+            TIMED_MARKER
+            + "[we] {0ms press} [we] {250ms release} "
+            + "q {500ms press} q {600ms release}"
+        ),
+        timing_tolerance_ms=100,
+    )
+
+    assert session.press("w", timestamp=20.0) == "partial"
+    assert session.press("e", timestamp=20.03) == "correct"
+    assert session.press("q", timestamp=20.5) == "completed"
+    assert session.timing_accuracy == 100
+
+
+def test_plain_text_practice_does_not_claim_rhythm_scoring():
+    session = TrainerSession(extract_practice_notes("q w e"))
+
+    session.press("q", timestamp=1.0)
+    session.press("w", timestamp=10.0)
+
+    assert session.timing_accuracy is None
