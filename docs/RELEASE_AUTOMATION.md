@@ -25,8 +25,12 @@ The release workflow calculates/validates the version and then:
 - builds and smoke-tests Linux x86_64 Full and Lite tar.gz packages on Ubuntu 24.04;
 - builds and smoke-tests macOS ARM64 Full and Lite app archives on macOS 15;
 - builds and tests the Android companion APK;
-- generates SHA-256 files, build manifests and provenance attestations;
+- uploads Windows Full, Windows Lite, Linux Full, Linux Lite, macOS Full and macOS Lite as six independent desktop build artifacts; each can be downloaded without fetching the other edition;
+- publishes the desktop editions as separate release assets (one file/archive per OS and edition), so end users select only the Full or Lite package they need;
+- generates per-package SHA-256 files, build manifests and provenance attestations;
 - publishes one GitHub Release only when every required platform job succeeds.
+
+Lite is intended to be the smaller download: it excludes the Chromium-based Qt WebEngine component and the bundled catalogue. Windows and Unix build scripts fail the release build if the Lite package is not smaller than Full.
 
 Linux and macOS are preview targets at this stage. Linux global keyboard input is intended for X11/XWayland and is not supported on a native Wayland session. macOS packages are not signed or notarized yet; users may need to grant Input Monitoring and Accessibility permissions. In-app self-update is still Windows-only.
 
