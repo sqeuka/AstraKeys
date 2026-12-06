@@ -276,6 +276,12 @@ def _create_archive(
     return archive_path
 
 
+
+def _build_info_path(archive_path: Path) -> Path:
+    """Return a stable metadata filename for single- or multi-suffix archives."""
+    archive_stem = archive_path.name.removesuffix(".tar.gz").removesuffix(".zip")
+    return DIST_DIR / f"{archive_stem}-build.json"
+
 def _build_variant(flavor: str, version: str, nuitka_version: str, system: str, target: str) -> dict:
     output_name = f"AstraKeys-{flavor}"
     build_dir = BUILD_ROOT / flavor
@@ -325,10 +331,7 @@ def _build_variant(flavor: str, version: str, nuitka_version: str, system: str, 
         "sha256": digest,
         "self_test": self_test,
     }
-    archive_stem = (
-        archive_path.name.removesuffix(".tar.gz").removesuffix(".zip")
-    )
-    info_path = DIST_DIR / f"{archive_stem}-build.json"
+    info_path = _build_info_path(archive_path)
     info_path.write_text(
         json.dumps(build_info, ensure_ascii=False, indent=2) + "\n",
         encoding="utf-8",
