@@ -84,7 +84,6 @@ def test_overlay_injects_theme_window_backend_and_settings_path(tmp_path):
     app.processEvents()
 
 
-
 def test_overlay_import_does_not_load_application_composition_root():
     repository_root = Path(__file__).resolve().parents[1]
     result = subprocess.run(
