@@ -58,8 +58,6 @@ def composition_to_midi_notes(
     notes: Iterable[Mapping[str, Any]],
 ) -> list[tuple[int, float, float, int]]:
     """Convert editor notes to (pitch, start_beats, duration_beats, velocity)."""
-    from .notes import key_to_midi
-
     result: list[tuple[int, float, float, int]] = []
     for note in notes:
         key = note.get("key")
