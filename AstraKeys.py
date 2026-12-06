@@ -458,6 +458,27 @@ def build_qss(t):
         padding: 4px 8px;
         border-radius: 4px;
     }}
+    QMenu {{
+        background: {t['panel']};
+        color: {t['text']};
+        border: 1px solid {t['border_accent']};
+        border-radius: 8px;
+        padding: 4px;
+    }}
+    QMenu::item {{
+        padding: 7px 22px;
+        border-radius: 5px;
+        background: transparent;
+    }}
+    QMenu::item:selected {{
+        background: {t['selection']};
+        color: {t['text']};
+    }}
+    QMenu::separator {{
+        height: 1px;
+        background: {t['border']};
+        margin: 4px 8px;
+    }}
     QPushButton {{
         background: {t['panel_alt']};
         color: {t['text']};

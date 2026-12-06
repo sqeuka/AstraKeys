@@ -40,8 +40,14 @@ class FakeLabel:
         self.value = value
 
 
+_APP = None
+
+
 def _application():
-    return QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    global _APP
+    if _APP is None:
+        _APP = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    return _APP
 
 
 def _controller(*, search="", webengine=False):
