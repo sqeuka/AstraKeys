@@ -16,6 +16,8 @@ from astrakeys_core.notes import (
     TRANSPOSE_END,
     TRANSPOSE_START,
     is_valid_key,
+    next_note_position,
+    previous_note_position,
 )
 from astrakeys_core.playback import no_pedal_timing
 
@@ -55,8 +57,6 @@ class SongPlaybackHost(Protocol):
     def _handle_transpose(self, target: int | None) -> None: ...
     def _gui_update(self) -> None: ...
     def _log_play_end(self) -> None: ...
-    def _next_note_pos(self, idx: int) -> int: ...
-    def _prev_note_pos(self, idx: int) -> int: ...
     def _frozen_loop(
         self, chord: list[str], no_ctrl: list[str], with_ctrl: list[str]
     ) -> None: ...
@@ -153,12 +153,12 @@ class SongPlaybackService:
                     pos = host.note_index
                     if delta > 0:
                         for _ in range(delta):
-                            pos = host._next_note_pos(pos)
+                            pos = next_note_position(host.song, pos)
                             if pos >= len(host.song):
                                 break
                     else:
                         for _ in range(-delta):
-                            pos = host._prev_note_pos(pos)
+                            pos = previous_note_position(host.song, pos)
                             if pos <= 0:
                                 break
                     host.note_index = max(0, min(pos, len(host.song)))

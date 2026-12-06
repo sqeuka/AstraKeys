@@ -116,6 +116,37 @@ TRANSPOSE_START = '\x01'
 TRANSPOSE_END = '\x02'
 
 
+def next_note_position(song: str, index: int) -> int:
+    """Return the index after the note, chord, or transpose token at index."""
+    if index < 0:
+        index = 0
+    if index >= len(song):
+        return index
+    if song[index] == TRANSPOSE_START:
+        end = song.find(TRANSPOSE_END, index)
+        return end + 1 if end != -1 else index + 1
+    if song[index] == "[":
+        end = song.find("]", index)
+        return end + 1 if end != -1 else index + 1
+    return index + 1
+
+
+def previous_note_position(song: str, index: int) -> int:
+    """Return the start index of the preceding note, chord, or transpose token."""
+    position = index - 1
+    while position >= 0 and song[position].isspace():
+        position -= 1
+    if position < 0:
+        return 0
+    if song[position] == TRANSPOSE_END:
+        start = song.rfind(TRANSPOSE_START, 0, position)
+        return start if start != -1 else position
+    if song[position] == "]":
+        start = song.rfind("[", 0, position)
+        return start if start != -1 else position
+    return position
+
+
 def preprocess_song_text(text):
     if not text:
         return text

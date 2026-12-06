@@ -58,11 +58,11 @@ from astrakeys_core.notes import (
     TIMED_MARKER,
     TIMED_NOTE_RE,
     TRANSPOSE_RE,
-    TRANSPOSE_END,
-    TRANSPOSE_START,
     analyze_song_range,
     get_keyboard_parts,
     is_timed_note_text,
+    next_note_position,
+    previous_note_position,
     key_to_midi,
     parse_timed_note_text,
     preprocess_song_text,
@@ -2771,31 +2771,10 @@ class RobloxPianoBot(QtCore.QObject):
             self._append_recording_event("".join(chord), action, ctrl=ctrl)
 
     def _next_note_pos(self, idx):
-        if idx < 0:
-            idx = 0
-        if idx >= len(self.song):
-            return idx
-        if self.song[idx] == TRANSPOSE_START:
-            end = self.song.find(TRANSPOSE_END, idx)
-            return end + 1 if end != -1 else idx + 1
-        if self.song[idx] == '[':
-            end = self.song.find(']', idx)
-            return end + 1 if end != -1 else idx + 1
-        return idx + 1
+        return next_note_position(self.song, idx)
 
     def _prev_note_pos(self, idx):
-        i = idx - 1
-        while i >= 0 and self.song[i].isspace():
-            i -= 1
-        if i < 0:
-            return 0
-        if self.song[i] == TRANSPOSE_END:
-            start = self.song.rfind(TRANSPOSE_START, 0, i)
-            return start if start != -1 else i
-        if self.song[i] == ']':
-            start = self.song.rfind('[', 0, i)
-            return start if start != -1 else i
-        return i
+        return previous_note_position(self.song, idx)
 
 
 
