@@ -15,6 +15,21 @@ _SPEC.loader.exec_module(build_unix)
 
 
 
+
+def test_build_metadata_filename_handles_tar_gz_and_zip_archives(tmp_path, monkeypatch):
+    monkeypatch.setattr(build_unix, "DIST_DIR", tmp_path)
+
+    linux_archive = tmp_path / "AstraKeys-full-linux-x86_64.tar.gz"
+    macos_archive = tmp_path / "AstraKeys-full-macos-arm64.zip"
+
+    assert build_unix._build_info_path(linux_archive).name == (
+        "AstraKeys-full-linux-x86_64-build.json"
+    )
+    assert build_unix._build_info_path(macos_archive).name == (
+        "AstraKeys-full-macos-arm64-build.json"
+    )
+
+
 def test_64_bit_preflight_interprets_pointer_size_in_bytes():
     assert build_unix._supports_64bit_runtime(8) is True
     assert build_unix._supports_64bit_runtime(4) is False
