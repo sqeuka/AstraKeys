@@ -985,6 +985,40 @@ LANGUAGES = {
         'songs.add_to_playlist': '＋ Добавить песню в плейлист',
         'settings.panel_toggle': '⚙ Человечность, темп, педаль и MIDI',
         'trainer.record': '● Начать запись исполнения',
+        'trainer.title': 'Проверка исполнения',
+        'trainer.song': 'Композиция',
+        'trainer.start_note': 'Начать с ноты',
+        'trainer.notes_count': 'Нот во фрагменте',
+        'trainer.target_now': 'СЛЕДУЮЩАЯ НОТА / АККОРД',
+        'trainer.next_notes': 'Дальше по очереди',
+        'trainer.ready': 'Выбери композицию и фрагмент, затем начни тренировку.',
+        'trainer.song_ready': 'В композиции доступно нот: {count}',
+        'trainer.no_song': 'В плейлисте пока нет композиций.',
+        'trainer.no_notes': 'В выбранном фрагменте не найдено нот.',
+        'trainer.start': '▶ Начать тренировку',
+        'trainer.stop': '■ Завершить',
+        'trainer.restart': 'Заново',
+        'trainer.listening': 'Слушаю клавиатуру. Играй ноты по порядку.',
+        'trainer.stopped': 'Тренировка остановлена.',
+        'trainer.correct': 'Верно! Следующая нота.',
+        'trainer.wrong': 'Не та нота: {key}. Попробуй ещё раз.',
+        'trainer.chord_partial': 'Аккорд: {keys} · нажми остальные ноты',
+        'trainer.completed': 'Фрагмент пройден! Отличная работа.',
+        'composer.title': 'Создание композиции',
+        'composer.name_placeholder': 'Название композиции',
+        'composer.default_name': 'Новая композиция',
+        'composer.tempo': 'Темп',
+        'composer.duration': 'Длительность',
+        'composer.keyboard_hint': 'Нажимай клавиши пианино мышью: обычный клик добавляет ноту и переходит к следующей доле; Ctrl + клик добавляет ноту в текущий аккорд. Клик по пустому месту сетки перемещает курсор.',
+        'composer.roll_title': 'Визуальная композиция',
+        'composer.step': 'Позиция: {step}',
+        'composer.undo': '↶ Отменить',
+        'composer.delete_note': 'Удалить выбранную',
+        'composer.clear': 'Очистить',
+        'composer.add_to_playlist': '＋ Создать и добавить в плейлист',
+        'composer.empty': 'Добавь ноты на клавиатуре, чтобы собрать композицию.',
+        'composer.note_added': 'Добавлена нота {key}. Следующая позиция: {step}.',
+        'composer.created': 'Композиция «{name}» добавлена ({count} нот).',
 
     },
     'en': {
@@ -1280,6 +1314,40 @@ LANGUAGES = {
         'songs.add_to_playlist': '＋ Add song to playlist',
         'settings.panel_toggle': '⚙ Humanization, tempo, pedal and MIDI',
         'trainer.record': '● Start recording',
+        'trainer.title': 'Performance check',
+        'trainer.song': 'Song',
+        'trainer.start_note': 'Start at note',
+        'trainer.notes_count': 'Notes in phrase',
+        'trainer.target_now': 'NEXT NOTE / CHORD',
+        'trainer.next_notes': 'Coming up',
+        'trainer.ready': 'Choose a song and phrase, then start practising.',
+        'trainer.song_ready': 'Notes available in this song: {count}',
+        'trainer.no_song': 'There are no songs in the playlist yet.',
+        'trainer.no_notes': 'No playable notes were found in this phrase.',
+        'trainer.start': '▶ Start practice',
+        'trainer.stop': '■ Finish',
+        'trainer.restart': 'Restart',
+        'trainer.listening': 'Listening to the keyboard. Play the notes in order.',
+        'trainer.stopped': 'Practice stopped.',
+        'trainer.correct': 'Correct! Next note.',
+        'trainer.wrong': 'Incorrect note: {key}. Try again.',
+        'trainer.chord_partial': 'Chord: {keys} · press the remaining notes',
+        'trainer.completed': 'Phrase completed! Great work.',
+        'composer.title': 'Compose a song',
+        'composer.name_placeholder': 'Composition name',
+        'composer.default_name': 'New composition',
+        'composer.tempo': 'Tempo',
+        'composer.duration': 'Duration',
+        'composer.keyboard_hint': 'Click the piano keys: a normal click adds a note and advances one beat; Ctrl + click adds a note to the current chord. Click an empty grid cell to move the playhead.',
+        'composer.roll_title': 'Composition timeline',
+        'composer.step': 'Position: {step}',
+        'composer.undo': '↶ Undo',
+        'composer.delete_note': 'Delete selected',
+        'composer.clear': 'Clear',
+        'composer.add_to_playlist': '＋ Create and add to playlist',
+        'composer.empty': 'Add notes on the piano keyboard to start composing.',
+        'composer.note_added': 'Added note {key}. Next position: {step}.',
+        'composer.created': 'Composition "{name}" added ({count} notes).',
     },
 
 
@@ -1704,6 +1772,8 @@ class RobloxPianoBot(QtCore.QObject):
         self.settings_store = get_settings_store(SETTINGS_FILE)
         self.keyboard_backend = keyboard_backend or PynputKeyboardBackend()
         self.keyboard = self.keyboard_backend.controller
+        # The GUI installs a queued Qt-signal callback while the trainer page is active.
+        self.note_input_callback = None
         permission_probe = getattr(self.keyboard_backend, "permission_status", None)
         self.keyboard_permission_report = (
             permission_probe()
@@ -3014,6 +3084,17 @@ class RobloxPianoBot(QtCore.QObject):
                 exc,
             )
 
+    def _handle_physical_note_event(self, key, action):
+        """Keep recording behaviour and forward accepted keys to the trainer."""
+        self._append_recording_event(key, action)
+        callback = self.note_input_callback
+        if callable(callback):
+            try:
+                callback(key, action)
+            except RuntimeError:
+                # The owning Qt window may already be closing.
+                self.note_input_callback = None
+
     def listen_keys(self):
         router = KeyboardInputRouter(
             backend=self.keyboard_backend,
@@ -3021,7 +3102,7 @@ class RobloxPianoBot(QtCore.QObject):
             get_pedal_keys=lambda: self.pedal_keys,
             on_hotkey=self._handle_hotkey_action,
             on_pedal_state=self._set_pedal_state,
-            on_note_event=self._append_recording_event,
+            on_note_event=self._handle_physical_note_event,
         )
         router.run()
 
@@ -3729,6 +3810,7 @@ class SongNotesEditorDialog(_SongNotesEditorDialog):
 
 class BotGUI(QtWidgets.QWidget):
     _update_requested = QtCore.pyqtSignal()
+    _training_note_event = QtCore.pyqtSignal(str, str)
 
 
     def _fill_shared_search_types(self):
@@ -3872,6 +3954,11 @@ class BotGUI(QtWidgets.QWidget):
             log_viewer_dialog=LogViewerDialog,
             build_flavor=BUILD_FLAVOR,
         )
+        self._training_note_event.connect(
+            self.trainer_panel.handle_keyboard_event,
+            QtCore.Qt.ConnectionType.QueuedConnection,
+        )
+        self.bot.note_input_callback = self._training_note_event.emit
         self._update_mode_ui()
 
         self.overlay_window = NoteOverlayWindow(bot=self.bot, parent_gui=self)
@@ -3886,6 +3973,7 @@ class BotGUI(QtWidgets.QWidget):
         self.draft_timer.start(2000)
 
         self.load_playlist()
+        self.trainer_panel.refresh_songs()
         self._refresh_midi_ports()
         if self.bot.midi_out_enabled and self.bot.midi_port_name:
             ok, err = self.bot.open_midi_port(self.bot.midi_port_name)
@@ -4083,6 +4171,10 @@ class BotGUI(QtWidgets.QWidget):
         if section not in indexes:
             return
         self.current_main_section = section
+        if section != "trainer" and hasattr(self, "trainer_panel"):
+            self.trainer_panel.deactivate()
+        elif section == "trainer" and hasattr(self, "trainer_panel"):
+            self.trainer_panel.refresh_songs()
         self.main_stack.setCurrentIndex(indexes[section])
         for name, button in self.navigation_buttons.items():
             active = name == section
@@ -4400,6 +4492,7 @@ class BotGUI(QtWidgets.QWidget):
         self._song_display_cache = None
         self._song_display_last_pos = -1
         self.refresh_list()
+        self.trainer_panel.refresh_songs()
         self._save_playlist_silent()
         self.song_input.clear()
         self.refresh()
