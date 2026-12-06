@@ -131,6 +131,11 @@ from astrakeys_ui.song_profile import SongProfileDialog as _SongProfileDialog
 from astrakeys_ui.song_notes_editor import SongNotesEditorDialog as _SongNotesEditorDialog
 from astrakeys_ui.widgets import HoverButton
 from astrakeys_ui.main_window_builder import build_main_window
+from astrakeys_ui.translations import (
+    LANGUAGES,
+    LANG_LABELS,
+    SUPPORTED_LANGS,
+)
 from astrakeys_ui.playlist_controller import PlaylistController
 from astrakeys_ui.overlay import NoteOverlayWindow as _NoteOverlayWindow
 from astrakeys_ui.vp_sheets_browser import (
@@ -671,11 +676,6 @@ def apply_theme(app):
     app.setStyleSheet(build_qss(get_theme()))
 
 
-from astrakeys_ui.translations import (
-    LANGUAGES,
-    LANG_LABELS,
-    SUPPORTED_LANGS,
-)
 
 
 class Translator:
