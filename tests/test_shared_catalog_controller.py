@@ -1,0 +1,132 @@
+from __future__ import annotations
+
+from types import SimpleNamespace
+
+from PyQt6 import QtCore, QtWidgets
+
+from astrakeys_ui.shared_catalog_controller import SharedCatalogController
+
+
+class FakeList:
+    def __init__(self):
+        self.items = []
+        self.signals_blocked = False
+
+    def blockSignals(self, value):
+        old = self.signals_blocked
+        self.signals_blocked = bool(value)
+        return old
+
+    def clear(self):
+        self.items.clear()
+
+    def addItem(self, item):
+        self.items.append(item)
+
+
+class FakeSearch:
+    def __init__(self, value=""):
+        self.value = value
+
+    def text(self):
+        return self.value
+
+
+class FakeLabel:
+    def __init__(self):
+        self.value = ""
+
+    def setText(self, value):
+        self.value = value
+
+
+def _controller(*, search="", webengine=False):
+    host = SimpleNamespace(
+        bot=SimpleNamespace(
+            sanitize_song=lambda value: str(value or ""),
+            playlist=[],
+        ),
+        bundled_shared_catalog=[
+            ("Bundled", "q w e"),
+            ("Duplicate bundled", "r t y"),
+        ],
+        online_shared_catalog=[
+            ("Duplicate online", "q w e"),
+            ("Online", "a s d"),
+        ],
+        shared_catalog=[],
+        _online_catalog_loaded=True,
+        shared_search_input=FakeSearch(search),
+        shared_song_list=FakeList(),
+        shared_catalog_info=FakeLabel(),
+    )
+    controller = SharedCatalogController(
+        host,
+        translate=lambda key, **values: key.format(**values) if values else key,
+        has_webengine=webengine,
+        vp_sheets_url="https://example.invalid/vp",
+        app_data_dir="/tmp/astrakeys",
+        bundled_playlist_file="/tmp/catalog.json",
+        browser_dialog_factory=lambda **_kwargs: None,
+        catalog_worker_factory=lambda: None,
+    )
+    return host, controller
+
+
+def test_catalog_controller_merges_bundled_and_online_songs_without_duplicates():
+    host, controller = _controller()
+
+    controller._combine_shared_catalogs()
+
+    assert host.shared_catalog == [
+        ("Bundled", "q w e"),
+        ("Duplicate bundled", "r t y"),
+        ("Online", "a s d"),
+    ]
+    assert [item.text() for item in host.shared_song_list.items] == [
+        "Bundled",
+        "Duplicate bundled",
+        "Online",
+    ]
+    assert host.shared_catalog_info.value == "playlist.shared_count"
+
+
+def test_catalog_controller_filters_visible_songs_without_mutating_catalog():
+    host, controller = _controller(search="online")
+
+    controller._combine_shared_catalogs()
+
+    assert len(host.shared_catalog) == 3
+    assert [item.text() for item in host.shared_song_list.items] == ["Online"]
+    assert host.shared_catalog_info.value == "playlist.shared_count"
+
+
+def test_catalog_controller_reports_empty_catalogue_after_successful_load():
+    host, controller = _controller()
+    host.bundled_shared_catalog = []
+    host.online_shared_catalog = []
+
+    controller._combine_shared_catalogs()
+
+    assert host.shared_catalog == []
+    assert host.shared_catalog_info.value == "playlist.online_empty"
+
+
+def test_catalog_controller_restores_list_signals_after_refresh():
+    host, controller = _controller()
+
+    controller.refresh_shared_catalog()
+
+    assert host.shared_song_list.signals_blocked is False
+
+
+def test_catalog_controller_import_does_not_load_application_composition_root():
+    import subprocess
+    import sys
+
+    script = (
+        "import sys; "
+        "import astrakeys_ui.shared_catalog_controller; "
+        "assert 'AstraKeys' not in sys.modules"
+    )
+    subprocess.run([sys.executable, "-c", script], check=True)

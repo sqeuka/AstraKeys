@@ -102,15 +102,6 @@ from astrakeys_core.converter import convert_notes
 from astrakeys_core.playlist_library import (
     allocate_unique_song_name,
     filter_playlist_indices,
-    load_bundled_playlist,
-)
-from astrakeys_core.vp_sheets import (
-    VP_SHEETS_URL,
-    normalize_vp_sheet_notes,
-    normalize_vp_sheet_title,
-)
-from astrakeys_core.shared_catalog import (
-    build_catalog_submission_url,
 )
 from astrakeys_core.build_config import BUILD_FLAVOR as _BUILD_FLAVOR
 from astrakeys_platform.paths import AppPaths
@@ -150,11 +141,9 @@ from astrakeys_ui.translations import (
     SUPPORTED_LANGS,
 )
 from astrakeys_ui.playlist_controller import PlaylistController
+from astrakeys_ui.shared_catalog_controller import SharedCatalogController
 from astrakeys_ui.overlay import NoteOverlayWindow as _NoteOverlayWindow
-from astrakeys_ui.vp_sheets_browser import (
-    HAS_WEBENGINE,
-    VPSheetsBrowserDialog,
-)
+from astrakeys_ui.vp_sheets_browser import HAS_WEBENGINE
 from astrakeys_ui.update_progress import UpdateProgressDialog as _UpdateProgressDialog
 from astrakeys_ui.recordings_manager import RecordingsManagerDialog as _RecordingsManagerDialog
 from astrakeys_ui.recording_editor import RecordingEditorDialog as _RecordingEditorDialog
@@ -2443,6 +2432,16 @@ class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
         self._online_catalog_loaded = False
         self._shared_catalog_thread = None
         self._shared_catalog_worker = None
+        self.shared_catalog_controller = SharedCatalogController(
+            self,
+            translate=tr,
+            has_webengine=HAS_WEBENGINE,
+            vp_sheets_url=VP_SHEETS_URL,
+            app_data_dir=APP_DATA_DIR,
+            bundled_playlist_file=BUNDLED_PLAYLIST_FILE,
+            browser_dialog_factory=VPSheetsBrowserDialog,
+            catalog_worker_factory=_SharedCatalogWorker,
+        )
         self._i18n_widgets = {}
         self._animations = []
         self._rec_pulse_anim = None
@@ -3369,283 +3368,37 @@ class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
         """Compatibility delegate to the dedicated playlist controller."""
         return self.playlist_controller.save_playlist()
     def _load_bundled_catalog(self):
-        """Load release-bundled songs without mixing them into the local playlist."""
-        self.bundled_shared_catalog = []
-        if os.path.isfile(BUNDLED_PLAYLIST_FILE):
-            try:
-                bundled_songs, _catalogue_digest = load_bundled_playlist(
-                    BUNDLED_PLAYLIST_FILE
-                )
-                self.bundled_shared_catalog = [
-                    (str(name).strip() or "Song", self.bot.sanitize_song(content))
-                    for name, content in bundled_songs
-                    if isinstance(content, str) and content.strip()
-                ]
-                logger.info(
-                    "Loaded %s release-bundled songs.",
-                    len(self.bundled_shared_catalog),
-                )
-            except Exception as exc:
-                logger.error("Could not load the bundled catalogue: %s", exc)
-        self._combine_shared_catalogs()
-        return len(self.bundled_shared_catalog)
+        return self.shared_catalog_controller._load_bundled_catalog()
 
     def _combine_shared_catalogs(self):
-        combined = []
-        seen = set()
-        for name, content in (
-            self.bundled_shared_catalog + self.online_shared_catalog
-        ):
-            clean_content = self.bot.sanitize_song(content).strip()
-            fingerprint = clean_content.casefold()
-            if not clean_content or fingerprint in seen:
-                continue
-            seen.add(fingerprint)
-            combined.append((str(name).strip() or "Song", clean_content))
-        self.shared_catalog = combined
-        self.refresh_shared_catalog()
+        return self.shared_catalog_controller._combine_shared_catalogs()
 
     def _on_playlist_tab_changed(self, index):
-        if index == 1 and not self._online_catalog_loaded:
-            self.refresh_online_shared_catalog()
+        return self.shared_catalog_controller._on_playlist_tab_changed(index)
 
     def refresh_online_shared_catalog(self):
-        if self._shared_catalog_thread is not None:
-            if self._shared_catalog_thread.isRunning():
-                return
-
-        self.refresh_shared_btn.setEnabled(False)
-        self.shared_catalog_info.setText(tr('playlist.online_loading'))
-        thread = QtCore.QThread(self)
-        worker = _SharedCatalogWorker()
-        worker.moveToThread(thread)
-        thread.started.connect(worker.run)
-        worker.completed.connect(self._on_online_catalog_loaded)
-        worker.completed.connect(thread.quit)
-        worker.completed.connect(worker.deleteLater)
-        thread.finished.connect(thread.deleteLater)
-        thread.finished.connect(
-            lambda: setattr(self, "_shared_catalog_thread", None)
-        )
-        self._shared_catalog_thread = thread
-        self._shared_catalog_worker = worker
-        thread.start()
+        return self.shared_catalog_controller.refresh_online_shared_catalog()
 
     def _on_online_catalog_loaded(self, songs, error):
-        if not error:
-            self.online_shared_catalog = [
-                (str(name).strip() or "Song", self.bot.sanitize_song(content))
-                for name, content in songs
-                if isinstance(content, str) and content.strip()
-            ]
-        self._online_catalog_loaded = not bool(error)
-        self._combine_shared_catalogs()
-        self.refresh_shared_btn.setEnabled(True)
-        if error:
-            logger.warning("Could not refresh the community catalogue: %s", error)
-            self.shared_catalog_info.setText(
-                tr('playlist.online_failed', error=str(error)[:180])
-            )
-        # refresh_shared_catalog() already displays the loaded count or an
-        # explicit empty-catalogue message after _combine_shared_catalogs().
+        return self.shared_catalog_controller._on_online_catalog_loaded(songs, error)
 
     def refresh_shared_catalog(self):
-        if not hasattr(self, "shared_song_list"):
-            return
-
-        search_text = self.shared_search_input.text().strip().casefold()
-        self.shared_song_list.blockSignals(True)
-        self.shared_song_list.clear()
-        visible = 0
-
-        for name, content in self.shared_catalog:
-            if search_text and (
-                search_text not in name.casefold()
-                and search_text not in content.casefold()
-            ):
-                continue
-            item = QtWidgets.QListWidgetItem(name)
-            item.setData(QtCore.Qt.ItemDataRole.UserRole, content)
-            self.shared_song_list.addItem(item)
-            visible += 1
-
-        self.shared_song_list.blockSignals(False)
-        if self._online_catalog_loaded and not self.shared_catalog:
-            self.shared_catalog_info.setText(tr('playlist.online_empty'))
-        else:
-            self.shared_catalog_info.setText(
-                tr('playlist.shared_count', total=len(self.shared_catalog), shown=visible)
-            )
+        return self.shared_catalog_controller.refresh_shared_catalog()
 
     def open_shared_catalog(self):
-        if not HAS_WEBENGINE:
-            QtWidgets.QMessageBox.information(
-                self,
-                tr("playlist.shared_tab"),
-                tr("vp_browser.lite_notice"),
-            )
-            QtGui.QDesktopServices.openUrl(QtCore.QUrl(VP_SHEETS_URL))
-            return
-        dialog = VPSheetsBrowserDialog(
-            search_query=self.shared_search_input.text(),
-            search_field=self.shared_search_type.currentData() or "title",
-            parent=self,
-            translate=tr,
-            app_data_dir=APP_DATA_DIR,
-        )
-        dialog.song_added.connect(self._add_song_to_local)
-        dialog.exec()
-    
+        return self.shared_catalog_controller.open_shared_catalog()
+
     def _add_song_to_local(self, raw_name, raw_content):
-        try:
-            original_name = str(raw_name or "")
-            clean_name = normalize_vp_sheet_title(original_name)
-            raw_content = normalize_vp_sheet_notes(
-                str(raw_content or ""), title=original_name
-            )
-            raw_name = clean_name or raw_name
-        except Exception as exc:
-            logger.warning("VP Sheets import normalization skipped: %s", exc)
-        previous_playlist = list(self.bot.playlist)
-        result = self.playlist_service.add_song(
-            self.bot.playlist,
-            str(raw_name or ""),
-            str(raw_content or ""),
-            reject_duplicate_content=True,
-        )
-        if result.reason == "empty":
-            QtWidgets.QMessageBox.warning(
-                self, tr('ui.error'), tr('recording.empty')
-            )
-            return False
-        if result.reason == "duplicate":
-            QtWidgets.QMessageBox.information(
-                self,
-                tr('ui.info'),
-                tr('playlist.already_local'),
-            )
-            return False
-
-        self.bot.playlist = list(result.songs)
-        name = result.name
-        sanitized = result.content
-        was_empty = result.was_empty
-        if was_empty:
-            self.bot.song_index = 0
-            self.bot.song_name = name
-            self.bot.song = sanitized
-            self.bot.note_index = 0
-            self.bot.frozen_note_index = 0
-            self.bot.progress = 0
-            self.bot._reset_ctrl_state()
-            self.bot._apply_song_profile()
-
-        if not self._save_playlist_silent():
-            self.bot.playlist = previous_playlist
-            if was_empty:
-                self.bot.song_index = 0
-                self.bot.song_name = ""
-                self.bot.song = ""
-            QtWidgets.QMessageBox.warning(
-                self, tr('ui.error'), tr('playlist.save_failed')
-            )
-            return False
-
-        self.local_search_input.clear()
-        self._local_playlist_search_timer.stop()
-        self.refresh_list()
-        self.playlist_tabs.setCurrentIndex(0)
-        # Importing a sheet should select it immediately so Play always targets
-        # the song the user has just added, not the previously selected track.
-        self.song_list.setCurrentRow(len(self.bot.playlist) - 1)
-        self.refresh()
-        self.status_label.setText(tr('playlist.added_to_local', name=name))
-        return True
+        return self.shared_catalog_controller._add_song_to_local(raw_name, raw_content)
 
     def publish_selected_song(self):
-        row = self.song_list.currentRow()
-        if row < 0 or row >= len(self.bot.playlist):
-            QtWidgets.QMessageBox.information(
-                self, tr('ui.info'), tr('songs.select_first')
-            )
-            return
-
-        name, content = self.bot.playlist[row]
-        try:
-            url = build_catalog_submission_url(name, content)
-        except ValueError:
-            QtWidgets.QMessageBox.warning(
-                self, tr('ui.error'), tr('playlist.publish_too_large')
-            )
-            return
-
-        answer = QtWidgets.QMessageBox.question(
-            self,
-            tr('playlist.publish_tooltip'),
-            tr('playlist.publish_confirm', name=name),
-            QtWidgets.QMessageBox.StandardButton.Yes
-            | QtWidgets.QMessageBox.StandardButton.No,
-            QtWidgets.QMessageBox.StandardButton.No,
-        )
-        if answer != QtWidgets.QMessageBox.StandardButton.Yes:
-            return
-
-        opened = QtGui.QDesktopServices.openUrl(QtCore.QUrl(url))
-        if opened:
-            self.status_label.setText(tr('playlist.publish_started'))
-            QtWidgets.QMessageBox.information(
-                self, tr('ui.done'), tr('playlist.publish_started')
-            )
-        else:
-            QtWidgets.QApplication.clipboard().setText(url)
-            QtWidgets.QMessageBox.information(
-                self,
-                tr('ui.info'),
-                tr('playlist.publish_started') + "\nURL copied to clipboard.",
-            )
+        return self.shared_catalog_controller.publish_selected_song()
 
     def add_shared_selected_to_local(self):
-        item = self.shared_song_list.currentItem()
-        if item is None:
-            QtWidgets.QMessageBox.information(
-                self, tr('ui.info'), tr('playlist.select_shared_song')
-            )
-            return
-
-        self._add_song_to_local(
-            item.text(),
-            item.data(QtCore.Qt.ItemDataRole.UserRole) or "",
-        )
+        return self.shared_catalog_controller.add_shared_selected_to_local()
 
     def import_shared_song_from_clipboard(self):
-        content = QtWidgets.QApplication.clipboard().text().strip()
-        if not content:
-            QtWidgets.QMessageBox.information(
-                self, tr('ui.info'), tr('playlist.clipboard_empty')
-            )
-            return
-
-        name = normalize_vp_sheet_title(
-            self.shared_song_name_input.text().strip()
-        )
-        if not name:
-            name, ok = QtWidgets.QInputDialog.getText(
-                self,
-                tr('songs.name_title'),
-                tr('songs.name_label'),
-                text=f"VP Sheets {len(self.bot.playlist) + 1}",
-            )
-            if not ok:
-                return
-
-        try:
-            name = normalize_vp_sheet_title(name) or name
-            content = normalize_vp_sheet_notes(content, title=name)
-        except Exception as exc:
-            logger.warning("VP Sheets clipboard normalization skipped: %s", exc)
-
-        if self._add_song_to_local(name, content):
-            self.shared_song_name_input.clear()
+        return self.shared_catalog_controller.import_shared_song_from_clipboard()
 
     def load_playlist(self):
         try:
