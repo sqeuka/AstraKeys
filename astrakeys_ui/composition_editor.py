@@ -266,14 +266,15 @@ class CompositionEditorWidget(QtWidgets.QWidget):
         root.setContentsMargins(10, 8, 10, 10)
         root.setSpacing(8)
 
-        heading = QtWidgets.QLabel(self._tr("composer.title"))
-        heading.setObjectName("section_label")
-        root.addWidget(heading)
+        self.heading_label = QtWidgets.QLabel(self._tr("composer.title"))
+        self.heading_label.setObjectName("section_label")
+        root.addWidget(self.heading_label)
 
         header = QtWidgets.QHBoxLayout()
         self.name_edit = QtWidgets.QLineEdit()
         self.name_edit.setPlaceholderText(self._tr("composer.name_placeholder"))
         self.name_edit.setText(self._tr("composer.default_name"))
+        self._default_name = self.name_edit.text()
         header.addWidget(self.name_edit, 1)
         header.addWidget(QtWidgets.QLabel(self._tr("composer.tempo")))
         self.bpm_spin = QtWidgets.QSpinBox()
@@ -301,15 +302,15 @@ class CompositionEditorWidget(QtWidgets.QWidget):
         self.keyboard.key_clicked.connect(self._add_from_keyboard)
         root.addWidget(self.keyboard_scroll)
 
-        hint = QtWidgets.QLabel(self._tr("composer.keyboard_hint"))
-        hint.setObjectName("status_normal")
-        hint.setWordWrap(True)
-        root.addWidget(hint)
+        self.keyboard_hint = QtWidgets.QLabel(self._tr("composer.keyboard_hint"))
+        self.keyboard_hint.setObjectName("status_normal")
+        self.keyboard_hint.setWordWrap(True)
+        root.addWidget(self.keyboard_hint)
 
         roll_header = QtWidgets.QHBoxLayout()
-        roll_title = QtWidgets.QLabel(self._tr("composer.roll_title"))
-        roll_title.setObjectName("section_label")
-        roll_header.addWidget(roll_title)
+        self.roll_title = QtWidgets.QLabel(self._tr("composer.roll_title"))
+        self.roll_title.setObjectName("section_label")
+        roll_header.addWidget(self.roll_title)
         self.playhead_label = QtWidgets.QLabel(self._tr("composer.step", step=1))
         self.playhead_label.setObjectName("status_normal")
         roll_header.addStretch(1)
@@ -415,6 +416,21 @@ class CompositionEditorWidget(QtWidgets.QWidget):
             0 <= self.selected_index < len(self.notes)
         )
         self.clear_btn.setEnabled(bool(self.notes))
+
+    def retranslate(self):
+        current_default = self.name_edit.text() == self._default_name
+        self.heading_label.setText(self._tr("composer.title"))
+        self.name_edit.setPlaceholderText(self._tr("composer.name_placeholder"))
+        if current_default:
+            self.name_edit.setText(self._tr("composer.default_name"))
+        self._default_name = self._tr("composer.default_name")
+        self.keyboard_hint.setText(self._tr("composer.keyboard_hint"))
+        self.roll_title.setText(self._tr("composer.roll_title"))
+        self.undo_btn.setText(self._tr("composer.undo"))
+        self.delete_btn.setText(self._tr("composer.delete_note"))
+        self.clear_btn.setText(self._tr("composer.clear"))
+        self.create_btn.setText(self._tr("composer.add_to_playlist"))
+        self._render()
 
     def create_song(self):
         name = self.name_edit.text().strip() or self._tr("composer.default_name")
