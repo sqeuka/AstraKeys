@@ -1,6 +1,9 @@
 def test_playlist_controller_uses_injected_backup_and_playlist_store():
     from types import SimpleNamespace
 
+from PyQt6 import QtWidgets
+from astrakeys_ui.playlist_controller import PlaylistController
+
     from astrakeys_ui.playlist_controller import PlaylistController
 
     class FakePlaylistStore:
@@ -346,9 +349,6 @@ def test_remove_song_keeps_playback_untouched_when_playlist_save_fails(monkeypat
 
 
 def test_bulk_import_deduplicates_case_and_whitespace_variants(monkeypatch):
-    from PyQt6 import QtWidgets
-    from astrakeys_ui.playlist_controller import PlaylistController
-
     monkeypatch.setattr(QtWidgets.QMessageBox, "information", lambda *_args: None)
     host = _bulk_controller_host([("Existing", "q  w e")])
     controller = PlaylistController(

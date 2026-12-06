@@ -216,7 +216,6 @@ class SharedCatalogController(QtCore.QObject):
         except (TypeError, ValueError, UnicodeError) as exc:
             logger.warning("VP Sheets import normalization skipped: %s", exc)
 
-        previous_playlist = list(host.bot.playlist)
         result = host.playlist_service.add_song(
             host.bot.playlist,
             str(raw_name or ""),
