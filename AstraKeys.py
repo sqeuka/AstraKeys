@@ -4561,21 +4561,21 @@ class BotGUI(QtWidgets.QWidget):
             tr("playlist.bulk_added", count=len(additions))
         )
 
-    def add_song(self, *args, **kwargs):
+    def add_song(self):
         """Compatibility delegate to the dedicated playlist controller."""
-        return self.playlist_controller.add_song(*args, **kwargs)
-    def remove_song(self, *args, **kwargs):
+        return self.playlist_controller.add_song()
+    def remove_song(self):
         """Compatibility delegate to the dedicated playlist controller."""
-        return self.playlist_controller.remove_song(*args, **kwargs)
-    def rename_song(self, *args, **kwargs):
+        return self.playlist_controller.remove_song()
+    def rename_song(self):
         """Compatibility delegate to the dedicated playlist controller."""
-        return self.playlist_controller.rename_song(*args, **kwargs)
-    def _save_playlist_silent(self, *args, **kwargs):
+        return self.playlist_controller.rename_song()
+    def _save_playlist_silent(self):
         """Compatibility delegate to the dedicated playlist controller."""
-        return self.playlist_controller._save_playlist_silent(*args, **kwargs)
-    def save_playlist(self, *args, **kwargs):
+        return self.playlist_controller._save_playlist_silent()
+    def save_playlist(self):
         """Compatibility delegate to the dedicated playlist controller."""
-        return self.playlist_controller.save_playlist(*args, **kwargs)
+        return self.playlist_controller.save_playlist()
     def _load_bundled_catalog(self):
         """Load release-bundled songs without mixing them into the local playlist."""
         self.bundled_shared_catalog = []
@@ -4883,21 +4883,21 @@ class BotGUI(QtWidgets.QWidget):
     def _queue_local_playlist_filter(self, *_args):
         self._local_playlist_search_timer.start()
 
-    def _apply_local_playlist_filter(self, *args, **kwargs):
+    def _apply_local_playlist_filter(self):
         """Compatibility delegate to the dedicated playlist controller."""
-        return self.playlist_controller._apply_local_playlist_filter(*args, **kwargs)
-    def refresh_list(self, *args, **kwargs):
+        return self.playlist_controller._apply_local_playlist_filter()
+    def refresh_list(self):
         """Compatibility delegate to the dedicated playlist controller."""
-        return self.playlist_controller.refresh_list(*args, **kwargs)
-    def _on_song_selected(self, *args, **kwargs):
+        return self.playlist_controller.refresh_list()
+    def _on_song_selected(self, row):
         """Compatibility delegate to the dedicated playlist controller."""
-        return self.playlist_controller._on_song_selected(*args, **kwargs)
-    def handle_rows_moved(self, *args, **kwargs):
+        return self.playlist_controller._on_song_selected(row)
+    def handle_rows_moved(self, *args):
         """Compatibility delegate to the dedicated playlist controller."""
-        return self.playlist_controller.handle_rows_moved(*args, **kwargs)
-    def _rebuild_playlist_from_list(self, *args, **kwargs):
+        return self.playlist_controller.handle_rows_moved(*args)
+    def _rebuild_playlist_from_list(self):
         """Compatibility delegate to the dedicated playlist controller."""
-        return self.playlist_controller._rebuild_playlist_from_list(*args, **kwargs)
+        return self.playlist_controller._rebuild_playlist_from_list()
     def refresh(self):
         song_is_timed = bool(self.bot.song) and self.bot.song.startswith(TIMED_MARKER)
         if self.bot.is_recording: st = tr('status.recording')
