@@ -181,3 +181,45 @@ def test_importing_shared_catalog_controller_does_not_load_application_compositi
         "assert 'AstraKeys' not in sys.modules"
     )
     subprocess.run([sys.executable, "-c", script], check=True)
+
+
+def test_importing_first_vp_song_resets_playback_start_index():
+    host, controller = _controller()
+    bot = SimpleNamespace(
+        playlist=[],
+        sanitize_song=lambda value: str(value or ""),
+        song_index=0,
+        song_name="",
+        song="",
+        note_index=18,
+        frozen_note_index=18,
+        playback_start_index=18,
+        progress=0.8,
+        _reset_ctrl_state=lambda: None,
+        _apply_song_profile=lambda: None,
+    )
+    host.bot = bot
+    host.playlist_service = SimpleNamespace(
+        add_song=lambda *_args, **_kwargs: SimpleNamespace(
+            reason=None,
+            songs=[("Imported", "q w e")],
+            name="Imported",
+            content="q w e",
+            was_empty=True,
+        )
+    )
+    host.playlist_controller = SimpleNamespace(
+        _commit_playlist=lambda songs: setattr(bot, "playlist", list(songs)) or True
+    )
+    host.local_search_input = SimpleNamespace(clear=lambda: None)
+    host._local_playlist_search_timer = SimpleNamespace(stop=lambda: None)
+    host.refresh_list = lambda: None
+    host.playlist_tabs = SimpleNamespace(setCurrentIndex=lambda _index: None)
+    host.song_list = SimpleNamespace(setCurrentRow=lambda _row: None)
+    host.refresh = lambda: None
+    host.status_label = SimpleNamespace(setText=lambda _text: None)
+
+    assert controller._add_song_to_local("Imported", "q w e") is True
+    assert bot.song == "q w e"
+    assert bot.playback_start_index == 0
+    assert bot.note_index == 0

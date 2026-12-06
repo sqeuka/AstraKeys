@@ -128,7 +128,8 @@ class PlaylistController(QtCore.QObject):
             if isinstance(content, str) and content.strip()
         ]
         existing_contents = {
-            content.strip() for _name, content in valid_playlist
+            " ".join(content.split()).casefold()
+            for _name, content in valid_playlist
         }
         existing_names = {
             str(name).casefold() for name, _content in valid_playlist
@@ -137,10 +138,19 @@ class PlaylistController(QtCore.QObject):
         additions = []
         skipped = 0
 
-        for raw_name, raw_content in songs:
-            sanitized = host.bot.sanitize_song(raw_content)
+        for record in songs or ():
+            if not isinstance(record, (tuple, list)) or len(record) != 2:
+                skipped += 1
+                continue
+            raw_name, raw_content = record
+            try:
+                sanitized = host.bot.sanitize_song(raw_content)
+            except (TypeError, ValueError, UnicodeError):
+                skipped += 1
+                continue
             content = str(sanitized or "").strip()
-            if not content or content in existing_contents:
+            fingerprint = " ".join(content.split()).casefold()
+            if not fingerprint or fingerprint in existing_contents:
                 skipped += 1
                 continue
 
@@ -153,7 +163,7 @@ class PlaylistController(QtCore.QObject):
                 next_name_suffixes,
             )
             additions.append((name, sanitized))
-            existing_contents.add(content)
+            existing_contents.add(fingerprint)
 
         errors = list(errors or [])
         if additions:
@@ -192,7 +202,7 @@ class PlaylistController(QtCore.QObject):
             errors=len(errors),
         )
         if errors:
-            details = "\\n".join(str(error) for error in errors[:8])
+            details = "\n".join(str(error) for error in errors[:8])
             summary += self.translate(
                 "playlist.bulk_first_errors",
                 details=details,

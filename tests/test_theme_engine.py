@@ -131,3 +131,58 @@ def test_theme_engine_imports_without_qt_or_application_composition():
         "assert 'PyQt6' not in sys.modules"
     )
     subprocess.run([sys.executable, "-c", script], check=True)
+
+
+def test_custom_theme_registration_cannot_overwrite_builtin_palettes():
+    original = dict(THEMES["gold"])
+    replacement = _mk_theme(
+        "gold", "theme.gold", True,
+        "#000000", "#111111", "#222222", "#333333", "#444444",
+        "#ffffff", "#bbbbbb", "#888888",
+        "#ff00ff", "#ff55ff", "#cc00cc", "#000000", "#555555",
+    )
+    with pytest.raises(ValueError, match="built-in"):
+        register_theme(replacement)
+    assert THEMES["gold"] == original
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("accent", "not-a-color"),
+        ("bg", "#12"),
+        ("overlay_bg", "rgba(1,2,3,2)"),
+        ("border", "rgb(0,nan,20)"),
+    ],
+)
+def test_custom_theme_registration_rejects_malformed_colors(field, value):
+    theme = _mk_theme(
+        "test-invalid", "theme.test_invalid", True,
+        "#0a0a0a", "#0f0f0f", "#151515", "#1c1c1c", "#181818",
+        "#f5f3f1", "#8a8a8a", "#5a5a5a",
+        "#d4af37", "#ffd86a", "#b8942a", "#0a0a0a", "#262626",
+    )
+    theme[field] = value
+    with pytest.raises(ValueError, match="valid hex, rgb or rgba"):
+        register_theme(theme)
+
+
+def test_custom_theme_registration_accepts_updates_to_user_palette_but_not_invalid_keys():
+    previous = THEMES.get("custom")
+    theme = _mk_theme(
+        "custom", "theme_custom.title", True,
+        "#0a0a0a", "#0f0f0f", "#151515", "#1c1c1c", "#181818",
+        "#f5f3f1", "#8a8a8a", "#5a5a5a",
+        "#d4af37", "#ffd86a", "#b8942a", "#0a0a0a", "#262626",
+    )
+    try:
+        registered = register_theme(theme)
+        updated = dict(registered, accent="#00ff00")
+        assert register_theme(updated)["accent"] == "#00ff00"
+        with pytest.raises(ValueError, match="lowercase identifier"):
+            register_theme(dict(updated, key="Bad Key"))
+    finally:
+        if previous is None:
+            THEMES.pop("custom", None)
+        else:
+            THEMES["custom"] = previous

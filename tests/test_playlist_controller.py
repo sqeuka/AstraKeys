@@ -343,3 +343,42 @@ def test_remove_song_keeps_playback_untouched_when_playlist_save_fails(monkeypat
     assert bot.is_playback is True
     assert bot.playing is True
     assert calls == {"stop": 0, "release": 0, "refresh": 1, "warning": 1}
+
+
+def test_bulk_import_deduplicates_case_and_whitespace_variants(monkeypatch):
+    from PyQt6 import QtWidgets
+    from astrakeys_ui.playlist_controller import PlaylistController
+
+    monkeypatch.setattr(QtWidgets.QMessageBox, "information", lambda *_args: None)
+    host = _bulk_controller_host([("Existing", "q  w e")])
+    controller = PlaylistController(
+        host,
+        translate=lambda key, **values: key.format(**values) if values else key,
+        backup_playlist=lambda: None,
+        save_draft=lambda _value: None,
+        playlist_file="playlist.json",
+    )
+    assert controller._finish_bulk_import(
+        [("Duplicate", "Q W   E"), ("New", "r t y")], []
+    )
+    assert [content for _name, content in host.bot.playlist] == ["q  w e", "r t y"]
+
+
+def test_bulk_import_summary_translation_contains_real_line_breaks():
+    from astrakeys_ui.translations import LANGUAGES
+
+    for language in ("ru", "en"):
+        summary = LANGUAGES[language]["playlist.bulk_summary"].format(
+            added=1, skipped=2, errors=3
+        )
+        first_errors = LANGUAGES[language]["playlist.bulk_first_errors"].format(
+            details="broken.mid"
+        )
+        assert summary.splitlines() == [
+            "Добавлено: 1" if language == "ru" else "Added: 1",
+            "Пропущено: 2" if language == "ru" else "Skipped: 2",
+            "Ошибок файлов: 3" if language == "ru" else "File errors: 3",
+        ]
+        assert first_errors.startswith("\n\n")
+        assert "broken.mid" in first_errors
+        assert "\\n" not in summary

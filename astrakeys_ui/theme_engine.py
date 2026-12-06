@@ -97,6 +97,8 @@ THEMES = {
         "#d0d0d0", "#ffffff", "#a8a8a8", "#0a0a0a", "#282828"),
 }
 
+_BUILTIN_THEME_KEYS = frozenset(THEMES)
+
 _current_theme_key = "gold"
 
 
@@ -114,14 +116,51 @@ def set_current_theme_key(theme_key):
     return _current_theme_key
 
 
+def _is_valid_theme_color(value):
+    """Accept only the hex/rgb/rgba color syntax used by AstraKeys palettes."""
+    if not isinstance(value, str):
+        return False
+    normalized = value.strip()
+    if re.fullmatch(r"#[0-9a-fA-F]{3}(?:[0-9a-fA-F]{3})?", normalized):
+        return True
+    match = re.fullmatch(
+        r"(rgba?)\(\s*([^)]*)\s*\)",
+        normalized,
+        re.IGNORECASE,
+    )
+    if match is None:
+        return False
+    parts = [part.strip() for part in match.group(2).split(",")]
+    expected = 4 if match.group(1).lower() == "rgba" else 3
+    if len(parts) != expected:
+        return False
+    try:
+        channels = [float(part) for part in parts[:3]]
+        if not all(math.isfinite(channel) and 0 <= channel <= 255 for channel in channels):
+            return False
+        if expected == 4:
+            alpha = float(parts[3])
+            return math.isfinite(alpha) and 0 <= alpha <= 1
+    except (TypeError, ValueError, OverflowError):
+        return False
+    return True
+
+
 def register_theme(theme):
     """Validate and register a complete custom palette."""
     if not isinstance(theme, Mapping):
         raise TypeError("theme must be a mapping")
     candidate = dict(theme)
     theme_key = candidate.get("key")
-    if not isinstance(theme_key, str) or not theme_key.strip():
-        raise ValueError("theme must define a non-empty key")
+    if (
+        not isinstance(theme_key, str)
+        or not re.fullmatch(r"[a-z][a-z0-9_-]{0,47}", theme_key)
+    ):
+        raise ValueError("theme key must be a lowercase identifier of at most 48 characters")
+    if theme_key in _BUILTIN_THEME_KEYS:
+        raise ValueError(f"cannot replace built-in AstraKeys theme: {theme_key}")
+    if not isinstance(candidate.get("name_key"), str) or not candidate["name_key"].strip():
+        raise ValueError("theme must define a non-empty name_key")
     missing = _REQUIRED_THEME_FIELDS.difference(candidate)
     if missing:
         names = ", ".join(sorted(missing))
@@ -129,8 +168,10 @@ def register_theme(theme):
     if not isinstance(candidate["is_dark"], bool):
         raise TypeError("theme is_dark must be a boolean")
     for field in _THEME_COLOR_FIELDS:
-        if not isinstance(candidate[field], str) or not candidate[field].strip():
-            raise ValueError(f"theme color {field!r} must be a non-empty string")
+        if not _is_valid_theme_color(candidate[field]):
+            raise ValueError(
+                f"theme color {field!r} must be a valid hex, rgb or rgba color"
+            )
     THEMES[theme_key] = candidate
     return candidate
 

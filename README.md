@@ -76,6 +76,9 @@
 
 ### 🚧 Unreleased
 
+- Normalize bulk-import deduplication across letter case and whitespace; display result summaries and file errors with real line breaks.
+- Harden user palette registration: reject malformed color values and prevent custom themes from overwriting built-in palettes.
+- Initialize the playback start cursor when a VP Sheets song becomes the first local playlist entry, and reuse the atomic playlist commit path.
 - Add rhythm scoring to the trainer and a Piano Roll composition editor with standard MIDI export and direct playlist insertion.
 - Fix trainer rhythm scoring so the first correct note establishes a timing baseline instead of being counted as an automatic perfect hit.
 - Show practice accuracy as undefined until the learner makes an attempt.
