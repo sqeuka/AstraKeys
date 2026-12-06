@@ -1,0 +1,51 @@
+"""Composition serialization helpers for the visual piano-roll editor."""
+
+from __future__ import annotations
+
+import math
+from collections.abc import Iterable, Mapping
+from typing import Any
+
+from .notes import TIMED_MARKER, is_valid_key
+
+
+def serialize_composition(
+    notes: Iterable[Mapping[str, Any]],
+    *,
+    bpm: int,
+) -> str:
+    """Serialize editor note blocks into AstraKeys' timed press/release format."""
+    tempo = int(bpm)
+    if not 20 <= tempo <= 400:
+        raise ValueError("bpm must be between 20 and 400")
+    beat_ms = 60_000.0 / tempo
+    events: list[tuple[float, int, str]] = []
+
+    for note in notes:
+        key = note.get("key")
+        if not is_valid_key(key):
+            raise ValueError(f"unsupported piano key: {key!r}")
+        try:
+            start = float(note.get("start", 0))
+            duration = float(note.get("duration", 1))
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise ValueError("note timing must be numeric") from exc
+        if not math.isfinite(start) or not math.isfinite(duration):
+            raise ValueError("note timing must be finite")
+        if start < 0 or duration <= 0 or start > 100_000:
+            raise ValueError("note timing is outside the supported range")
+
+        press_ms = round(start * beat_ms, 1)
+        release_ms = round((start + duration) * beat_ms, 1)
+        events.append((press_ms, 0, key))
+        events.append((release_ms, 1, key))
+
+    events.sort(key=lambda event: (event[0], event[1], event[2]))
+    if not events:
+        return ""
+
+    tokens = [
+        f"{key} {{{time_ms:g}ms {'press' if action == 0 else 'release'}}}"
+        for time_ms, action, key in events
+    ]
+    return TIMED_MARKER + " ".join(tokens)
