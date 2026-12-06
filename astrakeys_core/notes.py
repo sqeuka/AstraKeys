@@ -5,6 +5,7 @@ dependencies so the parser and note mapping can be tested independently.
 """
 
 import re
+from dataclasses import dataclass
 
 ROBLOX_KEYS = ("1234567890qwertyuiopasdfghjklzxcvbnm"
                 "QWERTYUIOPASDFGHJKLZXCVBNM!@#$%^&*()_-+{}:;\"'<>,.?/|\\~")
@@ -353,6 +354,91 @@ def key_to_midi(key):
 
 def is_valid_key(key):
     return bool(key and isinstance(key, str) and len(key) == 1 and key in ROBLOX_KEYS)
+
+
+@dataclass(frozen=True)
+class ParsedPlaybackChord:
+    """Immutable result of parsing one text-song note/chord token."""
+
+    chord: tuple[str, ...]
+    no_ctrl: tuple[str, ...]
+    with_ctrl: tuple[str, ...]
+    next_index: int
+    ctrl_pending: bool
+
+
+def parse_playback_chord(
+    song: str,
+    index: int,
+    *,
+    ctrl_pending: bool = False,
+) -> ParsedPlaybackChord:
+    """Parse one note/chord token while preserving the legacy Ctrl-marker rules.
+
+    A tilde before a single note applies Ctrl to that note. Inside a chord it
+    applies Ctrl only to the next valid note. A pending tilde before a complete
+    chord applies Ctrl to every note in that chord.
+    """
+    if index < 0 or index >= len(song):
+        return ParsedPlaybackChord((), (), (), index, ctrl_pending)
+
+    char = song[index]
+    no_ctrl: list[str] = []
+    with_ctrl: list[str] = []
+
+    if char == "[":
+        end = song.find("]", index)
+        if end == -1:
+            # Keep the pending marker unchanged for an incomplete chord, just
+            # like the original playback loop did.
+            chord = [char]
+            no_ctrl = list(chord)
+            next_index = index + 1
+        else:
+            raw_chord = "".join(song[index + 1:end].split())
+            was_pending = ctrl_pending
+            ctrl_pending = False
+            if was_pending:
+                with_ctrl = [
+                    note
+                    for note in raw_chord
+                    if note != "~" and is_valid_key(note)
+                ]
+            else:
+                pending = False
+                for note in raw_chord:
+                    if note == "~":
+                        pending = True
+                        continue
+                    if not is_valid_key(note):
+                        continue
+                    if pending:
+                        with_ctrl.append(note)
+                        pending = False
+                    else:
+                        no_ctrl.append(note)
+            chord = no_ctrl + with_ctrl
+            next_index = end + 1
+    else:
+        was_pending = ctrl_pending
+        ctrl_pending = False
+        if is_valid_key(char):
+            chord = [char]
+            if was_pending:
+                with_ctrl = [char]
+            else:
+                no_ctrl = [char]
+        else:
+            chord = []
+        next_index = index + 1
+
+    return ParsedPlaybackChord(
+        tuple(chord),
+        tuple(no_ctrl),
+        tuple(with_ctrl),
+        next_index,
+        ctrl_pending,
+    )
 
 def analyze_song_range(song):
     if not song:

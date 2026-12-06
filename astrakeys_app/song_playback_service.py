@@ -15,8 +15,8 @@ from astrakeys_core.notes import (
     TIMED_MARKER,
     TRANSPOSE_END,
     TRANSPOSE_START,
-    is_valid_key,
     next_note_position,
+    parse_playback_chord,
     previous_note_position,
 )
 from astrakeys_core.playback import no_pedal_timing
@@ -189,48 +189,16 @@ class SongPlaybackService:
                 if not (host.hold_star or host.auto_play_no_pedal):
                     time.sleep(0.005)
                     continue
-                # ── Разбор ноты/аккорда + `~`-маркеров внутри ──
-                no_ctrl = []
-                with_ctrl = []
-                if char == '[':
-                    end = host.song.find(']', host.note_index)
-                    if end == -1:
-                        chord, next_idx = [char], host.note_index + 1
-                        no_ctrl = list(chord)
-                    else:
-                        raw_chord = ''.join(host.song[host.note_index + 1:end].split())
-                        was_pending = host._ctrl_pending
-                        host._ctrl_pending = False
-                        if was_pending:
-                            # ~ перед [, нетипичный случай — весь аккорд с Ctrl
-                            with_ctrl = [c for c in raw_chord
-                                            if c != '~' and is_valid_key(c)]
-                        else:
-                            pending = False
-                            for ch in raw_chord:
-                                if ch == '~':
-                                    pending = True
-                                    continue
-                                if not is_valid_key(ch):
-                                    continue
-                                if pending:
-                                    with_ctrl.append(ch)
-                                    pending = False
-                                else:
-                                    no_ctrl.append(ch)
-                        chord = no_ctrl + with_ctrl
-                        next_idx = end + 1
-                else:
-                    was_pending = host._ctrl_pending
-                    host._ctrl_pending = False
-                    if not is_valid_key(char):
-                        chord, next_idx = [], host.note_index + 1
-                    else:
-                        chord, next_idx = [char], host.note_index + 1
-                        if was_pending:
-                            with_ctrl = [char]
-                        else:
-                            no_ctrl = [char]
+                parsed_chord = parse_playback_chord(
+                    host.song,
+                    host.note_index,
+                    ctrl_pending=host._ctrl_pending,
+                )
+                host._ctrl_pending = parsed_chord.ctrl_pending
+                chord = list(parsed_chord.chord)
+                no_ctrl = list(parsed_chord.no_ctrl)
+                with_ctrl = list(parsed_chord.with_ctrl)
+                next_idx = parsed_chord.next_index
 
                 if not chord:
                     host.note_index = next_idx
