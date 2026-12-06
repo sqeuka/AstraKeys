@@ -112,12 +112,17 @@ class SharedCatalogController(QtCore.QObject):
         worker.completed.connect(thread.quit)
         worker.completed.connect(worker.deleteLater)
         thread.finished.connect(thread.deleteLater)
-        thread.finished.connect(
-            lambda: setattr(host, "_shared_catalog_thread", None)
-        )
+        thread.finished.connect(self._on_catalog_thread_finished)
         host._shared_catalog_thread = thread
         host._shared_catalog_worker = worker
         thread.start()
+
+    @QtCore.pyqtSlot()
+    def _on_catalog_thread_finished(self):
+        """Release worker/thread wrappers after the background job exits."""
+        host = self.host
+        host._shared_catalog_thread = None
+        host._shared_catalog_worker = None
 
     @QtCore.pyqtSlot(object, object)
     def _on_online_catalog_loaded(self, songs, error):

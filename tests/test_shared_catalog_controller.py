@@ -153,3 +153,25 @@ def test_catalog_controller_is_affine_to_its_host_gui_thread():
     assert controller.parent() is host
     assert controller.thread() == application.thread()
     host.close()
+
+def test_catalog_controller_releases_thread_and_worker_references_after_finish():
+    host, controller = _controller()
+    host._shared_catalog_thread = object()
+    host._shared_catalog_worker = object()
+
+    controller._on_catalog_thread_finished()
+
+    assert host._shared_catalog_thread is None
+    assert host._shared_catalog_worker is None
+
+
+def test_importing_shared_catalog_controller_does_not_load_application_composition_root():
+    import subprocess
+    import sys
+
+    script = (
+        "import sys; "
+        "import astrakeys_ui.shared_catalog_controller; "
+        "assert 'AstraKeys' not in sys.modules"
+    )
+    subprocess.run([sys.executable, "-c", script], check=True)

@@ -283,3 +283,57 @@ def test_playlist_controller_add_does_not_change_playlist_when_save_fails(monkey
     assert host.bot.playlist == original
     assert host.refresh_count == 1
     assert len(warnings) == 1
+
+def test_remove_song_keeps_playback_untouched_when_playlist_save_fails(monkeypatch):
+    from types import SimpleNamespace
+
+    from PyQt6 import QtWidgets
+    from astrakeys_ui.playlist_controller import PlaylistController
+
+    original = [("Current", "q w e"), ("Next", "r t y")]
+    calls = {"stop": 0, "release": 0, "refresh": 0, "warning": 0}
+    bot = SimpleNamespace(
+        playlist=list(original),
+        song_index=0,
+        is_playback=True,
+        playing=True,
+        stop_playback=lambda: calls.__setitem__("stop", calls["stop"] + 1),
+        release_all=lambda: calls.__setitem__("release", calls["release"] + 1),
+    )
+    host = SimpleNamespace(
+        bot=bot,
+        song_list=SimpleNamespace(currentRow=lambda: 0),
+        playlist_service=SimpleNamespace(
+            remove_song=lambda *_args: SimpleNamespace(
+                songs=[("Next", "r t y")],
+                selected_index=0,
+                removed_current=True,
+            )
+        ),
+        _save_playlist_silent=lambda: False,
+        refresh_list=lambda: calls.__setitem__("refresh", calls["refresh"] + 1),
+    )
+    monkeypatch.setattr(
+        QtWidgets.QMessageBox,
+        "question",
+        lambda *_args: QtWidgets.QMessageBox.StandardButton.Yes,
+    )
+    monkeypatch.setattr(
+        QtWidgets.QMessageBox,
+        "warning",
+        lambda *_args: calls.__setitem__("warning", calls["warning"] + 1),
+    )
+    controller = PlaylistController(
+        host,
+        translate=lambda key, **values: key,
+        backup_playlist=lambda: None,
+        save_draft=lambda _value: None,
+        playlist_file="playlist.json",
+    )
+
+    controller.remove_song()
+
+    assert bot.playlist == original
+    assert bot.is_playback is True
+    assert bot.playing is True
+    assert calls == {"stop": 0, "release": 0, "refresh": 1, "warning": 1}
