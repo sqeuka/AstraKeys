@@ -191,5 +191,5 @@ def test_playlist_controller_is_a_gui_affine_qobject_when_host_is_qt_widget():
     )
 
     assert controller.parent() is host
-    assert controller.thread() is application.thread()
+    assert controller.thread() == application.thread()
     host.close()

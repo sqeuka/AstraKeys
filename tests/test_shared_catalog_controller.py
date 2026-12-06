@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
+from PyQt6 import QtWidgets
+
 from astrakeys_ui.shared_catalog_controller import SharedCatalogController
 
 
@@ -38,7 +40,12 @@ class FakeLabel:
         self.value = value
 
 
+def _application():
+    return QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+
+
 def _controller(*, search="", webengine=False):
+    _application()
     host = SimpleNamespace(
         bot=SimpleNamespace(
             sanitize_song=lambda value: str(value or ""),
@@ -128,3 +135,21 @@ def test_catalog_controller_import_does_not_load_application_composition_root():
         "assert 'AstraKeys' not in sys.modules"
     )
     subprocess.run([sys.executable, "-c", script], check=True)
+
+def test_catalog_controller_is_affine_to_its_host_gui_thread():
+    application = _application()
+    host = QtWidgets.QWidget()
+    controller = SharedCatalogController(
+        host,
+        translate=lambda key, **values: key,
+        has_webengine=False,
+        vp_sheets_url="https://example.invalid/vp",
+        app_data_dir="/tmp/astrakeys",
+        bundled_playlist_file="/tmp/catalog.json",
+        browser_dialog_factory=lambda **_kwargs: None,
+        catalog_worker_factory=lambda: None,
+    )
+
+    assert controller.parent() is host
+    assert controller.thread() == application.thread()
+    host.close()

@@ -141,6 +141,7 @@ from astrakeys_ui.translations import (
 )
 from astrakeys_ui.playlist_controller import PlaylistController
 from astrakeys_ui.shared_catalog_controller import SharedCatalogController
+from astrakeys_ui.status_display import build_status_metadata
 from astrakeys_ui.overlay import NoteOverlayWindow as _NoteOverlayWindow
 from astrakeys_ui.vp_sheets_browser import HAS_WEBENGINE, VPSheetsBrowserDialog
 from astrakeys_ui.update_progress import UpdateProgressDialog as _UpdateProgressDialog
@@ -509,6 +510,15 @@ def build_qss(t):
     QPushButton[role="icon"]:checked {{
         background: {t['selection']};
         border-color: {t['accent']};
+    }}
+    QPushButton[recording="true"] {{
+        color: {t['danger']};
+        background: {t['panel_alt']};
+        border: 1px solid {t['danger']};
+    }}
+    QPushButton[recording="true"]:hover {{
+        color: #ffffff;
+        background: {t['danger']};
     }}
     QLineEdit, QTextEdit, QPlainTextEdit, QSpinBox, QDoubleSpinBox {{
         background: {t['input']};
@@ -2444,13 +2454,9 @@ class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
         )
         self._i18n_widgets = {}
         self._animations = []
-        self._rec_pulse_anim = None
-        self._rec_pulse_effect = None
-        self._last_status = None
         self._last_recording = False
         self._last_playback = False
         self._theme_anim = None
-        self._status_flash_effect = None
         self._save_settings_timer = QtCore.QTimer(self)
         self._save_settings_timer.setSingleShot(True)
         self._save_settings_timer.setInterval(500)
@@ -2680,8 +2686,8 @@ class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
         if BUILD_FLAVOR != "lite":
             return
 
-        self.custom_theme_btn.hide()
-        self.log_btn.hide()
+        self.theme_menu_actions["custom"].setVisible(False)
+        self.more_menu_actions["log"].setVisible(False)
         self.converter_nav_btn.hide()
         if self.playlist_tabs.count() > 1:
             self.playlist_tabs.removeTab(1)
@@ -2702,9 +2708,6 @@ class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
             self.pause_btn,
             self.audio_enable_check,
             self.hint,
-            self.mode_lbl,
-            self.spd_lbl,
-            self.auto_lbl,
         ):
             widget.hide()
 
@@ -3340,17 +3343,19 @@ class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
         elif self.bot.playing: st = tr('status.playing')
         else: st = tr('status.idle')
         if self.bot.playback_paused: st += " ⏸"
-        if self.bot.freeze_note: st += " ❄️ FROZEN"
-        if st != self._last_status:
-            self._last_status = st
-            self._flash_status()
+        if self.bot.freeze_note: st += " · " + tr("player.frozen")
         self.status_label.setText(st)
-        self.mode_lbl.setText(f"· {self.mode_combo.currentText()}")
-        self.tr_lbl.setText(f"· tr {self.bot.current_transpose:+d}")
-        self.spd_lbl.setText(f"· {self.bot.speed:.2f}×")
-        self.auto_lbl.setText(
-            "· " + tr(
-                "status.auto_mode" if self.bot.auto_play_no_pedal else "status.pedal_mode"
+        self.metadata_lbl.setText(
+            build_status_metadata(
+                mode=self.mode_combo.currentText(),
+                transpose=self.bot.current_transpose,
+                speed=self.bot.speed,
+                auto_mode=tr(
+                    "status.auto_mode"
+                    if self.bot.auto_play_no_pedal
+                    else "status.pedal_mode"
+                ),
+                compact=BUILD_FLAVOR == "lite",
             )
         )
         self.hint.setText(self._build_help_text())
@@ -3405,11 +3410,8 @@ class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
         self.freeze_btn.setStatusTip(tr("player.freeze_tooltip"))
         self.freeze_btn.setAccessibleName(tr("player.freeze_tooltip"))
         self.freeze_btn.blockSignals(False)
-        if self.bot.is_recording and not self._last_recording:
-            self._start_record_pulse()
-        elif not self.bot.is_recording and self._last_recording:
-            self._stop_record_pulse()
-        self._last_recording = self.bot.is_recording
+        if bool(self.bot.is_recording) != self._last_recording:
+            self._set_record_indicator(self.bot.is_recording)
         if BUILD_FLAVOR == "lite":
             self.rec_btn.hide()
             self.playback_btn.hide()
@@ -3429,46 +3431,24 @@ class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
             self.song_list.blockSignals(False)
 
     def _flash_status(self):
-        try:
-            if self._status_flash_effect is not None:
-                try: self.status_label.setGraphicsEffect(None)
-                except Exception: pass
-                self._status_flash_effect = None
-            eff = QtWidgets.QGraphicsOpacityEffect(self.status_label)
-            self._status_flash_effect = eff
-            self.status_label.setGraphicsEffect(eff)
-            anim = QtCore.QPropertyAnimation(eff, b"opacity")
-            anim.setDuration(420)
-            anim.setKeyValueAt(0.0, 0.35); anim.setKeyValueAt(1.0, 1.0)
-            anim.setEasingCurve(QtCore.QEasingCurve.Type.OutCubic)
-            def _cleanup():
-                try: self.status_label.setGraphicsEffect(None)
-                except Exception: pass
-                self._status_flash_effect = None
-            self._keep_anim(anim, on_finished=_cleanup)
-        except Exception:
-            pass
+        """Compatibility no-op: routine status changes should not flash."""
+        return None
+
+    def _set_record_indicator(self, active):
+        recording = bool(active)
+        self.rec_btn.setChecked(recording)
+        self.rec_btn.setProperty("recording", "true" if recording else "false")
+        self.rec_btn.style().unpolish(self.rec_btn)
+        self.rec_btn.style().polish(self.rec_btn)
+        self._last_recording = recording
 
     def _start_record_pulse(self):
-        if self._rec_pulse_anim is not None: return
-        try:
-            self._rec_pulse_effect = QtWidgets.QGraphicsOpacityEffect(self.rec_btn)
-            self.rec_btn.setGraphicsEffect(self._rec_pulse_effect)
-            anim = QtCore.QPropertyAnimation(self._rec_pulse_effect, b"opacity")
-            anim.setDuration(900)
-            anim.setKeyValueAt(0.0, 1.0); anim.setKeyValueAt(0.5, 0.4); anim.setKeyValueAt(1.0, 1.0)
-            anim.setLoopCount(-1); anim.setEasingCurve(QtCore.QEasingCurve.Type.InOutSine)
-            self._rec_pulse_anim = anim
-            anim.start()
-        except Exception: pass
+        """Compatibility wrapper for the non-animated recording indicator."""
+        self._set_record_indicator(True)
 
     def _stop_record_pulse(self):
-        try:
-            if self._rec_pulse_anim is not None:
-                self._rec_pulse_anim.stop(); self._rec_pulse_anim = None
-            self.rec_btn.setGraphicsEffect(None)
-        except Exception: pass
-        self._rec_pulse_effect = None
+        """Compatibility wrapper for the non-animated recording indicator."""
+        self._set_record_indicator(False)
 
     def on_state_changed(self):
         self.refresh()
