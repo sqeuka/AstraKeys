@@ -24,9 +24,9 @@ class TrainerPanel(QtWidgets.QWidget):
         root.setContentsMargins(12, 8, 12, 12)
         root.setSpacing(10)
 
-        heading = QtWidgets.QLabel(self._tr("trainer.title"))
-        heading.setObjectName("section_label")
-        root.addWidget(heading)
+        self.heading_label = QtWidgets.QLabel(self._tr("trainer.title"))
+        self.heading_label.setObjectName("section_label")
+        root.addWidget(self.heading_label)
 
         setup = QtWidgets.QFrame()
         setup.setObjectName("trainer_card")
@@ -35,19 +35,22 @@ class TrainerPanel(QtWidgets.QWidget):
         setup_layout.setHorizontalSpacing(8)
         setup_layout.setVerticalSpacing(6)
 
-        setup_layout.addWidget(QtWidgets.QLabel(self._tr("trainer.song")), 0, 0)
+        self.song_caption = QtWidgets.QLabel(self._tr("trainer.song"))
+        setup_layout.addWidget(self.song_caption, 0, 0)
         self.song_combo = QtWidgets.QComboBox()
         self.song_combo.currentIndexChanged.connect(self._selection_changed)
         setup_layout.addWidget(self.song_combo, 0, 1, 1, 3)
 
-        setup_layout.addWidget(QtWidgets.QLabel(self._tr("trainer.start_note")), 1, 0)
+        self.start_caption = QtWidgets.QLabel(self._tr("trainer.start_note"))
+        setup_layout.addWidget(self.start_caption, 1, 0)
         self.start_spin = QtWidgets.QSpinBox()
         self.start_spin.setRange(1, 1_000_000)
         self.start_spin.setValue(1)
         self.start_spin.setFixedWidth(78)
         setup_layout.addWidget(self.start_spin, 1, 1)
 
-        setup_layout.addWidget(QtWidgets.QLabel(self._tr("trainer.notes_count")), 1, 2)
+        self.count_caption = QtWidgets.QLabel(self._tr("trainer.notes_count"))
+        setup_layout.addWidget(self.count_caption, 1, 2)
         self.count_spin = QtWidgets.QSpinBox()
         self.count_spin.setRange(1, 128)
         self.count_spin.setValue(16)
@@ -83,9 +86,9 @@ class TrainerPanel(QtWidgets.QWidget):
         upcoming_layout = QtWidgets.QVBoxLayout(upcoming_group)
         upcoming_layout.setContentsMargins(12, 8, 12, 10)
         upcoming_layout.setSpacing(6)
-        upcoming_title = QtWidgets.QLabel(self._tr("trainer.next_notes"))
-        upcoming_title.setObjectName("status_normal")
-        upcoming_layout.addWidget(upcoming_title)
+        self.upcoming_title = QtWidgets.QLabel(self._tr("trainer.next_notes"))
+        self.upcoming_title.setObjectName("status_normal")
+        upcoming_layout.addWidget(self.upcoming_title)
         self.upcoming_layout = QtWidgets.QHBoxLayout()
         self.upcoming_layout.setSpacing(6)
         self.upcoming_layout.addStretch(1)
@@ -230,6 +233,23 @@ class TrainerPanel(QtWidgets.QWidget):
             self._active = False
             self.start_btn.setText(self._tr("trainer.start"))
         self._render_session()
+
+    def retranslate(self):
+        self.heading_label.setText(self._tr("trainer.title"))
+        self.song_caption.setText(self._tr("trainer.song"))
+        self.start_caption.setText(self._tr("trainer.start_note"))
+        self.count_caption.setText(self._tr("trainer.notes_count"))
+        self.target_caption.setText(self._tr("trainer.target_now"))
+        self.upcoming_title.setText(self._tr("trainer.next_notes"))
+        self.start_btn.setText(
+            self._tr("trainer.stop" if self._active else "trainer.start")
+        )
+        self.restart_btn.setText(self._tr("trainer.restart"))
+        if self._active:
+            self.feedback_label.setText(self._tr("trainer.listening"))
+        elif self._session is None:
+            self._selection_changed()
+        self._render_session() if self._session is not None else None
 
     def _render_session(self):
         session = self._session
