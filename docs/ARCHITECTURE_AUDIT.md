@@ -649,3 +649,41 @@ module name, while `--output-filename` controls the executable inside
 `Contents/MacOS`. The Unix packager now locates the edition-specific binary
 inside the generated bundle and normalizes the enclosing folder to the Full or
 Lite name before archiving it.
+
+## Follow-up: release packages and main-window UI composition
+
+The release workflow now has a native Unix packaging matrix in addition to the
+Windows and Android jobs:
+
+- Ubuntu 24.04 x86_64 builds Full/Lite tar.gz packages under Xvfb.
+- macOS 15 Apple Silicon builds Full/Lite app archives.
+- The publish job downloads both native artifacts, attaches their SHA-256 files
+  and build manifests, and generates provenance attestations for all four
+  native packages. Release publication now waits for these jobs as well as
+  Windows and Android.
+- Linux/macOS remain preview targets. Linux is verified on Ubuntu 24.04 and
+  X11/XWayland; macOS archives are not signed/notarized yet. Native Wayland
+  global input and native in-app replacement updates are not claimed.
+
+The older standalone cross-platform PRs #34 and #35 were closed as superseded
+by #36. Their old platform helpers and duplicate packaging workflows are
+replaced by the current `astrakeys_platform` adapters and unified release job.
+The user-facing platform scope and release trigger policy were updated in
+`README.md` and `docs/RELEASE_AUTOMATION.md`.
+
+The first large Qt widget-construction methods have also been separated from
+`BotGUI`:
+
+- `BotGUI._build` now delegates to `astrakeys_ui.main_window_builder`.
+- Playback/settings and MIDI tab composition live in
+  `astrakeys_ui.settings_panels`.
+- Translation services, supported languages and dialog classes are passed
+  into the builder explicitly; widget callbacks still target the host window,
+  preserving the current behavior.
+- These modules can be imported without importing the `AstraKeys`
+  composition module. Tests cover that boundary.
+
+This is the first UI composition split, not the end of the GUI refactor.
+Playlist view/actions, update workflow, status/transport controls and the
+remaining stateful `BotGUI` callbacks are still candidates for separate
+controllers or screen components.
