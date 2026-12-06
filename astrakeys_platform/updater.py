@@ -9,6 +9,7 @@ import sys
 import time
 
 import requests
+
 from astrakeys_core.update_manager import MAX_UPDATE_ASSET_BYTES
 
 
