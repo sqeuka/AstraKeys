@@ -17,6 +17,7 @@
 - Extract cached note-preview rendering into its own UI module and test timed-note previews, transpose markers, cursor caching and HTML escaping.
 - Simplify the title bar with palette and overflow menus, combine player metadata into one compact status strip, and replace blinking recording animation with a stable recording indicator.
 - Localize bulk-import results and file-error summaries in Russian and English.
+- Extract the palette catalog and stylesheet engine into a Qt-independent module, validate custom theme registration and color handling, and consolidate duplicate menu styles.
 
 ## 1.5.4
 

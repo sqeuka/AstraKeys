@@ -1,0 +1,133 @@
+from __future__ import annotations
+
+import subprocess
+import sys
+
+import pytest
+
+from astrakeys_ui.theme_engine import (
+    THEMES,
+    _lerp_rgba,
+    _mk_theme,
+    _parse_color,
+    _rgba_to_str,
+    _to_rgba,
+    apply_theme,
+    build_qss,
+    get_current_theme_key,
+    get_theme,
+    register_theme,
+    set_current_theme_key,
+)
+
+
+def test_builtin_palettes_have_a_complete_stylesheet_contract():
+    required = {
+        "bg", "bg_alt", "panel", "panel_alt", "input", "text", "text_muted",
+        "text_dim", "accent", "accent_hover", "accent_press", "accent_text",
+        "accent_soft", "border", "border_accent", "danger", "danger_hover",
+        "success", "selection", "scrollbar", "scrollbar_hover",
+    }
+
+    assert set(THEMES) >= {
+        "gold", "sand", "blue", "purple", "green", "pink", "red",
+        "cyan", "orange", "mono",
+    }
+    for theme in THEMES.values():
+        assert required.issubset(theme)
+        stylesheet = build_qss(theme)
+        assert "QWidget {" in stylesheet
+        assert theme["accent"] in stylesheet
+
+
+def test_theme_selection_rejects_unknown_keys_and_restores_previous_theme():
+    previous = get_current_theme_key()
+    with pytest.raises(ValueError):
+        set_current_theme_key("missing-theme")
+
+    try:
+        assert set_current_theme_key("blue") == "blue"
+        assert get_current_theme_key() == "blue"
+        assert get_theme() is THEMES["blue"]
+    finally:
+        set_current_theme_key(previous)
+
+
+def test_custom_theme_registration_validates_the_palette_contract():
+    theme = _mk_theme(
+        "test-custom", "theme.test_custom", True,
+        "#0a0a0a", "#0f0f0f", "#151515", "#1c1c1c", "#181818",
+        "#f5f3f1", "#8a8a8a", "#5a5a5a",
+        "#d4af37", "#ffd86a", "#b8942a", "#0a0a0a", "#262626",
+    )
+    try:
+        registered = register_theme(theme)
+        assert registered is THEMES["test-custom"]
+        assert registered["overlay_highlight"] == "rgba(212,175,55,0.350)"
+    finally:
+        THEMES.pop("test-custom", None)
+
+    with pytest.raises(ValueError, match="missing required fields"):
+        register_theme({"key": "incomplete"})
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("#abc", (170, 187, 204, 255)),
+        ("#aabbcc", (170, 187, 204, 255)),
+        ("rgb(10, 20, 30)", (10, 20, 30, 255)),
+        ("rgba(10, 20, 30, 0.5)", (10, 20, 30, 127)),
+        ("rgba(300, -5, 30, 2)", (255, 0, 30, 255)),
+        ("not-a-color", (255, 255, 255, 255)),
+        ("#12", (255, 255, 255, 255)),
+        ("rgba(1, 2, nan, 0.5)", (255, 255, 255, 255)),
+    ],
+)
+def test_color_parser_handles_valid_and_malformed_values(value, expected):
+    assert _parse_color(value) == expected
+
+
+def test_rgba_helpers_clamp_alpha_and_interpolation_progress():
+    assert _to_rgba("#abc", 2) == "rgba(170,187,204,1.000)"
+    assert _to_rgba("#abc", -1) == "rgba(170,187,204,0.000)"
+    assert _lerp_rgba((0, 10, 20, 30), (100, 110, 120, 130), 0.5) == (
+        50.0, 60.0, 70.0, 80.0
+    )
+    assert _lerp_rgba((0, 0, 0, 0), (100, 100, 100, 100), 2) == (
+        100.0, 100.0, 100.0, 100.0
+    )
+    assert _rgba_to_str((255, 128, 0, 255)) == "#ff8000"
+    assert _rgba_to_str((255, 128, 0, 128)) == "rgba(255,128,0,0.502)"
+
+
+def test_stylesheet_contains_only_one_menu_rule_set():
+    stylesheet = build_qss(get_theme())
+    assert stylesheet.count("QMenu {") == 1
+    assert stylesheet.count("QMenu::item {") == 1
+    assert stylesheet.count("QMenu::item:selected {") == 1
+    assert stylesheet.count("QMenu::separator {") == 1
+
+
+def test_apply_theme_is_safe_without_a_live_application():
+    apply_theme(None)
+
+    class FakeApplication:
+        stylesheet = None
+
+        def setStyleSheet(self, stylesheet):
+            self.stylesheet = stylesheet
+
+    application = FakeApplication()
+    apply_theme(application)
+    assert application.stylesheet == build_qss(get_theme())
+
+
+def test_theme_engine_imports_without_qt_or_application_composition():
+    script = (
+        "import sys; "
+        "import astrakeys_ui.theme_engine; "
+        "assert 'AstraKeys' not in sys.modules; "
+        "assert 'PyQt6' not in sys.modules"
+    )
+    subprocess.run([sys.executable, "-c", script], check=True)

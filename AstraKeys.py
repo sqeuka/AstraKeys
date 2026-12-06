@@ -138,6 +138,19 @@ from astrakeys_ui.translations import (
     LANG_LABELS,
     SUPPORTED_LANGS,
 )
+from astrakeys_ui.theme_engine import (
+    THEMES,
+    _lerp_rgba,
+    _mk_theme,
+    _parse_color,
+    _rgba_to_str,
+    apply_theme,
+    build_qss,
+    get_current_theme_key,
+    get_theme,
+    register_theme,
+    set_current_theme_key,
+)
 from astrakeys_ui.playlist_controller import PlaylistController
 from astrakeys_ui.shared_catalog_controller import SharedCatalogController
 from astrakeys_ui.status_display import build_status_metadata
@@ -325,394 +338,6 @@ def load_hotkeys():
 def save_hotkeys(hk):
     """Compatibility facade for the extracted hotkey persistence service."""
     HotkeyStore(HOTKEYS_FILE, DEFAULT_HOTKEYS).save(hk)
-
-
-# ═══════════════════════════════════════════════════════════════════
-#                            THEMES
-# ═══════════════════════════════════════════════════════════════════
-
-def _to_rgba(hex_color, alpha):
-    h = hex_color.lstrip('#')
-    if len(h) == 3:
-        h = ''.join(c * 2 for c in h)
-    r, g, b = int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
-    return f"rgba({r},{g},{b},{alpha:.3f})"
-
-
-def _mk_theme(key, name_key, is_dark, bg, bg_alt, panel, panel_alt, inp,
-                text, text_muted, text_dim, accent, accent_hover, accent_press,
-                accent_text, border, danger="#e05a4d", danger_hover="#ff6a5d",
-                success="#5cb85c"):
-    return {
-        "key": key, "name_key": name_key, "is_dark": is_dark,
-        "bg": bg, "bg_alt": bg_alt,
-        "panel": panel, "panel_alt": panel_alt, "input": inp,
-        "text": text, "text_muted": text_muted, "text_dim": text_dim,
-        "accent": accent, "accent_hover": accent_hover, "accent_press": accent_press,
-        "accent_text": accent_text,
-        "accent_soft": _to_rgba(accent, 0.10),
-        "border": border, "border_accent": _to_rgba(accent, 0.30),
-        "danger": danger, "danger_hover": danger_hover, "success": success,
-        "selection": _to_rgba(accent, 0.22),
-        "scrollbar": panel_alt, "scrollbar_hover": border,
-        "overlay_bg": bg, "overlay_text": accent_hover,
-        "overlay_accent": accent, "overlay_highlight": _to_rgba(accent, 0.35),
-    }
-
-
-THEMES = {
-    "gold": _mk_theme("gold", "theme.gold", True,
-        "#0a0a0a", "#0f0f0f", "#151515", "#1c1c1c", "#181818",
-        "#f5f3f1", "#8a8a8a", "#5a5a5a",
-        "#d4af37", "#ffd86a", "#b8942a", "#0a0a0a", "#262626"),
-    "sand": _mk_theme("sand", "theme.sand", False,
-        "#f5efe1", "#ece4d0", "#ffffff", "#faf6ec", "#ffffff",
-        "#2b2418", "#7c7160", "#ab9f88",
-        "#a67c00", "#c99612", "#8a6508", "#ffffff", "#e6dcc3"),
-    "blue": _mk_theme("blue", "theme.blue", True,
-        "#08121e", "#0b1824", "#0f1e2e", "#142838", "#101f2d",
-        "#e8f2ff", "#7a90a8", "#4a5d72",
-        "#4ea3ff", "#82c0ff", "#2d7ed4", "#001018", "#1a2e44"),
-    "purple": _mk_theme("purple", "theme.purple", True,
-        "#100a1e", "#160f28", "#1d1433", "#241a40", "#1a1230",
-        "#f0e8ff", "#9488b0", "#5e5578",
-        "#a060ff", "#c896ff", "#7d3fd8", "#0a0618", "#2a1f4a"),
-    "green": _mk_theme("green", "theme.green", True,
-        "#081410", "#0c1c16", "#10281e", "#163428", "#122c22",
-        "#e8fff0", "#80a890", "#4a6a58",
-        "#4dcc80", "#80e8a0", "#2da060", "#041810", "#1c3e30"),
-    "pink": _mk_theme("pink", "theme.pink", True,
-        "#1a0812", "#240c1a", "#2e1022", "#3a162c", "#2a0e20",
-        "#ffe8f2", "#b088a0", "#755868",
-        "#ff5ca8", "#ff8cc4", "#d43a82", "#180610", "#3e1a2e"),
-    "red": _mk_theme("red", "theme.red", True,
-        "#1a0808", "#240c0c", "#2e1010", "#3a1616", "#2a0e0e",
-        "#ffe8e8", "#b08888", "#755858",
-        "#ff5050", "#ff8080", "#d43030", "#180404", "#3e1a1a"),
-    "cyan": _mk_theme("cyan", "theme.cyan", True,
-        "#081618", "#0c1c20", "#10282e", "#163438", "#122c30",
-        "#e8feff", "#80a8b0", "#4a6870",
-        "#3cd0e0", "#70e8f0", "#20a0b0", "#041418", "#1c3a3e"),
-    "orange": _mk_theme("orange", "theme.orange", True,
-        "#1a1008", "#24160c", "#2e1c10", "#3a2416", "#2a1a0e",
-        "#ffeee0", "#b09880", "#756858",
-        "#ff8c30", "#ffb060", "#d46a10", "#180c04", "#3e2818"),
-    "mono": _mk_theme("mono", "theme.mono", True,
-        "#0a0a0a", "#101010", "#161616", "#1e1e1e", "#181818",
-        "#f0f0f0", "#909090", "#606060",
-        "#d0d0d0", "#ffffff", "#a8a8a8", "#0a0a0a", "#282828"),
-}
-
-_current_theme_key = "gold"
-
-
-def get_theme():
-    return THEMES.get(_current_theme_key, THEMES["gold"])
-
-
-def _parse_color(s):
-    try:
-        if not isinstance(s, str):
-            return (255, 255, 255, 255)
-        if s.startswith('#'):
-            h = s[1:]
-            if len(h) == 3:
-                h = ''.join(c * 2 for c in h)
-            return (int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16), 255)
-        if s.startswith('rgba'):
-            parts = s[5:-1].split(',')
-            return (int(float(parts[0])), int(float(parts[1])),
-                    int(float(parts[2])), int(float(parts[3]) * 255))
-        if s.startswith('rgb'):
-            parts = s[4:-1].split(',')
-            return (int(float(parts[0])), int(float(parts[1])),
-                    int(float(parts[2])), 255)
-    except Exception:
-        pass
-    return (255, 255, 255, 255)
-
-
-def _rgba_to_str(c):
-    r, g, b, a = (max(0, min(255, int(x))) for x in c)
-    if a >= 255:
-        return f"#{r:02x}{g:02x}{b:02x}"
-    return f"rgba({r},{g},{b},{a / 255:.3f})"
-
-
-def _lerp_rgba(c1, c2, t):
-    return tuple(a + (b - a) * t for a, b in zip(c1, c2))
-
-
-def build_qss(t):
-    return f"""
-    QWidget {{
-        background: {t['bg']};
-        color: {t['text']};
-        font-family: 'Segoe UI', 'Inter', Arial, sans-serif;
-        font-size: 9pt;
-    }}
-    QToolTip {{
-        background: {t['panel']};
-        color: {t['text']};
-        border: 1px solid {t['border_accent']};
-        padding: 4px 8px;
-        border-radius: 4px;
-    }}
-    QMenu {{
-        background: {t['panel']};
-        color: {t['text']};
-        border: 1px solid {t['border_accent']};
-        border-radius: 8px;
-        padding: 4px;
-    }}
-    QMenu::item {{
-        padding: 7px 22px;
-        border-radius: 5px;
-        background: transparent;
-    }}
-    QMenu::item:selected {{
-        background: {t['selection']};
-        color: {t['text']};
-    }}
-    QMenu::separator {{
-        height: 1px;
-        background: {t['border']};
-        margin: 4px 8px;
-    }}
-    QPushButton {{
-        background: {t['panel_alt']};
-        color: {t['text']};
-        border: 1px solid {t['border']};
-        border-radius: 7px;
-        padding: 6px 14px;
-        min-height: 20px;
-        font-weight: 500;
-    }}
-    QPushButton:hover {{
-        background: {t['panel']};
-        border-color: {t['border_accent']};
-    }}
-    QPushButton:pressed {{ background: {t['bg_alt']}; }}
-    QPushButton:disabled {{
-        color: {t['text_dim']};
-        border-color: {t['border']};
-        background: {t['bg_alt']};
-    }}
-    QPushButton[role="primary"] {{
-        background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
-            stop:0 {t['accent_hover']}, stop:1 {t['accent']});
-        color: {t['accent_text']};
-        border: 1px solid {t['accent']};
-        font-weight: 600;
-        padding: 6px 16px;
-    }}
-    QPushButton[role="primary"]:hover {{
-        background: {t['accent_hover']};
-        border-color: {t['accent_hover']};
-    }}
-    QPushButton[role="primary"]:pressed {{ background: {t['accent_press']}; }}
-    QPushButton[role="danger"] {{
-        background: {t['panel_alt']};
-        color: {t['danger']};
-        border: 1px solid {t['danger']};
-    }}
-    QPushButton[role="danger"]:hover {{ background: {t['danger']}; color: #ffffff; }}
-    QPushButton[role="icon"] {{
-        background: transparent;
-        border: 1px solid transparent;
-        border-radius: 7px;
-        padding: 0 6px;
-        font-size: 12pt;
-    }}
-    QPushButton[role="icon"]:hover {{
-        background: {t['accent_soft']};
-        border-color: {t['border_accent']};
-    }}
-    QPushButton[role="icon"]:checked {{
-        background: {t['selection']};
-        border-color: {t['accent']};
-    }}
-    QPushButton[recording="true"] {{
-        color: {t['danger']};
-        background: {t['panel_alt']};
-        border: 1px solid {t['danger']};
-    }}
-    QPushButton[recording="true"]:hover {{
-        color: #ffffff;
-        background: {t['danger']};
-    }}
-    QLineEdit, QTextEdit, QPlainTextEdit, QSpinBox, QDoubleSpinBox {{
-        background: {t['input']};
-        color: {t['text']};
-        border: 1px solid {t['border']};
-        border-radius: 7px;
-        padding: 6px 9px;
-        selection-background-color: {t['accent']};
-        selection-color: {t['accent_text']};
-    }}
-    QLineEdit:focus, QTextEdit:focus, QPlainTextEdit:focus,
-    QSpinBox:focus, QDoubleSpinBox:focus {{ border: 1px solid {t['accent']}; }}
-    QComboBox {{
-        background: {t['input']};
-        color: {t['text']};
-        border: 1px solid {t['border']};
-        border-radius: 7px;
-        padding: 5px 10px;
-        min-height: 22px;
-    }}
-    QComboBox:hover {{ border-color: {t['border_accent']}; }}
-    QComboBox::drop-down {{ border: none; width: 22px; }}
-    QComboBox QAbstractItemView {{
-        background: {t['panel']};
-        color: {t['text']};
-        border: 1px solid {t['border_accent']};
-        border-radius: 7px;
-        selection-background-color: {t['selection']};
-        selection-color: {t['text']};
-        outline: none;
-        padding: 4px;
-    }}
-    QCheckBox {{ color: {t['text']}; spacing: 8px; padding: 2px; }}
-    QCheckBox::indicator {{
-        width: 15px; height: 15px;
-        border: 1.5px solid {t['border_accent']};
-        border-radius: 4px;
-        background: {t['input']};
-    }}
-    QCheckBox::indicator:hover {{ border-color: {t['accent']}; }}
-    QCheckBox::indicator:checked {{
-        background: {t['accent']};
-        border-color: {t['accent']};
-    }}
-    QListWidget, QTreeWidget, QTableWidget {{
-        background: {t['panel']};
-        color: {t['text']};
-        border: 1px solid {t['border']};
-        border-radius: 10px;
-        outline: none;
-        padding: 4px;
-    }}
-    QListWidget::item {{ padding: 6px 10px; border-radius: 5px; min-height: 18px; }}
-    QListWidget::item:hover {{ background: {t['panel_alt']}; }}
-    QListWidget::item:selected {{ background: {t['selection']}; color: {t['text']}; }}
-    QSlider::groove:horizontal {{ height: 5px; background: {t['border']}; border-radius: 3px; }}
-    QSlider::handle:horizontal {{
-        background: {t['accent']};
-        width: 14px; height: 14px;
-        margin: -5px 0; border-radius: 7px;
-        border: 2px solid {t['panel']};
-    }}
-    QSlider::handle:horizontal:hover {{ background: {t['accent_hover']}; }}
-    QSlider::sub-page:horizontal {{
-        background: qlineargradient(x1:0, y1:0, x2:1, y2:0,
-            stop:0 {t['accent']}, stop:1 {t['accent_hover']});
-        border-radius: 3px;
-    }}
-    QProgressBar {{
-        background: {t['input']};
-        border: 1px solid {t['border']};
-        border-radius: 5px;
-        height: 9px;
-        text-align: center;
-        color: transparent;
-    }}
-    QProgressBar::chunk {{
-        background: qlineargradient(x1:0, y1:0, x2:1, y2:0,
-            stop:0 {t['accent']}, stop:1 {t['accent_hover']});
-        border-radius: 4px;
-    }}
-    QTabWidget::pane {{
-        border: 1px solid {t['border']};
-        border-radius: 10px;
-        top: -1px;
-        background: {t['panel']};
-    }}
-    QTabBar::tab {{
-        background: transparent;
-        color: {t['text_muted']};
-        padding: 8px 18px;
-        border: none;
-        border-bottom: 2px solid transparent;
-        margin-right: 2px;
-        font-weight: 500;
-    }}
-    QTabBar::tab:hover {{ color: {t['text']}; }}
-    QTabBar::tab:selected {{ color: {t['accent']}; border-bottom: 2px solid {t['accent']}; }}
-    QGroupBox {{
-        border: 1px solid {t['border']};
-        border-radius: 10px;
-        margin-top: 14px;
-        padding-top: 12px;
-        color: {t['text_muted']};
-        font-weight: 600;
-    }}
-    QGroupBox::title {{
-        subcontrol-origin: margin;
-        left: 14px;
-        padding: 0 6px;
-        color: {t['accent']};
-    }}
-    QScrollBar:vertical {{ background: transparent; width: 10px; margin: 0; }}
-    QScrollBar::handle:vertical {{ background: {t['scrollbar']}; border-radius: 5px; min-height: 30px; }}
-    QScrollBar::handle:vertical:hover {{ background: {t['scrollbar_hover']}; }}
-    QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{ height: 0; }}
-    QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {{ background: transparent; }}
-    QScrollBar:horizontal {{ background: transparent; height: 10px; }}
-    QScrollBar::handle:horizontal {{ background: {t['scrollbar']}; border-radius: 5px; min-width: 30px; }}
-    QScrollBar::handle:horizontal:hover {{ background: {t['scrollbar_hover']}; }}
-    QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal {{ width: 0; }}
-    QScrollBar::add-page:horizontal, QScrollBar::sub-page:horizontal {{ background: transparent; }}
-    QFrame#titlebar {{
-        background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
-            stop:0 {t['bg_alt']}, stop:1 {t['bg']});
-        border: none;
-        border-bottom: 1px solid {t['border']};
-    }}
-    QFrame#accent_line {{ background: {t['accent']}; max-height: 1px; min-height: 1px; border: none; }}
-    QLabel#app_title {{ font-size: 13pt; font-weight: 700; color: {t['accent']}; background: transparent; }}
-    QLabel#section_label {{
-        color: {t['text_muted']};
-        font-size: 8pt; font-weight: 700;
-        letter-spacing: 2px;
-        background: transparent;
-    }}
-    QLabel#status_normal {{ color: {t['text_muted']}; font-size: 8pt; background: transparent; }}
-    QLabel#status_accent {{ color: {t['accent']}; font-size: 9pt; font-weight: 600; background: transparent; }}
-    QLabel#status_pos {{
-        color: {t['text_dim']}; font-size: 8pt;
-        font-family: 'Consolas', 'Courier New', monospace;
-        background: transparent;
-    }}
-    QTextEdit#song_display {{
-        background: {t['input']};
-        border: 1px solid {t['border']};
-        border-radius: 10px;
-        padding: 10px;
-        font-family: 'Consolas', 'Courier New', monospace;
-        font-size: 11pt;
-    }}
-    QDialog {{ background: {t['bg']}; }}
-    QMessageBox {{ background: {t['panel']}; }}
-    QMessageBox QLabel {{ color: {t['text']}; }}
-    QMenu {{
-        background: {t['panel']};
-        color: {t['text']};
-        border: 1px solid {t['border_accent']};
-        border-radius: 7px;
-        padding: 5px;
-    }}
-    QMenu::item {{ padding: 6px 22px; border-radius: 5px; }}
-    QMenu::item:selected {{ background: {t['selection']}; }}
-    QMenu::separator {{ height: 1px; background: {t['border']}; margin: 4px 8px; }}
-    """
-
-
-def apply_theme(app):
-    if app is None:
-        return
-    app.setStyleSheet(build_qss(get_theme()))
-
-
 
 
 class Translator:
@@ -1201,7 +826,7 @@ class RobloxPianoBot(QtCore.QObject):
                     "game_mistakes_enabled": bool(self.game_mistakes_enabled),
                     "game_mistake_percent": self.game_mistake_percent,
                     "lang": tr_obj.lang,
-                    "theme": _current_theme_key,
+                    "theme": get_current_theme_key(),
                     "check_updates_on_start": bool(self.check_updates_on_start),
                     "midi_out_enabled": bool(self.midi_out_enabled),
                     "midi_port_name": self.midi_port_name,
@@ -2637,13 +2262,13 @@ class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
         self._keep_anim(anim)
 
     def _animate_theme(self, target_key, duration=260):
-        global _current_theme_key
+        
         if self._theme_anim is not None:
             try: self._theme_anim.stop()
             except Exception: pass
         from_theme = dict(get_theme())
         to_theme = dict(THEMES[target_key])
-        _current_theme_key = target_key
+        set_current_theme_key(target_key)
         color_keys = [k for k, v in to_theme.items()
                         if isinstance(v, str) and (v.startswith('#') or v.startswith('rgb'))]
         from_parsed = {k: _parse_color(from_theme.get(k, to_theme[k])) for k in color_keys}
@@ -2852,7 +2477,7 @@ class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
 
     def _cycle_theme(self):
         keys = list(THEMES.keys())
-        i = keys.index(_current_theme_key)
+        i = keys.index(get_current_theme_key())
         self._animate_theme(keys[(i + 1) % len(keys)], duration=260)
 
     def _open_custom_theme(self):
@@ -2866,10 +2491,10 @@ class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
             border = QtGui.QColor(bg).lighter(150).name() if is_dark else QtGui.QColor(bg).darker(130).name()
             text_muted = QtGui.QColor(text).darker(140).name() if is_dark else QtGui.QColor(text).lighter(140).name()
             text_dim = QtGui.QColor(text).darker(180).name() if is_dark else QtGui.QColor(text).lighter(180).name()
-            THEMES["custom"] = _mk_theme(
+            register_theme(_mk_theme(
                 "custom", "theme_custom.title", is_dark,
                 bg, panel_alt, panel, panel_alt, inp, text, text_muted, text_dim,
-                accent, accent, accent, text if is_dark else bg, border)
+                accent, accent, accent, text if is_dark else bg, border))
             self._animate_theme("custom", duration=200)
 
     def toggle_play(self):
@@ -3687,7 +3312,7 @@ def _run_packaged_self_test(report_path=None):
 
 def main(argv=None):
     """Run the desktop application or one of its packaged command modes."""
-    global _current_theme_key
+    
 
     arguments = list(sys.argv[1:] if argv is None else argv)
     if "--version" in arguments:
@@ -3712,7 +3337,7 @@ def main(argv=None):
     try:
         _t = get_settings_store(SETTINGS_FILE).load().get('theme', 'gold')
         if _t in THEMES:
-            _current_theme_key = _t
+            set_current_theme_key(_t)
     except Exception:
         pass
 
