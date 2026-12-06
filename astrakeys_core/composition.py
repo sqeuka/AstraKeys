@@ -6,7 +6,7 @@ import math
 from collections.abc import Iterable, Mapping
 from typing import Any
 
-from .notes import TIMED_MARKER, is_valid_key
+from .notes import TIMED_MARKER, is_valid_key, key_to_midi
 
 
 def serialize_composition(
@@ -23,7 +23,7 @@ def serialize_composition(
 
     for note in notes:
         key = note.get("key")
-        if not is_valid_key(key):
+        if not is_valid_key(key) or key_to_midi(key) is None:
             raise ValueError(f"unsupported piano key: {key!r}")
         try:
             start = float(note.get("start", 0))
