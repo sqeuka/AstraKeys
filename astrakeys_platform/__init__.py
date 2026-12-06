@@ -6,12 +6,22 @@ from .midi import MidiOutputService
 from .recording_files import RecordingFileStore
 from .recordings import RecordingIndexStore
 from .windows import WindowsKeyStateBackend, WindowState, WindowsWindowBackend
+from .windowing import (
+    LinuxX11WindowBackend,
+    MacOSWindowBackend,
+    UnavailableWindowBackend,
+    create_window_backend,
+)
 
 __all__ = [
     "AUDIO_AVAILABLE",
     "AudioNotePlayer",
     "KeyboardBackend",
     "MidiOutputService",
+    "LinuxX11WindowBackend",
+    "MacOSWindowBackend",
+    "UnavailableWindowBackend",
+    "create_window_backend",
     "PynputKeyboardBackend",
     "RecordingFileStore",
     "RecordingIndexStore",

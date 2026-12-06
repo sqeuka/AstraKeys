@@ -130,6 +130,7 @@ from astrakeys_platform.midi import MidiOutputService
 from astrakeys_platform.recordings import RecordingIndexStore
 from astrakeys_platform.recording_files import RecordingFileStore
 from astrakeys_platform.windows import WindowsKeyStateBackend, WindowsWindowBackend
+from astrakeys_platform.windowing import create_window_backend
 from astrakeys_ui.hotkey_settings import HotkeySettingsDialog as _HotkeySettingsDialog
 from astrakeys_ui.play_history import PlayHistoryDialog as _PlayHistoryDialog
 from astrakeys_ui.custom_theme import CustomThemeDialog as _CustomThemeDialog
@@ -144,6 +145,7 @@ from astrakeys_ui.recording_editor import RecordingEditorDialog as _RecordingEdi
 from astrakeys_ui.diagnostics import BugReportDialog as _BugReportDialog, LogViewerDialog as _LogViewerDialog
 
 WINDOWS_BACKEND = WindowsWindowBackend()
+WINDOW_BACKEND = create_window_backend()
 from astrakeys_core.update_manager import (
     FLAVORS as UPDATE_FLAVORS,
     MAX_UPDATE_ASSET_BYTES,
@@ -1309,12 +1311,12 @@ def _to_bool(v, default=False):
 
 def find_roblox_window():
     """Return the Roblox player window when the native backend supports it."""
-    return WINDOWS_BACKEND.find_roblox_window()
+    return WINDOW_BACKEND.find_roblox_window()
 
 
 def activate_roblox_window():
     """Restore and focus the Roblox player window when supported."""
-    return WINDOWS_BACKEND.activate_window(WINDOWS_BACKEND.find_roblox_window())
+    return WINDOW_BACKEND.activate_window(WINDOW_BACKEND.find_roblox_window())
 
 
 def _wait_for_update_resume(pause_event=None, cancel_event=None):
@@ -1553,7 +1555,7 @@ class NoteOverlayWindow(_NoteOverlayWindow):
             translate=tr,
             theme_provider=get_theme,
             settings_path=OVERLAY_FILE,
-            window_backend=WINDOWS_BACKEND,
+            window_backend=WINDOW_BACKEND,
         )
 
 
