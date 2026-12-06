@@ -15,6 +15,17 @@ concurrency:
 jobs:
   test:
     name: Tests (${{ matrix.os }})
+    env:
+      PYTEST_ADDOPTS: >-
+        --cov=AstraKeys
+        --cov=astrakeys_converter
+        --cov=astrakeys_app
+        --cov=astrakeys_core
+        --cov=astrakeys_platform
+        --cov=astrakeys_ui
+        --cov-branch
+        --cov-report=term-missing:skip-covered
+        --cov-report=xml:coverage.xml
     strategy:
       fail-fast: false
       matrix:
@@ -66,6 +77,15 @@ jobs:
       - name: Run tests
         if: runner.os != 'Linux'
         run: pytest -q
+
+      - name: Upload Python coverage report
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: python-coverage-${{ runner.os }}
+          path: coverage.xml
+          if-no-files-found: warn
+          retention-days: 14
 
 
   package-windows:
