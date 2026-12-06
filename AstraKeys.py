@@ -970,6 +970,21 @@ LANGUAGES = {
         'bug.type_bug_title': '[Ошибка] {summary}',
         'bug.type_crash_title': '[Вылет] {summary}',
         'bug.type_other_title': '[Предложение] {summary}',
+        'navigation.converter': 'Конвертер',
+        'navigation.autoplayer': 'Автоплеер',
+        'navigation.trainer': 'Тренажёр',
+        'navigation.editor': 'Редактор',
+        'navigation.trainer_title': 'Тренажёр и запись исполнения',
+        'navigation.trainer_hint': 'Записывайте собственную игру, открывайте сохранённые исполнения и историю. Отдельная проверка правильности нот будет развиваться в следующих версиях.',
+        'navigation.editor_title': 'Редактор нот',
+        'navigation.editor_no_song': 'Сначала выберите песню в плейлисте.',
+        'navigation.editor_selected': 'Выбрана песня: {name}',
+        'navigation.editor_hint': 'Также можно открыть редактор двойным нажатием на название песни в плейлисте.',
+        'navigation.converter_title': 'Конвертер',
+        'navigation.converter_hint': 'Преобразование MIDI, аудио и видео в нотную запись AstraKeys.',
+        'songs.add_to_playlist': '＋ Добавить песню в плейлист',
+        'settings.panel_toggle': '⚙ Человечность, темп, педаль и MIDI',
+        'trainer.record': '● Начать запись исполнения',
 
     },
     'en': {
@@ -1250,6 +1265,21 @@ LANGUAGES = {
         'bug.type_bug_title': '[Bug] {summary}',
         'bug.type_crash_title': '[Crash] {summary}',
         'bug.type_other_title': '[Suggestion] {summary}',
+        'navigation.converter': 'Converter',
+        'navigation.autoplayer': 'Autoplayer',
+        'navigation.trainer': 'Trainer',
+        'navigation.editor': 'Editor',
+        'navigation.trainer_title': 'Trainer and performance recording',
+        'navigation.trainer_hint': 'Record your playing, open saved performances and review play history. Note-by-note practice checking will be developed in a later version.',
+        'navigation.editor_title': 'Note editor',
+        'navigation.editor_no_song': 'Select a song in the playlist first.',
+        'navigation.editor_selected': 'Selected song: {name}',
+        'navigation.editor_hint': 'You can also open the editor by double-clicking a song name in the playlist.',
+        'navigation.converter_title': 'Converter',
+        'navigation.converter_hint': 'Convert MIDI, audio and video into AstraKeys note notation.',
+        'songs.add_to_playlist': '＋ Add song to playlist',
+        'settings.panel_toggle': '⚙ Humanization, tempo, pedal and MIDI',
+        'trainer.record': '● Start recording',
     },
 
 
@@ -3801,11 +3831,11 @@ class BotGUI(QtWidgets.QWidget):
         )
         max_width = max(1, screen.width() - 24)
         max_height = max(1, screen.height() - 24)
-        minimum_width = min(760, max_width)
-        minimum_height = min(600, max_height)
+        minimum_width = min(440, max_width)
+        minimum_height = min(560, max_height)
         self.setMinimumSize(minimum_width, minimum_height)
-        width = min(960, max_width)
-        height = min(800, max_height)
+        width = min(560, max_width)
+        height = min(720, max_height)
         self.setGeometry(
             screen.x() + max(0, (screen.width() - width) // 2),
             screen.y() + max(0, (screen.height() - height) // 2),
@@ -3817,7 +3847,10 @@ class BotGUI(QtWidgets.QWidget):
         # A saved window position may belong to a monitor that is no longer
         # connected. Keep the entire window inside the current work area.
         current = self.geometry()
-        width = min(max(minimum_width, current.width()), max_width)
+        width = min(
+            max(minimum_width, current.width()),
+            min(680, max_width),
+        )
         height = min(max(minimum_height, current.height()), max_height)
         x = min(
             max(current.x(), screen.x()),
@@ -3992,6 +4025,8 @@ class BotGUI(QtWidgets.QWidget):
 
         self.custom_theme_btn.hide()
         self.log_btn.hide()
+        self.converter_nav_btn.hide()
+        self.trainer_nav_btn.hide()
         if self.playlist_tabs.count() > 1:
             self.playlist_tabs.removeTab(1)
         self.playlist_tabs.tabBar().hide()
@@ -4004,6 +4039,7 @@ class BotGUI(QtWidgets.QWidget):
             self.history_btn,
             self.hotkeys_btn,
             self.converter_btn,
+            self.trainer_record_btn,
             self.rec_btn,
             self.playback_btn,
             self.stop_btn,
@@ -4036,6 +4072,37 @@ class BotGUI(QtWidgets.QWidget):
         for w in (self.min_slider, self.max_slider, self.min_lbl, self.max_lbl):
             w.setEnabled(is_delay_mode)
 
+    def set_main_section(self, section):
+        """Switch the compact main navigation without rebuilding app state."""
+        indexes = {
+            "autoplayer": 0,
+            "trainer": 1,
+            "editor": 2,
+            "converter": 3,
+        }
+        if section not in indexes:
+            return
+        self.main_stack.setCurrentIndex(indexes[section])
+        for name, button in self.navigation_buttons.items():
+            button.setChecked(name == section)
+        if section == "editor":
+            current_row = self.song_list.currentRow()
+            current_name = (
+                self.bot.playlist[current_row][0]
+                if 0 <= current_row < len(self.bot.playlist)
+                else self.bot.song_name
+            )
+            if current_name:
+                self.editor_selected_song.setText(
+                    tr("navigation.editor_selected", name=current_name)
+                )
+                self.editor_open_btn.setEnabled(True)
+            else:
+                self.editor_selected_song.setText(
+                    tr("navigation.editor_no_song")
+                )
+                self.editor_open_btn.setEnabled(False)
+
     def _retranslate_ui(self):
         for key, items in self._i18n_widgets.items():
             text = tr(key)
@@ -4053,10 +4120,13 @@ class BotGUI(QtWidgets.QWidget):
         self.mode_combo.addItems([tr('settings.mode1'), tr('settings.mode2')])
         self.mode_combo.setCurrentIndex(self.bot.mode - 1)
         self.mode_combo.blockSignals(False)
-        self.tabs.setTabText(0, tr('settings.tab_params'))
-        self.tabs.setTabText(1, tr('settings.tab_midi'))
+        if self.tabs.count() > 0:
+            self.tabs.setTabText(0, tr('settings.tab_params'))
+        if self.tabs.count() > 1:
+            self.tabs.setTabText(1, tr('settings.tab_midi'))
         self.playlist_tabs.setTabText(0, tr('playlist.local_tab'))
-        self.playlist_tabs.setTabText(1, tr('playlist.shared_tab'))
+        if self.playlist_tabs.count() > 1:
+            self.playlist_tabs.setTabText(1, tr('playlist.shared_tab'))
         self._fill_shared_search_types()
         self.refresh_shared_catalog()
         self._refresh_midi_ports()
@@ -4949,8 +5019,10 @@ class BotGUI(QtWidgets.QWidget):
             self.play_btn.setToolTip(tr('player.start_tooltip'))
         if self.bot.is_recording:
             self.rec_btn.setText("■ " + tr('player.btn_stop_rec'))
+            self.trainer_record_btn.setText("■ " + tr('player.btn_stop_rec'))
         else:
             self.rec_btn.setText("● " + tr('player.btn_record'))
+            self.trainer_record_btn.setText(tr('trainer.record'))
         if self.bot.playback_paused:
             self.pause_btn.setText("▶ " + tr('player.btn_resume_playback'))
         else:
