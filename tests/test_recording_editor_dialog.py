@@ -7,6 +7,7 @@ from pathlib import Path
 
 from PyQt6 import QtWidgets
 
+from astrakeys_core.recordings import _safe_archive_filename
 from astrakeys_ui.recording_editor import RecordingEditorDialog
 
 _APP = None
@@ -82,6 +83,7 @@ def _create_dialog(tmp_path):
         translate=_translate,
         recordings_dir=recordings_dir,
         button_factory=QtWidgets.QPushButton,
+        safe_filename=_safe_archive_filename,
     )
     return dialog, bot
 
