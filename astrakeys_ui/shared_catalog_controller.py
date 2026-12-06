@@ -98,9 +98,11 @@ class SharedCatalogController(QtCore.QObject):
 
     def refresh_online_shared_catalog(self):
         host = self.host
-        if host._shared_catalog_thread is not None:
-            if host._shared_catalog_thread.isRunning():
-                return
+        if (
+            host._shared_catalog_thread is not None
+            and host._shared_catalog_thread.isRunning()
+        ):
+            return
 
         host.refresh_shared_btn.setEnabled(False)
         host.shared_catalog_info.setText(self._tr("playlist.online_loading"))

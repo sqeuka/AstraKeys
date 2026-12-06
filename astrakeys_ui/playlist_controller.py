@@ -44,9 +44,11 @@ class PlaylistController(QtCore.QObject):
     def import_songs_bulk(self):
         """Import multiple playlist sources on a worker thread."""
         host = self.host
-        if self._bulk_import_thread is not None:
-            if self._bulk_import_thread.isRunning():
-                return
+        if (
+            self._bulk_import_thread is not None
+            and self._bulk_import_thread.isRunning()
+        ):
+            return
 
         if self._bulk_worker_factory is None:
             raise RuntimeError("Bulk import worker is not configured")
