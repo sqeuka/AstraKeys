@@ -181,7 +181,7 @@ class PlaylistController:
         try:
             host._save_playlist_silent()
             QtWidgets.QMessageBox.information(host, self.translate('ui.done'), self.playlist_file)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - show unexpected UI persistence errors to the user
             QtWidgets.QMessageBox.critical(host, self.translate('ui.error'), str(e))
 
 
