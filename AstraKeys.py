@@ -45,6 +45,7 @@ except ImportError:
     HAS_WEBENGINE = False
 
 from astrakeys_app.playlist_service import PlaylistService
+from astrakeys_app.transport_state import PlaybackTransportState
 from astrakeys_app.playback_service import TimedPlaybackService
 from astrakeys_app.song_playback_service import SongPlaybackService
 from astrakeys_app.keyboard_input import KeyboardInputRouter
@@ -1657,6 +1658,7 @@ class RobloxPianoBot(QtCore.QObject):
         midi_service: MidiOutputService | None = None,
     ):
         super().__init__()
+        self._transport_state = PlaybackTransportState()
         self.settings_store = get_settings_store(SETTINGS_FILE)
         self.keyboard_backend = keyboard_backend or PynputKeyboardBackend()
         self.keyboard = self.keyboard_backend.controller
@@ -1759,6 +1761,68 @@ class RobloxPianoBot(QtCore.QObject):
         self.key_state_backend = WindowsKeyStateBackend()
         if self.key_state_backend.available:
             threading.Thread(target=self._pedal_watchdog, daemon=True).start()
+
+    @property
+    def playing(self):
+        return self._transport_state.playing
+
+    @playing.setter
+    def playing(self, value):
+        self._transport_state.playing = bool(value)
+
+    @property
+    def restart(self):
+        return self._transport_state.restart
+
+    @restart.setter
+    def restart(self, value):
+        self._transport_state.restart = bool(value)
+
+    @property
+    def skip_notes(self):
+        return self._transport_state.skip_notes
+
+    @skip_notes.setter
+    def skip_notes(self, value):
+        self._transport_state.skip_notes = int(value)
+
+    @property
+    def note_index(self):
+        return self._transport_state.note_index
+
+    @note_index.setter
+    def note_index(self, value):
+        self._transport_state.note_index = int(value)
+
+    @property
+    def freeze_note(self):
+        return self._transport_state.freeze_note
+
+    @freeze_note.setter
+    def freeze_note(self, value):
+        self._transport_state.freeze_note = bool(value)
+
+    @property
+    def frozen_note_index(self):
+        return self._transport_state.frozen_note_index
+
+    @frozen_note_index.setter
+    def frozen_note_index(self, value):
+        self._transport_state.frozen_note_index = int(value)
+
+    @property
+    def progress(self):
+        return self._transport_state.progress
+
+    @progress.setter
+    def progress(self, value):
+        self._transport_state.progress = int(value)
+
+    def _consume_restart_request(self):
+        return self._transport_state.consume_restart()
+
+    def _consume_skip_request(self):
+        return self._transport_state.consume_skip()
 
     @property
     def midi_port(self):
@@ -2820,11 +2884,11 @@ class RobloxPianoBot(QtCore.QObject):
                 self.toggle_play_smart()
                 self._gui_update()
             elif matched_action == "restart":
-                self.restart = True
+                self._transport_state.request_restart()
             elif matched_action == "skip_fwd":
-                self.skip_notes += 25
+                self._transport_state.request_skip(25)
             elif matched_action == "skip_back":
-                self.skip_notes -= 25
+                self._transport_state.request_skip(-25)
             elif matched_action == "pause_playback":
                 self.toggle_playback_pause()
             elif matched_action == "freeze":

@@ -50,6 +50,8 @@ class SongPlaybackHost(Protocol):
     mode: int
     _force_release_all: bool
 
+    def _consume_restart_request(self) -> bool: ...
+    def _consume_skip_request(self) -> int: ...
     def _update_overlay_notes(self) -> None: ...
     def _release_active_chord(self, chord: list[str], *, ctrl: bool) -> None: ...
     def _release_ctrl(self) -> None: ...
@@ -101,8 +103,7 @@ class SongPlaybackService:
                     time.sleep(0.05)
                     continue
                 host._update_overlay_notes()
-                if host.restart:
-                    host.restart = False
+                if host._consume_restart_request():
                     host.note_index = 0
                     host.frozen_note_index = 0
                     host.progress = 0
@@ -147,9 +148,8 @@ class SongPlaybackService:
                 if char.isspace():
                     host.note_index += 1
                     continue
-                if host.skip_notes != 0:
-                    delta = host.skip_notes
-                    host.skip_notes = 0
+                delta = host._consume_skip_request()
+                if delta != 0:
                     pos = host.note_index
                     if delta > 0:
                         for _ in range(delta):
