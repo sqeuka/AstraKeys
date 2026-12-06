@@ -16,7 +16,7 @@ class HoverButton(QtWidgets.QPushButton):
         self._hover_effect = QtWidgets.QGraphicsOpacityEffect(self)
         self._hover_effect.setOpacity(1.0)
         self.setGraphicsEffect(self._hover_effect)
-        self._hover_animation = QtWidgets.QPropertyAnimation(
+        self._hover_animation = QtCore.QPropertyAnimation(
             self._hover_effect, b"opacity"
         )
         self._hover_animation.setDuration(self.ANIMATION_DURATION_MS)
