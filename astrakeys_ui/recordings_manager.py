@@ -18,9 +18,6 @@ from astrakeys_core.recordings import (
     write_recordings_archive,
 )
 
-from .widgets import HoverButton
-
-
 logger = logging.getLogger("AstraKeys.recordings_manager")
 
 
@@ -51,6 +48,7 @@ class RecordingsManagerDialog(QtWidgets.QDialog):
         recordings_dir: str | Path,
         recordings_index_path: str | Path,
         editor_dialog_factory: Callable[..., QtWidgets.QDialog],
+        button_factory: Callable[[str], QtWidgets.QPushButton],
     ):
         super().__init__(parent)
         self.bot = bot
@@ -58,6 +56,7 @@ class RecordingsManagerDialog(QtWidgets.QDialog):
         self.recordings_dir = Path(recordings_dir)
         self.recordings_index_path = Path(recordings_index_path)
         self._editor_dialog_factory = editor_dialog_factory
+        self._button_factory = button_factory
         self.setWindowTitle(self._tr("recordings.title"))
         self.setMinimumSize(820, 560)
         self.init_ui()
@@ -116,7 +115,7 @@ class RecordingsManagerDialog(QtWidgets.QDialog):
             (self._tr("recordings.delete"), self.delete_selected),
         )
         for position, (label, slot) in enumerate(action_items):
-            button = HoverButton(label)
+            button = self._button_factory(label)
             button.setMinimumHeight(34)
             button.setSizePolicy(
                 QtWidgets.QSizePolicy.Policy.Expanding,
@@ -139,7 +138,7 @@ class RecordingsManagerDialog(QtWidgets.QDialog):
             (self._tr("recordings.clean"), self.clean_non_favorite),
         )
         for position, (label, slot) in enumerate(file_items):
-            button = HoverButton(label)
+            button = self._button_factory(label)
             button.setMinimumHeight(32)
             button.setSizePolicy(
                 QtWidgets.QSizePolicy.Policy.Expanding,
