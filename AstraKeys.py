@@ -1785,8 +1785,9 @@ class RobloxPianoBot(QtCore.QObject):
         self.current_transpose = self.initial_transpose
 
         logger.info(f"Bot initialized. auto_play_no_pedal={self.auto_play_no_pedal}")
-        # ApplicationRuntime owns all application-wide worker threads.
+        # ApplicationRuntime owns long-running workers and transient playback tasks.
         self.key_state_backend = WindowsKeyStateBackend()
+        self.application_runtime = ApplicationRuntime(self)
 
     @property
     def playing(self):
@@ -2829,16 +2830,23 @@ class RobloxPianoBot(QtCore.QObject):
         self.release_all()
         if not self._preview_active:
             activate_roblox_window()
-        self.playback_thread = threading.Thread(target=self._playback_worker, daemon=True)
-        self.playback_thread.start()
+        self.playback_thread = self.application_runtime.start_task(
+            "timed-playback",
+            self._playback_worker,
+        )
+        if self.playback_thread is None:
+            self.playback_stop = True
+            self.is_playback = False
+            self._preview_active = False
+            return
         self._gui_update()
 
     def stop_playback(self):
-        if not self.is_playback:
+        worker = self.playback_thread
+        if not self.is_playback and not (worker and worker.is_alive()):
             return
         self.playback_stop = True
-        if self.playback_thread:
-            self.playback_thread.join(0.5)
+        self.application_runtime.stop_task("timed-playback", timeout=0.5)
         self.is_playback = False
         self.release_all()
         self._preview_active = False
@@ -6238,7 +6246,7 @@ def main(argv=None):
     apply_theme(app)
 
     gui = BotGUI(bot)
-    runtime = ApplicationRuntime(bot)
+    runtime = bot.application_runtime
     app.aboutToQuit.connect(runtime.stop)
     runtime.start()
     gui.show()

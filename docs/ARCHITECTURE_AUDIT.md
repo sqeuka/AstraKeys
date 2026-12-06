@@ -623,3 +623,10 @@ Unix packaging follow-up: Nuitka's DLL inclusion is filtered for *.dll, so
 Windows-only PortAudio binaries bundled with sounddevice are not passed into
 macOS/Linux builds. Frozen executable path and filename checks now account for
 Unix app-mode binaries that do not use a Windows .exe suffix.
+
+
+Timed recording playback also uses the same runtime-owned task registry. The bot
+requests a named transient task instead of creating a thread, and asks the
+runtime to join it after setting its cancellation flag. The runtime rejects
+new tasks after application shutdown and prevents duplicate workers for a task
+that is already active.

@@ -54,21 +54,69 @@ class ApplicationRuntime:
         with self._lock:
             return dict(self._workers)
 
-    def _start_worker(self, name: str, target) -> None:
+    def start_task(self, name: str, target) -> Thread | None:
+        """Start a transient worker under runtime ownership.
+
+        Repeated starts for a still-running task return the existing worker.
+        After shutdown begins, no new worker can be created.
+        """
+        task_name = str(name).strip()
+        if not task_name:
+            raise ValueError("task name cannot be empty")
+        if not callable(target):
+            raise TypeError("task target must be callable")
+
         def run() -> None:
             try:
                 target()
             except Exception:
-                logger.exception("Background worker %s failed", name)
+                logger.exception("Background worker %s failed", task_name)
 
-        worker = Thread(
-            target=run,
-            name=f"AstraKeys-{name}",
-            daemon=True,
-        )
         with self._lock:
-            self._workers[name] = worker
-        worker.start()
+            if self._stopped or self._stop_event.is_set():
+                return None
+
+            existing = self._workers.get(task_name)
+            if existing is not None and existing.is_alive():
+                return existing
+
+            worker = Thread(
+                target=run,
+                name=f"AstraKeys-{task_name}",
+                daemon=True,
+            )
+            self._workers[task_name] = worker
+            try:
+                worker.start()
+            except Exception:
+                if self._workers.get(task_name) is worker:
+                    self._workers.pop(task_name, None)
+                raise
+            return worker
+
+    def stop_task(self, name: str, *, timeout: float | None = None) -> bool:
+        """Join a managed transient task after its owner signals cancellation."""
+        with self._lock:
+            worker = self._workers.get(str(name).strip())
+        if worker is None:
+            return False
+        if worker is current_thread():
+            return False
+
+        join_timeout = self.join_timeout if timeout is None else float(timeout)
+        if join_timeout < 0:
+            raise ValueError("timeout cannot be negative")
+        try:
+            worker.join(join_timeout)
+        except RuntimeError:
+            logger.debug("Skipped join for unstarted worker %s", worker.name)
+            return True
+        return not worker.is_alive()
+
+    def _start_worker(self, name: str, target) -> None:
+        worker = self.start_task(name, target)
+        if worker is None:
+            raise RuntimeError(f"Application runtime cannot start worker {name!r}")
 
     def start(self) -> bool:
         """Start eligible workers once. Return False for repeated starts."""

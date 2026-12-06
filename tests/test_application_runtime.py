@@ -97,3 +97,51 @@ def test_application_runtime_rejects_negative_join_timeout():
         assert "join_timeout" in str(exc)
     else:
         raise AssertionError("negative join timeout should be rejected")
+
+
+
+def test_application_runtime_manages_transient_tasks_and_prevents_duplicates():
+    host = FakeRuntimeHost()
+    runtime = ApplicationRuntime(host, join_timeout=1)
+    started = Event()
+    release = Event()
+
+    def task():
+        started.set()
+        release.wait(2)
+
+    first = runtime.start_task("timed-playback", task)
+
+    assert first is not None
+    assert started.wait(1)
+    assert runtime.start_task("timed-playback", lambda: None) is first
+
+    release.set()
+    assert runtime.stop_task("timed-playback", timeout=1) is True
+    assert not first.is_alive()
+    assert runtime.workers["timed-playback"] is first
+
+
+def test_application_runtime_rejects_empty_or_non_callable_tasks():
+    runtime = ApplicationRuntime(FakeRuntimeHost())
+
+    try:
+        runtime.start_task(" ", lambda: None)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("empty task names must be rejected")
+
+    try:
+        runtime.start_task("invalid", None)
+    except TypeError:
+        pass
+    else:
+        raise AssertionError("non-callable task targets must be rejected")
+
+
+def test_application_runtime_does_not_start_tasks_after_shutdown():
+    runtime = ApplicationRuntime(FakeRuntimeHost())
+    runtime.stop()
+
+    assert runtime.start_task("timed-playback", lambda: None) is None
