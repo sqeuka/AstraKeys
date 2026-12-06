@@ -15,7 +15,8 @@ def _app():
 
 
 def _tr(message, **values):
-    return message.format(**values) if values else message
+    suffix = " ".join(f"{key}={value}" for key, value in values.items())
+    return f"{message} {suffix}".strip()
 
 
 class FakeBot:
@@ -48,7 +49,7 @@ class FakeBot:
 def _dialog(tmp_path, bot):
     _app()
     recordings_dir = tmp_path / "recordings"
-    recordings_dir.mkdir(exist_ok=True)
+    recordings_dir.mkdir(parents=True, exist_ok=True)
     return RecordingsManagerDialog(
         bot,
         translate=_tr,
