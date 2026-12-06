@@ -636,3 +636,9 @@ The MIDI output test now runs as a named runtime task and observes the runtime
 shutdown event, ensuring a held test note is released even when the app closes.
 Debounced settings writes use a parent-owned Qt timer rather than a Python
 threading.Timer, so persistence callbacks stay on the GUI thread.
+
+
+Shutdown remains idempotent while allowing repeated join attempts after a worker
+exceeds the first timeout. The runtime logs workers that remain alive, and
+one-time shutdown callbacks and key release are not repeated on subsequent
+cleanup attempts.

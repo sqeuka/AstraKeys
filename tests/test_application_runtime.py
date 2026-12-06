@@ -145,3 +145,31 @@ def test_application_runtime_does_not_start_tasks_after_shutdown():
     runtime.stop()
 
     assert runtime.start_task("timed-playback", lambda: None) is None
+
+
+
+def test_runtime_stop_can_retry_join_after_worker_exceeds_first_timeout():
+    host = FakeRuntimeHost()
+    runtime = ApplicationRuntime(host, join_timeout=0.01)
+    started = Event()
+    release = Event()
+
+    def uncooperative_task():
+        started.set()
+        release.wait(2)
+
+    worker = runtime.start_task("slow-cleanup", uncooperative_task)
+
+    assert worker is not None
+    assert started.wait(1)
+
+    runtime.stop()
+
+    assert worker.is_alive()
+    assert host.release_calls == 1
+
+    release.set()
+    runtime.stop()
+
+    assert not worker.is_alive()
+    assert host.release_calls == 1
