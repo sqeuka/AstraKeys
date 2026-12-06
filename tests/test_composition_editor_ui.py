@@ -9,8 +9,8 @@ from astrakeys_ui.composition_editor import (
 )
 
 
-def _translate(key, **values):
-    return key.format(**values) if values else key
+def _translate(message, **values):
+    return message.format(**values) if values else message
 
 
 def test_piano_keyboard_builds_mapped_white_and_black_keys():
