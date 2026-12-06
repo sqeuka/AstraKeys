@@ -5,7 +5,14 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Iterable
 
-from .notes import MIXED_TOKEN_RE, ROBLOX_KEYS, TIMED_MARKER
+from .notes import (
+    MIXED_TOKEN_RE,
+    ROBLOX_KEYS,
+    TIMED_MARKER,
+    TRANSPOSE_END,
+    TRANSPOSE_START,
+    is_valid_key,
+)
 
 
 @dataclass(frozen=True)
@@ -31,17 +38,48 @@ def extract_practice_notes(
         source = source[len(TIMED_MARKER):]
 
     notes: list[PracticeNote] = []
-    for match in MIXED_TOKEN_RE.finditer(source):
-        token = match.group(1).strip()
-        action = (match.group(4) or "").casefold()
-        if not token or action == "release":
-            continue
-        if token.startswith("[") and token.endswith("]"):
-            token = token[1:-1]
-        token = token.replace("~", "")
-        keys = tuple(dict.fromkeys(char for char in token if char in ROBLOX_KEYS))
-        if keys:
-            notes.append(PracticeNote(keys=keys))
+    if str(song or "").startswith(TIMED_MARKER):
+        for match in MIXED_TOKEN_RE.finditer(source):
+            token = match.group(1).strip()
+            action = (match.group(4) or "").casefold()
+            if not token or action == "release":
+                continue
+            if token.startswith("[") and token.endswith("]"):
+                token = token[1:-1]
+            token = token.replace("~", "")
+            keys = tuple(dict.fromkeys(char for char in token if is_valid_key(char)))
+            if keys:
+                notes.append(PracticeNote(keys=keys))
+    else:
+        # Match the normal playback parser: unbracketed characters are
+        # successive notes, while each [ ... ] group is one chord.
+        index = 0
+        while index < len(source):
+            char = source[index]
+            if char.isspace() or char == "~":
+                index += 1
+                continue
+            if char == TRANSPOSE_START:
+                end = source.find(TRANSPOSE_END, index + 1)
+                index = end + 1 if end >= 0 else index + 1
+                continue
+            if char == "[":
+                end = source.find("]", index + 1)
+                if end < 0:
+                    index += 1
+                    continue
+                keys = tuple(
+                    dict.fromkeys(
+                        key for key in source[index + 1:end]
+                        if is_valid_key(key) and key != "~"
+                    )
+                )
+                index = end + 1
+            else:
+                keys = (char,) if is_valid_key(char) else ()
+                index += 1
+            if keys:
+                notes.append(PracticeNote(keys=keys))
 
     offset = max(0, int(start))
     result = notes[offset:]
@@ -71,6 +109,10 @@ class TrainerSession:
     @property
     def upcoming(self) -> list[PracticeNote]:
         return self.notes[self.index:self.index + 6]
+
+    @property
+    def pending_keys(self) -> tuple[str, ...]:
+        return tuple(sorted(self._pending))
 
     @property
     def completed(self) -> bool:
