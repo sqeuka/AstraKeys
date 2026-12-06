@@ -250,7 +250,7 @@ class RecordingsManagerDialog(QtWidgets.QDialog):
         if not json_file:
             return None
         for index, entry in enumerate(self.bot.recordings_index):
-            if entry.get("json_file") == json_file:
+            if isinstance(entry, dict) and entry.get("json_file") == json_file:
                 return index
         return None
 

@@ -50,6 +50,100 @@ class MidiParserTest {
         assertEquals(500L, notes.single().durationMs)
     }
 
+    @Test
+    fun supportsRunningStatusForRepeatedNoteOnAndNoteOffEvents() {
+        val midi = midiFile(
+            track(
+                0, 0x90, 60, 100,
+                0x83, 0x60, 61, 80, // running status: note-on
+                0x83, 0x60, 0x80, 60, 0,
+                0x83, 0x60, 61, 0, // running status: note-off
+                0, 0xFF, 0x2F, 0
+            )
+        )
+
+        val notes = MidiParser.parse(midi)
+
+        assertEquals(2, notes.size)
+        assertEquals(60, notes[0].pitch)
+        assertEquals(0L, notes[0].startMs)
+        assertEquals(1_000L, notes[0].durationMs)
+        assertEquals(100, notes[0].velocity)
+        assertEquals(61, notes[1].pitch)
+        assertEquals(500L, notes[1].startMs)
+        assertEquals(1_000L, notes[1].durationMs)
+        assertEquals(80, notes[1].velocity)
+    }
+
+    @Test
+    fun pairsOverlappingSamePitchNotesInPressOrder() {
+        val midi = midiFile(
+            track(
+                0, 0x90, 60, 100,
+                0x78, 0x90, 60, 80,
+                0x78, 0x80, 60, 0,
+                0x78, 0x80, 60, 0,
+                0, 0xFF, 0x2F, 0
+            )
+        )
+
+        val notes = MidiParser.parse(midi)
+
+        assertEquals(2, notes.size)
+        assertEquals(0L, notes[0].startMs)
+        assertEquals(250L, notes[0].durationMs)
+        assertEquals(100, notes[0].velocity)
+        assertEquals(125L, notes[1].startMs)
+        assertEquals(250L, notes[1].durationMs)
+        assertEquals(80, notes[1].velocity)
+    }
+
+    @Test
+    fun sustainPedalStateIsIndependentForEachMidiChannel() {
+        val midi = midiFile(
+            track(
+                0, 0x90, 60, 100,
+                0, 0xB0, 64, 127,
+                0x83, 0x60, 0x80, 60, 0,
+                0, 0x91, 64, 90,
+                0x83, 0x60, 0x81, 64, 0,
+                0, 0xB1, 64, 0,
+                0x83, 0x60, 0xB0, 64, 0,
+                0, 0xFF, 0x2F, 0
+            )
+        )
+
+        val notes = MidiParser.parse(midi)
+
+        assertEquals(2, notes.size)
+        assertEquals(60, notes[0].pitch)
+        assertEquals(0L, notes[0].startMs)
+        assertEquals(1_500L, notes[0].durationMs)
+        assertEquals(64, notes[1].pitch)
+        assertEquals(500L, notes[1].startMs)
+        assertEquals(500L, notes[1].durationMs)
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun rejectsAnUnexpectedEndOfMidiData() {
+        MidiParser.parse(byteArrayOf())
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun rejectsADataByteWithoutAnInitialRunningStatus() {
+        MidiParser.parse(midiFile(track(0, 60, 100, 0, 0xFF, 0x2F, 0)))
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun rejectsAnUnterminatedVariableLengthDelta() {
+        MidiParser.parse(midiFile(track(0x81)))
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun rejectsMetaEventsThatRunPastTheTrackBoundary() {
+        MidiParser.parse(midiFile(track(0, 0xFF, 0x01, 10, 0x41)))
+    }
+
     private fun midiFile(vararg tracks: ByteArray): ByteArray {
         val out = ByteArrayOutputStreamCompat()
         out.ascii("MThd")

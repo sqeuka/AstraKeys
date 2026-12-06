@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import sys
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -176,3 +177,230 @@ def test_checkpoint_redownloads_invalid_existing_model(tmp_path, monkeypatch):
     assert checkpoint.read_bytes() == b"12345678"
     assert transcription._has_valid_bytedance_checkpoint(checkpoint)
     assert not list(tmp_path.glob("*.part"))
+
+
+def test_available_backends_reports_transkun_before_bytedance(monkeypatch):
+    availability = {
+        "transkun": True,
+        "piano_transcription_inference": True,
+    }
+    monkeypatch.setattr(
+        transcription,
+        "_module_available",
+        lambda name: availability.get(name, False),
+    )
+    monkeypatch.setattr(transcription.shutil, "which", lambda name: None)
+
+    assert transcription.available_transcription_backends() == (
+        "transkun",
+        "bytedance",
+    )
+
+
+def test_pick_backend_auto_prefers_transkun_and_rejects_missing_backends(monkeypatch):
+    monkeypatch.setattr(
+        transcription,
+        "available_transcription_backends",
+        lambda: ("transkun", "bytedance"),
+    )
+    assert transcription.pick_backend("auto") == "transkun"
+
+    monkeypatch.setattr(
+        transcription,
+        "available_transcription_backends",
+        lambda: (),
+    )
+    with pytest.raises(RuntimeError, match="Transkun"):
+        transcription.pick_backend("auto")
+
+
+def test_pick_backend_rejects_unknown_or_unavailable_explicit_choice(monkeypatch):
+    monkeypatch.setattr(
+        transcription,
+        "available_transcription_backends",
+        lambda: ("transkun",),
+    )
+
+    with pytest.raises(ValueError, match="Неизвестный backend"):
+        transcription.pick_backend("other")
+    with pytest.raises(RuntimeError, match="piano_transcription_inference"):
+        transcription.pick_backend("bytedance")
+
+
+def test_find_ffmpeg_prefers_path_then_falls_back_to_imageio(monkeypatch):
+    monkeypatch.setattr(transcription.shutil, "which", lambda name: "/usr/bin/ffmpeg")
+    assert transcription.find_ffmpeg() == "/usr/bin/ffmpeg"
+
+    monkeypatch.setattr(transcription.shutil, "which", lambda name: None)
+    monkeypatch.setattr(
+        transcription,
+        "_module_available",
+        lambda name: name == "imageio_ffmpeg",
+    )
+    monkeypatch.setitem(
+        sys.modules,
+        "imageio_ffmpeg",
+        SimpleNamespace(get_ffmpeg_exe=lambda: "/bundled/ffmpeg"),
+    )
+    assert transcription.find_ffmpeg() == "/bundled/ffmpeg"
+
+
+def test_find_ffmpeg_reports_missing_system_and_bundled_executable(monkeypatch):
+    monkeypatch.setattr(transcription.shutil, "which", lambda name: None)
+    monkeypatch.setattr(transcription, "_module_available", lambda name: False)
+
+    with pytest.raises(RuntimeError, match="FFmpeg не найден"):
+        transcription.find_ffmpeg()
+
+
+def test_extract_audio_invokes_ffmpeg_and_checks_output(tmp_path, monkeypatch):
+    source = tmp_path / "input.mp4"
+    source.write_bytes(b"video")
+    destination = tmp_path / "output.wav"
+    commands = []
+
+    monkeypatch.setattr(
+        transcription,
+        "find_ffmpeg",
+        lambda: "/usr/bin/ffmpeg",
+    )
+
+    def fake_run(command, **kwargs):
+        commands.append((command, kwargs))
+        destination.write_bytes(b"wav")
+        return SimpleNamespace(returncode=0, stderr="")
+
+    monkeypatch.setattr(transcription.subprocess, "run", fake_run)
+    transcription.extract_audio(source, destination)
+
+    command, kwargs = commands[0]
+    assert command[0] == "/usr/bin/ffmpeg"
+    assert command[command.index("-i") + 1] == str(source)
+    assert command[-1] == str(destination)
+    assert "-vn" in command
+    assert "-ar" in command and "44100" in command
+    assert kwargs["timeout"] == 3600
+    assert kwargs["check"] is False
+    assert destination.read_bytes() == b"wav"
+
+
+def test_extract_audio_reports_ffmpeg_failure_and_stderr(tmp_path, monkeypatch):
+    source = tmp_path / "input.wav"
+    source.write_bytes(b"source")
+    destination = tmp_path / "output.wav"
+    monkeypatch.setattr(transcription, "find_ffmpeg", lambda: "ffmpeg")
+    monkeypatch.setattr(
+        transcription.subprocess,
+        "run",
+        lambda *_args, **_kwargs: SimpleNamespace(
+            returncode=1,
+            stderr="unsupported codec",
+        ),
+    )
+
+    with pytest.raises(RuntimeError, match="unsupported codec"):
+        transcription.extract_audio(source, destination)
+
+
+def test_transkun_transcription_runs_in_temp_directory_and_reads_midi(
+    tmp_path, monkeypatch
+):
+    source = tmp_path / "piano.wav"
+    source.write_bytes(b"audio")
+    extracted = []
+    commands = []
+    parsed = [(0.0, 0.25, 60, 100)]
+
+    monkeypatch.setattr(transcription, "pick_backend", lambda _choice: "transkun")
+    monkeypatch.setattr(transcription, "pick_device", lambda _choice: "cpu")
+    monkeypatch.setattr(
+        transcription.shutil,
+        "which",
+        lambda name: "/tools/transkun" if name == "transkun" else None,
+    )
+
+    def fake_extract_audio(source_path, destination):
+        extracted.append((Path(source_path), Path(destination)))
+        Path(destination).write_bytes(b"wav")
+
+    def fake_run(command, **kwargs):
+        commands.append((command, kwargs))
+        Path(command[2]).write_bytes(b"MThd")
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr(transcription, "extract_audio", fake_extract_audio)
+    monkeypatch.setattr(transcription.subprocess, "run", fake_run)
+    monkeypatch.setattr(
+        transcription,
+        "read_midi",
+        lambda path, **kwargs: parsed if Path(path).is_file() and kwargs == {
+            "include_drums": True,
+            "respect_sustain": True,
+        } else pytest.fail("unexpected MIDI read arguments"),
+    )
+    messages = []
+
+    result = transcription.transcribe_audio(
+        source,
+        backend_choice="transkun",
+        device_choice="cpu",
+        log=messages.append,
+    )
+
+    assert result == parsed
+    assert extracted and extracted[0][0] == source
+    command, kwargs = commands[0]
+    assert command[:2] == ["/tools/transkun", str(extracted[0][1])]
+    assert command[3:] == ["--device", "cpu"]
+    assert kwargs["timeout"] == 3600
+    assert kwargs["check"] is False
+    assert messages
+
+
+def test_transkun_transcription_fails_clearly_when_executable_is_missing(
+    tmp_path, monkeypatch
+):
+    source = tmp_path / "piano.wav"
+    source.write_bytes(b"audio")
+    monkeypatch.setattr(transcription, "pick_backend", lambda _choice: "transkun")
+    monkeypatch.setattr(transcription, "pick_device", lambda _choice: "cpu")
+    monkeypatch.setattr(transcription.shutil, "which", lambda _name: None)
+    monkeypatch.setattr(
+        transcription,
+        "extract_audio",
+        lambda _source, destination: Path(destination).write_bytes(b"wav"),
+    )
+
+    with pytest.raises(RuntimeError, match="Команда transkun не найдена"):
+        transcription.transcribe_audio(source, backend_choice="transkun")
+
+
+def test_transkun_transcription_includes_process_error_details(
+    tmp_path, monkeypatch
+):
+    source = tmp_path / "piano.wav"
+    source.write_bytes(b"audio")
+    monkeypatch.setattr(transcription, "pick_backend", lambda _choice: "transkun")
+    monkeypatch.setattr(transcription, "pick_device", lambda _choice: "cpu")
+    monkeypatch.setattr(
+        transcription.shutil,
+        "which",
+        lambda name: "/tools/transkun" if name == "transkun" else None,
+    )
+    monkeypatch.setattr(
+        transcription,
+        "extract_audio",
+        lambda _source, destination: Path(destination).write_bytes(b"wav"),
+    )
+    monkeypatch.setattr(
+        transcription.subprocess,
+        "run",
+        lambda *_args, **_kwargs: SimpleNamespace(
+            returncode=2,
+            stdout="",
+            stderr="model failed",
+        ),
+    )
+
+    with pytest.raises(RuntimeError, match="model failed"):
+        transcription.transcribe_audio(source, backend_choice="transkun")

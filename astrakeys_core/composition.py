@@ -46,8 +46,11 @@ def serialize_composition(
     if not events:
         return ""
 
+    # Keep the full tenth-millisecond precision even for long songs.
+    # General format (:g) switches to six significant digits and silently
+    # rounds large timestamps, which breaks exact timed playback on long pieces.
     tokens = [
-        f"{key} {{{time_ms:g}ms {'release' if action == 0 else 'press'}}}"
+        f"{key} {{{time_ms:.1f}ms {'release' if action == 0 else 'press'}}}"
         for time_ms, action, key in events
     ]
     return TIMED_MARKER + " ".join(tokens)

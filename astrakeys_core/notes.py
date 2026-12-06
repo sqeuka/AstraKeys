@@ -4,6 +4,7 @@ This module deliberately has no Qt, Windows API, audio-device or keyboard-hook
 dependencies so the parser and note mapping can be tested independently.
 """
 
+import math
 import re
 from dataclasses import dataclass
 
@@ -166,6 +167,7 @@ TIMED_MARKER = '\x03TIMED\x03'
 # One grid cell is 0.1 ms. Integer cells avoid cumulative float drift while
 # retaining the event precision used by the timed playback parser.
 TIMED_GRID_STEP_MS = 0.1
+MAX_TIMED_EVENT_MS = 24 * 60 * 60 * 1000
 
 TIMED_NOTE_RE = re.compile(
     r'(\[[^\]]+\]|[^\s{]+)'
@@ -191,8 +193,21 @@ def is_timed_note_text(text):
 
 
 def parse_timed_note_text(text, default_gap_ms=150, hold_ms=120):
-    if not text:
+    if not isinstance(text, str) or not text:
         return None
+
+    try:
+        default_gap_ms = float(default_gap_ms)
+        hold_ms = float(hold_ms)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError("default_gap_ms and hold_ms must be finite positive numbers") from exc
+    if (
+        not math.isfinite(default_gap_ms)
+        or not math.isfinite(hold_ms)
+        or not 0 < default_gap_ms <= MAX_TIMED_EVENT_MS
+        or not 0 < hold_ms <= MAX_TIMED_EVENT_MS
+    ):
+        raise ValueError("default_gap_ms and hold_ms must be finite positive numbers")
 
     tokens = []
     ctrl_pending = False
@@ -218,12 +233,24 @@ def parse_timed_note_text(text, default_gap_ms=150, hold_ms=120):
             continue
 
         is_chord = len(keys) > 1
+        parsed_time = None
+        if time_value is not None:
+            try:
+                parsed_time = float(time_value) * (
+                    TIMED_GRID_STEP_MS if time_unit.lower() == "g" else 1.0
+                )
+            except (TypeError, ValueError, OverflowError):
+                continue
+            if (
+                not math.isfinite(parsed_time)
+                or parsed_time < 0
+                or parsed_time > MAX_TIMED_EVENT_MS
+            ):
+                continue
+
         tok = {
             'keys': keys,
-            'time': (
-                float(time_value) * (TIMED_GRID_STEP_MS if time_unit.lower() == "g" else 1.0)
-                if time_value is not None else None
-            ),
+            'time': parsed_time,
             'action': action.lower() if action else None,
         }
         if ctrl_pending:
@@ -250,7 +277,7 @@ def parse_timed_note_text(text, default_gap_ms=150, hold_ms=120):
             if times[first] <= 0:
                 step = default_gap_ms
                 for i in range(first):
-                    times[i] = times[first] - (first - i) * step
+                    times[i] = max(0.0, times[first] - (first - i) * step)
             else:
                 step = times[first] / first
                 for i in range(first):
@@ -288,6 +315,7 @@ def parse_timed_note_text(text, default_gap_ms=150, hold_ms=120):
         t = times[i]
         if t is None:
             continue
+        t = min(max(t, 0.0), MAX_TIMED_EVENT_MS)
         keys = tok['keys']
         action = tok['action']
         ctrl_flag = bool(tok.get('ctrl'))
@@ -315,7 +343,7 @@ def parse_timed_note_text(text, default_gap_ms=150, hold_ms=120):
         # Synthesize a release only if no matching explicit release exists.
         if release_ms is None:
             events.append({
-                'time': round((t + hold_ms) / 1000.0, 4),
+                'time': round(min(t + hold_ms, MAX_TIMED_EVENT_MS) / 1000.0, 4),
                 'key': keys,
                 'action': 'release',
                 'ctrl': ctrl_flag,
