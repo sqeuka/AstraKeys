@@ -39,6 +39,7 @@ def test_extract_practice_notes_treats_only_bracketed_characters_as_a_chord():
 def test_trainer_session_scores_single_notes_and_chords():
     session = TrainerSession(extract_practice_notes("q [we] r"))
 
+    assert session.accuracy is None
     assert session.press("q") == "correct"
     assert session.press("w") == "partial"
     assert session.press("e") == "correct"
@@ -72,6 +73,7 @@ def test_empty_trainer_session_is_completed_and_has_zero_progress():
 
     assert session.completed
     assert session.progress == 0
+    assert session.accuracy is None
     assert session.press("q") == "completed"
 
 
@@ -99,7 +101,8 @@ def test_trainer_scores_relative_rhythm_for_timed_phrases():
 
     assert session.press("q", timestamp=10.0) == "correct"
     assert session.press("w", timestamp=10.5) == "completed"
-    assert session.timing_errors_ms == [0.0, 0.0]
+    assert session.timing_errors_ms == [0.0]
+    assert session.timing_scored == 1
     assert session.timing_accuracy == 100
 
 
@@ -117,7 +120,9 @@ def test_trainer_reduces_rhythm_score_for_late_or_early_notes():
     session.press("w", timestamp=10.2)
 
     assert abs(session.last_timing_error_ms + 300.0) < 0.001
-    assert session.timing_accuracy == 50
+    assert session.timing_errors_ms == [-300.0]
+    assert session.timing_scored == 1
+    assert session.timing_accuracy == 0
 
 
 def test_chord_timing_uses_first_key_as_the_actual_onset():
@@ -133,6 +138,7 @@ def test_chord_timing_uses_first_key_as_the_actual_onset():
     assert session.press("w", timestamp=20.0) == "partial"
     assert session.press("e", timestamp=20.03) == "correct"
     assert session.press("q", timestamp=20.5) == "completed"
+    assert session.timing_scored == 1
     assert session.timing_accuracy == 100
 
 
@@ -143,3 +149,17 @@ def test_plain_text_practice_does_not_claim_rhythm_scoring():
     session.press("w", timestamp=10.0)
 
     assert session.timing_accuracy is None
+
+
+def test_single_timed_note_is_a_baseline_not_a_perfect_rhythm_score():
+    session = TrainerSession(
+        extract_practice_notes(
+            TIMED_MARKER + "q {250ms press} q {400ms release}"
+        )
+    )
+
+    assert session.press("q", timestamp=12.5) == "completed"
+    assert session.timing_errors_ms == []
+    assert session.timing_scored == 0
+    assert session.timing_accuracy is None
+    assert session.last_timing_error_ms is None

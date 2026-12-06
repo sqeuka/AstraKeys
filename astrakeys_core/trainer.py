@@ -147,9 +147,11 @@ class TrainerSession:
         return round(self.index * 100 / len(self.notes))
 
     @property
-    def accuracy(self) -> int:
+    def accuracy(self) -> int | None:
         attempts = self.correct + self.wrong
-        return round(self.correct * 100 / attempts) if attempts else 100
+        if not attempts:
+            return None
+        return round(self.correct * 100 / attempts)
 
     def press(self, key: str, *, timestamp: float | None = None) -> str:
         """Register a physical key-down and optionally grade its rhythmic timing."""
@@ -188,23 +190,27 @@ class TrainerSession:
             )
             if note.time_seconds is not None:
                 if self._first_actual_time is None:
+                    # The first note establishes the learner's reaction-time
+                    # baseline. It cannot provide an interval measurement and
+                    # must not be counted as an automatic perfect rhythm hit.
                     self._first_actual_time = actual_onset
                     self._first_expected_time = note.time_seconds
-                expected_offset = (
-                    note.time_seconds - self._first_expected_time
-                )
-                actual_offset = actual_onset - self._first_actual_time
-                error_ms = (actual_offset - expected_offset) * 1000.0
-                score = max(
-                    0,
-                    round(
-                        100
-                        * (1.0 - abs(error_ms) / self.timing_tolerance_ms)
-                    ),
-                )
-                self.timing_errors_ms.append(error_ms)
-                self.timing_scores.append(score)
-                self.last_timing_error_ms = error_ms
+                elif self._first_expected_time is not None:
+                    expected_offset = (
+                        note.time_seconds - self._first_expected_time
+                    )
+                    actual_offset = actual_onset - self._first_actual_time
+                    error_ms = (actual_offset - expected_offset) * 1000.0
+                    score = max(
+                        0,
+                        round(
+                            100
+                            * (1.0 - abs(error_ms) / self.timing_tolerance_ms)
+                        ),
+                    )
+                    self.timing_errors_ms.append(error_ms)
+                    self.timing_scores.append(score)
+                    self.last_timing_error_ms = error_ms
 
             self.correct += 1
             self.index += 1

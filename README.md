@@ -74,6 +74,14 @@
 <!-- ASTRAKEYS:CHANGELOG:START -->
 <p><strong>Current version: <code>v1.5.4</code></strong> · <a href="CHANGELOG.md">Full changelog</a></p>
 
+### 🚧 Unreleased
+
+- Add rhythm scoring to the trainer and a Piano Roll composition editor with standard MIDI export and direct playlist insertion.
+- Fix trainer rhythm scoring so the first correct note establishes a timing baseline instead of being counted as an automatic perfect hit.
+- Show practice accuracy as undefined until the learner makes an attempt.
+- Fall back to a standard Windows waitable timer when high-resolution timer creation is unavailable.
+- Clarify that the Android companion is attached to the latest public GitHub Release rather than pinning documentation to an old version.
+
 ### v1.5.4
 
 - Include the native Android companion as one APK alongside the Windows Full and Lite builds in this release.
@@ -176,7 +184,7 @@ Lite is designed for comfortable gameplay. It keeps the local playlist, playback
 - Timed note presses and releases, including overlapping notes and holds continued across Android gesture segments.
 - Requires Android 8.0+ and the user to enable AstraKeys' Accessibility Service. The service sends touches only to user-calibrated coordinates; it does not read another app's content.
 
-The Android APK is distributed in the same **AstraKeys v1.5.2** GitHub Release as the Windows Full/Lite executables, together with a SHA-256 checksum and build provenance. It is currently debug-signed for direct testing, not a Play Store production build. Android's simultaneous-gesture limit still applies; oversized chords are reported and excess notes are skipped rather than silently shifted.
+The Android APK is distributed in the [latest public AstraKeys GitHub Release](https://github.com/sqeuka/AstraKeys/releases/latest) alongside the Windows Full/Lite executables, together with a SHA-256 checksum and build provenance. It is currently debug-signed for direct testing, not a Play Store production build. Android's simultaneous-gesture limit still applies; oversized chords are reported and excess notes are skipped rather than silently shifted.
 
 <details>
 <summary><b>📑 Full feature list</b></summary>

@@ -59,3 +59,32 @@ def test_non_windows_waiter_uses_monotonic_sleep_fallback(monkeypatch):
     waiter.close()
 
     assert sleeps == [0.012]
+
+
+class StandardTimerFallbackKernel32(FakeKernel32):
+    def __init__(self):
+        super().__init__()
+        self.standard_created = []
+
+    def CreateWaitableTimerExW(self, name, timer_name, flags, access):
+        self.created.append((name, timer_name, flags, access))
+        return None
+
+    def CreateWaitableTimerW(self, name, manual_reset, timer_name):
+        self.standard_created.append((name, manual_reset, timer_name))
+        return 456
+
+
+def test_windows_waiter_falls_back_to_standard_waitable_timer():
+    api = StandardTimerFallbackKernel32()
+    waiter = PrecisionWaiter(platform_name="Windows", kernel32=api)
+
+    assert waiter.high_resolution_available is False
+    assert waiter.waitable_timer_available is True
+    waiter.wait(0.005)
+    waiter.close()
+
+    assert api.created[0][2] == 0x2
+    assert api.standard_created == [(None, False, None)]
+    assert api.waits[0][0] == 456
+    assert api.closed == [456]

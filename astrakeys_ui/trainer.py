@@ -109,7 +109,7 @@ class TrainerPanel(QtWidgets.QWidget):
         self.wrong_label.setObjectName("status_error")
         stats.addWidget(self.wrong_label)
         stats.addStretch(1)
-        self.accuracy_label = QtWidgets.QLabel("100%")
+        self.accuracy_label = QtWidgets.QLabel("—")
         self.accuracy_label.setObjectName("section_label")
         stats.addWidget(self.accuracy_label)
         self.rhythm_label = QtWidgets.QLabel(
@@ -273,7 +273,10 @@ class TrainerPanel(QtWidgets.QWidget):
         self.progress.setValue(session.progress)
         self.correct_label.setText(f"✓ {session.correct}")
         self.wrong_label.setText(f"✕ {session.wrong}")
-        self.accuracy_label.setText(f"{session.accuracy}%")
+        accuracy = session.accuracy
+        self.accuracy_label.setText(
+            f"{accuracy}%" if accuracy is not None else "—"
+        )
         rhythm_accuracy = session.timing_accuracy
         if rhythm_accuracy is None:
             self.rhythm_label.setText(

@@ -1,6 +1,13 @@
 # Changelog
 
 
+## Unreleased
+
+- Add rhythm scoring to the trainer and a Piano Roll composition editor with standard MIDI export and direct playlist insertion.
+- Fix trainer rhythm scoring so the first correct note establishes a timing baseline instead of being counted as an automatic perfect hit.
+- Show practice accuracy as undefined until the learner makes an attempt.
+- Fall back to a standard Windows waitable timer when high-resolution timer creation is unavailable.
+- Clarify that the Android companion is attached to the latest public GitHub Release rather than pinning documentation to an old version.
 
 ## 1.5.4
 

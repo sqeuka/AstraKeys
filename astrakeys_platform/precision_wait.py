@@ -12,9 +12,11 @@ from typing import Any
 class PrecisionWaiter:
     """Wait for short playback deadlines without coarse Windows sleep jitter.
 
-    Windows uses CREATE_WAITABLE_TIMER_HIGH_RESOLUTION when the OS exposes it.
-    Other platforms keep Python's monotonic sleep implementation. The caller
-    should use short slices and re-check pause/stop state after each wait.
+    Windows first tries CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, then falls
+    back to a standard Windows waitable timer when the high-resolution flag is
+    unsupported. Other platforms (and unsupported Windows APIs) use sleep.
+    The caller should use short slices and re-check pause/stop state after each
+    wait.
     """
 
     _CREATE_WAITABLE_TIMER_HIGH_RESOLUTION = 0x00000002
@@ -26,6 +28,7 @@ class PrecisionWaiter:
     def __init__(self, *, platform_name: str | None = None, kernel32: Any = None):
         self._kernel32 = kernel32
         self._handle = None
+        self._high_resolution_handle = False
         self._owns_api = False
         current_platform = platform_name or platform.system()
         if current_platform != "Windows" and kernel32 is None:
@@ -36,25 +39,59 @@ class PrecisionWaiter:
                 self._kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
                 self._owns_api = True
                 self._configure_signatures(self._kernel32)
-            create_timer = self._kernel32.CreateWaitableTimerExW
-            self._handle = create_timer(
-                None,
-                None,
-                self._CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
-                self._TIMER_ALL_ACCESS,
+            create_timer = getattr(
+                self._kernel32, "CreateWaitableTimerExW", None
             )
+            if create_timer is not None:
+                handle = create_timer(
+                    None,
+                    None,
+                    self._CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
+                    self._TIMER_ALL_ACCESS,
+                )
+                if handle:
+                    self._handle = handle
+                    self._high_resolution_handle = True
         except (AttributeError, OSError, TypeError, ValueError):
             self._handle = None
 
+        # Older Windows versions or restricted environments may reject the
+        # high-resolution creation flag. A regular waitable timer is still a
+        # better native fallback than immediately returning to time.sleep().
+        if self._handle is None:
+            try:
+                create_timer = getattr(
+                    self._kernel32, "CreateWaitableTimerW", None
+                )
+                if create_timer is not None:
+                    handle = create_timer(None, False, None)
+                    self._handle = handle if handle else None
+            except (AttributeError, OSError, TypeError, ValueError):
+                self._handle = None
+
     @staticmethod
     def _configure_signatures(kernel32) -> None:
-        kernel32.CreateWaitableTimerExW.argtypes = [
-            wintypes.LPCWSTR,
-            wintypes.LPCWSTR,
-            wintypes.DWORD,
-            wintypes.DWORD,
-        ]
-        kernel32.CreateWaitableTimerExW.restype = wintypes.HANDLE
+        create_high_resolution = getattr(
+            kernel32, "CreateWaitableTimerExW", None
+        )
+        if create_high_resolution is not None:
+            create_high_resolution.argtypes = [
+                wintypes.LPCWSTR,
+                wintypes.LPCWSTR,
+                wintypes.DWORD,
+                wintypes.DWORD,
+            ]
+            create_high_resolution.restype = wintypes.HANDLE
+
+        create_standard = getattr(kernel32, "CreateWaitableTimerW", None)
+        if create_standard is not None:
+            create_standard.argtypes = [
+                wintypes.LPCWSTR,
+                wintypes.BOOL,
+                wintypes.LPCWSTR,
+            ]
+            create_standard.restype = wintypes.HANDLE
+
         kernel32.SetWaitableTimer.argtypes = [
             wintypes.HANDLE,
             ctypes.POINTER(ctypes.c_longlong),
@@ -71,6 +108,10 @@ class PrecisionWaiter:
 
     @property
     def high_resolution_available(self) -> bool:
+        return self._handle is not None and self._high_resolution_handle
+
+    @property
+    def waitable_timer_available(self) -> bool:
         return self._handle is not None
 
     def wait(self, seconds: float) -> None:
