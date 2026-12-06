@@ -8,7 +8,6 @@ import threading
 
 from PyQt6 import QtCore, QtWidgets
 
-
 logger = logging.getLogger("AstraKeys.update_controller")
 
 

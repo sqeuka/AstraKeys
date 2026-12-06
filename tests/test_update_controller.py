@@ -65,8 +65,10 @@ def test_update_check_is_disabled_for_source_runs_but_automatic_check_is_silent(
     assert host.messages == [
         (
             "update.error",
-            "Автообновление доступно только в EXE-сборке. "
-            "Скачайте подходящую редакцию из GitHub Releases.",
+            (
+                "Автообновление доступно только в EXE-сборке. "
+                "Скачайте подходящую редакцию из GitHub Releases."
+            ),
         )
     ]
     host.messages.clear()
