@@ -8,8 +8,8 @@ import json
 import os
 import platform
 import shutil
-import subprocess
 import struct
+import subprocess
 import sys
 import tarfile
 from pathlib import Path
