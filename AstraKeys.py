@@ -100,7 +100,6 @@ from astrakeys_core.audio import synthesize_audio_block
 from astrakeys_platform.audio import AUDIO_AVAILABLE as HAS_AUDIO, AudioNotePlayer
 from astrakeys_core.converter import convert_notes
 from astrakeys_core.playlist_library import (
-    allocate_unique_song_name,
     filter_playlist_indices,
 )
 from astrakeys_core.build_config import BUILD_FLAVOR as _BUILD_FLAVOR
@@ -2425,6 +2424,7 @@ class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
             backup_playlist=backup_playlist,
             save_draft=save_draft,
             playlist_file=PLAYLIST_FILE,
+            bulk_worker_factory=_BulkPlaylistImportWorker,
         )
         self.shared_catalog = []
         self.bundled_shared_catalog = []
@@ -3217,132 +3217,19 @@ class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
         PedalSettingsDialog(self.bot, self).exec()
 
     def import_songs_bulk(self):
-        if getattr(self, "_bulk_import_thread", None) is not None:
-            if self._bulk_import_thread.isRunning():
-                return
-
-        filters = (
-            tr("playlist.bulk_file_filter")
-        )
-        paths, _selected = QtWidgets.QFileDialog.getOpenFileNames(
-            self,
-            tr("playlist.bulk_dialog_title"),
-            "",
-            filters,
-        )
-        if not paths:
-            return
-
-        dialog = QtWidgets.QProgressDialog(
-            tr("playlist.bulk_progress_prepare"),
-            "",
-            0,
-            0,
-            self,
-        )
-        dialog.setWindowTitle(tr("playlist.bulk_dialog_title"))
-        dialog.setWindowModality(QtCore.Qt.WindowModality.WindowModal)
-        dialog.setCancelButton(None)
-        dialog.setMinimumDuration(0)
-        dialog.show()
-        self._bulk_import_dialog = dialog
-
-        thread = QtCore.QThread(self)
-        worker = _BulkPlaylistImportWorker(paths)
-        worker.moveToThread(thread)
-        thread.started.connect(worker.run)
-        worker.progress.connect(self._update_bulk_import_progress)
-        worker.completed.connect(self._finish_bulk_import)
-        worker.completed.connect(thread.quit)
-        worker.completed.connect(worker.deleteLater)
-        thread.finished.connect(thread.deleteLater)
-        thread.finished.connect(self._bulk_import_thread_finished)
-        self._bulk_import_worker = worker
-        self._bulk_import_thread = thread
-        thread.start()
+        """Compatibility delegate to the playlist controller."""
+        return self.playlist_controller.import_songs_bulk()
 
     def _update_bulk_import_progress(self, current, total, name):
-        dialog = getattr(self, "_bulk_import_dialog", None)
-        if dialog is None:
-            return
-        dialog.setRange(0, max(1, int(total)))
-        dialog.setValue(int(current))
-        dialog.setLabelText(tr("playlist.bulk_progress", current=current, total=total, name=name))
+        return self.playlist_controller._update_bulk_import_progress(
+            current, total, name
+        )
 
     def _bulk_import_thread_finished(self):
-        self._bulk_import_thread = None
-        self._bulk_import_worker = None
+        return self.playlist_controller._bulk_import_thread_finished()
 
     def _finish_bulk_import(self, songs, errors):
-        dialog = getattr(self, "_bulk_import_dialog", None)
-        if dialog is not None:
-            dialog.close()
-            self._bulk_import_dialog = None
-
-        self.bot.playlist = [
-            (name, content) for name, content in self.bot.playlist if content.strip()
-        ]
-        existing_contents = {
-            content.strip()
-            for _name, content in self.bot.playlist
-            if content.strip()
-        }
-        existing_names = {
-            str(name).casefold() for name, _content in self.bot.playlist
-        }
-        next_name_suffixes = {}
-        additions = []
-        skipped = 0
-
-        for raw_name, raw_content in songs:
-            sanitized = self.bot.sanitize_song(raw_content)
-            content = sanitized.strip()
-            if not content or content in existing_contents:
-                skipped += 1
-                continue
-
-            base_name = str(raw_name).strip() or f"Song {len(self.bot.playlist) + len(additions) + 1}"
-            name = allocate_unique_song_name(
-                base_name, existing_names, next_name_suffixes
-            )
-            additions.append((name, sanitized))
-            existing_contents.add(content)
-
-        was_empty = not self.bot.playlist
-        self.bot.playlist.extend(additions)
-        if was_empty and self.bot.playlist:
-            self.bot.song_index = 0
-            self.bot.song_name, self.bot.song = self.bot.playlist[0]
-            self.bot.note_index = 0
-            self.bot.frozen_note_index = 0
-            self.bot.progress = 0
-            self.bot._reset_ctrl_state()
-            self.bot._apply_song_profile()
-
-        if additions:
-            self.refresh_list()
-            self._save_playlist_silent()
-
-        summary = (
-            f"Добавлено песен: {len(additions)}\n"
-            f"Пропущено повторов или пустых записей: {skipped}\n"
-            f"Ошибок файлов: {len(errors)}"
-        )
-        if errors:
-            details = "\n".join(errors[:8])
-            if len(errors) > 8:
-                details += f"\nИ ещё ошибок: {len(errors) - 8}"
-            summary += f"\n\nПервые ошибки:\n{details}"
-
-        QtWidgets.QMessageBox.information(
-            self,
-            "Импорт завершён",
-            summary,
-        )
-        if additions:
-            self.status_label.setText(
-            tr("playlist.bulk_added", count=len(additions))
-        )
+        return self.playlist_controller._finish_bulk_import(songs, errors)
 
     def add_song(self):
         """Compatibility delegate to the dedicated playlist controller."""

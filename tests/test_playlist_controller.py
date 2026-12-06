@@ -23,6 +23,7 @@ def test_playlist_controller_uses_injected_backup_and_playlist_store():
         backup_playlist=lambda: backups.append("backup"),
         save_draft=lambda _value: None,
         playlist_file="playlist.json",
+        bulk_worker_factory=lambda _paths: None,
     )
 
     assert controller._save_playlist_silent() is True
@@ -41,3 +42,154 @@ def test_playlist_controller_import_does_not_load_application_composition_root()
     )
 
     subprocess.run([sys.executable, "-c", script], check=True)
+
+def _bulk_controller_host(existing, *, save_result=True):
+    from types import SimpleNamespace
+
+    class FakeBot:
+        def __init__(self):
+            self.playlist = list(existing)
+            self.song_index = 0
+            self.song_name = existing[0][0] if existing else ""
+            self.song = existing[0][1] if existing else ""
+            self.note_index = 0
+            self.frozen_note_index = 0
+            self.playback_start_index = 0
+            self.progress = 0
+            self.reset_count = 0
+            self.profile_count = 0
+
+        def sanitize_song(self, content):
+            return str(content or "")
+
+        def _reset_ctrl_state(self):
+            self.reset_count += 1
+
+        def _apply_song_profile(self):
+            self.profile_count += 1
+
+    class FakeControl:
+        def __init__(self):
+            self.text = ""
+            self.row = -1
+
+        def clear(self):
+            self.text = ""
+
+        def setCurrentRow(self, row):
+            self.row = row
+
+    class FakeStatus:
+        def setText(self, value):
+            self.text = value
+
+    bot = FakeBot()
+    host = SimpleNamespace(
+        bot=bot,
+        _save_playlist_silent=lambda: save_result,
+        refresh_list=lambda: setattr(host, "refresh_count", host.refresh_count + 1),
+        refresh_count=0,
+        local_search_input=FakeControl(),
+        _local_playlist_search_timer=SimpleNamespace(stop=lambda: None),
+        song_list=FakeControl(),
+        status_label=FakeStatus(),
+        trainer_panel=SimpleNamespace(refresh_songs=lambda: None),
+    )
+    return host
+
+
+def test_bulk_import_deduplicates_content_and_allocates_unique_names(monkeypatch):
+    from astrakeys_ui.playlist_controller import PlaylistController
+    from PyQt6 import QtWidgets
+
+    monkeypatch.setattr(QtWidgets.QMessageBox, "information", lambda *_args: None)
+    host = _bulk_controller_host([("Existing", "q w e")])
+    controller = PlaylistController(
+        host,
+        translate=lambda key, **values: key.format(**values) if values else key,
+        backup_playlist=lambda: None,
+        save_draft=lambda _value: None,
+        playlist_file="playlist.json",
+    )
+
+    assert controller._finish_bulk_import(
+        [
+            ("Existing", "r t y"),
+            ("Duplicate content", "q w e"),
+            ("Another", "u i o"),
+            ("Empty", ""),
+        ],
+        [],
+    )
+    assert [content for _name, content in host.bot.playlist] == [
+        "q w e",
+        "r t y",
+        "u i o",
+    ]
+    names = [name.casefold() for name, _content in host.bot.playlist]
+    assert len(names) == len(set(names))
+    assert host.refresh_count == 1
+    assert host.status_label.text == "playlist.bulk_added"
+
+
+def test_bulk_import_rolls_back_playlist_when_atomic_save_fails(monkeypatch):
+    from astrakeys_ui.playlist_controller import PlaylistController
+    from PyQt6 import QtWidgets
+
+    warnings = []
+    monkeypatch.setattr(QtWidgets.QMessageBox, "warning", lambda *args: warnings.append(args))
+    host = _bulk_controller_host([("Existing", "q w e")], save_result=False)
+    controller = PlaylistController(
+        host,
+        translate=lambda key, **values: key.format(**values) if values else key,
+        backup_playlist=lambda: None,
+        save_draft=lambda _value: None,
+        playlist_file="playlist.json",
+    )
+    before = list(host.bot.playlist)
+
+    assert controller._finish_bulk_import([("New", "r t y")], []) is False
+    assert host.bot.playlist == before
+    assert host.refresh_count == 1
+    assert len(warnings) == 1
+
+
+def test_bulk_import_initializes_active_song_only_after_successful_save(monkeypatch):
+    from astrakeys_ui.playlist_controller import PlaylistController
+    from PyQt6 import QtWidgets
+
+    monkeypatch.setattr(QtWidgets.QMessageBox, "information", lambda *_args: None)
+    host = _bulk_controller_host([])
+    controller = PlaylistController(
+        host,
+        translate=lambda key, **values: key.format(**values) if values else key,
+        backup_playlist=lambda: None,
+        save_draft=lambda _value: None,
+        playlist_file="playlist.json",
+    )
+
+    assert controller._finish_bulk_import([("First", "q w e")], [])
+    assert host.bot.song == "q w e"
+    assert host.bot.song_name == "First"
+    assert host.bot.song_index == 0
+    assert host.bot.reset_count == 1
+    assert host.song_list.row == 0
+
+
+def test_playlist_controller_is_a_gui_affine_qobject_when_host_is_qt_widget():
+    from PyQt6 import QtCore, QtWidgets
+    from astrakeys_ui.playlist_controller import PlaylistController
+
+    application = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    host = QtWidgets.QWidget()
+    controller = PlaylistController(
+        host,
+        translate=lambda key, **values: key,
+        backup_playlist=lambda: None,
+        save_draft=lambda _value: None,
+        playlist_file="playlist.json",
+    )
+
+    assert controller.parent() is host
+    assert controller.thread() is application.thread()
+    host.close()

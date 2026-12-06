@@ -6,10 +6,13 @@ from collections.abc import Callable
 
 from PyQt6 import QtCore, QtWidgets
 
-from astrakeys_core.playlist_library import filter_playlist_indices
+from astrakeys_core.playlist_library import (
+    allocate_unique_song_name,
+    filter_playlist_indices,
+)
 
 
-class PlaylistController:
+class PlaylistController(QtCore.QObject):
     """Own playlist-screen actions while delegating data mutations to PlaylistService.
 
     The main window remains the host for widgets and playback state. Dependencies
@@ -25,13 +28,189 @@ class PlaylistController:
         backup_playlist: Callable[[], object],
         save_draft: Callable[[str], object],
         playlist_file: str,
+        bulk_worker_factory: Callable | None = None,
     ):
+        super().__init__(host if isinstance(host, QtCore.QObject) else None)
         self.host = host
         self.translate = translate
         self.backup_playlist = backup_playlist
         self.save_draft = save_draft
         self.playlist_file = playlist_file
+        self._bulk_worker_factory = bulk_worker_factory
+        self._bulk_import_thread = None
+        self._bulk_import_worker = None
+        self._bulk_import_dialog = None
 
+    def import_songs_bulk(self):
+        """Import multiple playlist sources on a worker thread."""
+        host = self.host
+        if self._bulk_import_thread is not None:
+            if self._bulk_import_thread.isRunning():
+                return
+
+        if self._bulk_worker_factory is None:
+            raise RuntimeError("Bulk import worker is not configured")
+
+        paths, _selected = QtWidgets.QFileDialog.getOpenFileNames(
+            host,
+            self.translate("playlist.bulk_dialog_title"),
+            "",
+            self.translate("playlist.bulk_file_filter"),
+        )
+        if not paths:
+            return
+
+        dialog = QtWidgets.QProgressDialog(
+            self.translate("playlist.bulk_progress_prepare"),
+            "",
+            0,
+            0,
+            host,
+        )
+        dialog.setWindowTitle(self.translate("playlist.bulk_dialog_title"))
+        dialog.setWindowModality(QtCore.Qt.WindowModality.WindowModal)
+        dialog.setCancelButton(None)
+        dialog.setMinimumDuration(0)
+        dialog.show()
+        self._bulk_import_dialog = dialog
+
+        thread = QtCore.QThread(host)
+        worker = self._bulk_worker_factory(paths)
+        worker.moveToThread(thread)
+        thread.started.connect(worker.run)
+        worker.progress.connect(self._update_bulk_import_progress)
+        worker.completed.connect(self._finish_bulk_import)
+        worker.completed.connect(thread.quit)
+        worker.completed.connect(worker.deleteLater)
+        thread.finished.connect(thread.deleteLater)
+        thread.finished.connect(self._bulk_import_thread_finished)
+        self._bulk_import_worker = worker
+        self._bulk_import_thread = thread
+        thread.start()
+
+    @QtCore.pyqtSlot(int, int, str)
+    def _update_bulk_import_progress(self, current, total, name):
+        dialog = self._bulk_import_dialog
+        if dialog is None:
+            return
+        total_value = max(1, int(total))
+        current_value = max(0, min(int(current), total_value))
+        dialog.setRange(0, total_value)
+        dialog.setValue(current_value)
+        dialog.setLabelText(
+            self.translate(
+                "playlist.bulk_progress",
+                current=current_value,
+                total=total_value,
+                name=str(name),
+            )
+        )
+
+    @QtCore.pyqtSlot()
+    def _bulk_import_thread_finished(self):
+        self._bulk_import_thread = None
+        self._bulk_import_worker = None
+
+    @QtCore.pyqtSlot(object, object)
+    def _finish_bulk_import(self, songs, errors):
+        host = self.host
+        dialog = self._bulk_import_dialog
+        if dialog is not None:
+            dialog.close()
+            self._bulk_import_dialog = None
+
+        original_playlist = list(host.bot.playlist)
+        valid_playlist = [
+            (str(name or "Song"), content)
+            for name, content in original_playlist
+            if isinstance(content, str) and content.strip()
+        ]
+        existing_contents = {
+            content.strip() for _name, content in valid_playlist
+        }
+        existing_names = {
+            str(name).casefold() for name, _content in valid_playlist
+        }
+        next_name_suffixes = {}
+        additions = []
+        skipped = 0
+
+        for raw_name, raw_content in songs:
+            sanitized = host.bot.sanitize_song(raw_content)
+            content = str(sanitized or "").strip()
+            if not content or content in existing_contents:
+                skipped += 1
+                continue
+
+            base_name = str(raw_name or "").strip() or (
+                f"Song {len(valid_playlist) + len(additions) + 1}"
+            )
+            name = allocate_unique_song_name(
+                base_name,
+                existing_names,
+                next_name_suffixes,
+            )
+            additions.append((name, sanitized))
+            existing_contents.add(content)
+
+        errors = list(errors or [])
+        if additions:
+            candidate_playlist = valid_playlist + additions
+            host.bot.playlist = candidate_playlist
+            if not host._save_playlist_silent():
+                host.bot.playlist = original_playlist
+                host.refresh_list()
+                QtWidgets.QMessageBox.warning(
+                    host,
+                    self.translate("ui.error"),
+                    self.translate("playlist.bulk_save_failed"),
+                )
+                return False
+
+            if not valid_playlist:
+                host.bot.song_index = 0
+                host.bot.song_name, host.bot.song = candidate_playlist[0]
+                host.bot.note_index = 0
+                host.bot.frozen_note_index = 0
+                host.bot.playback_start_index = 0
+                host.bot.progress = 0
+                host.bot._reset_ctrl_state()
+                host.bot._apply_song_profile()
+
+            host.refresh_list()
+            if not valid_playlist:
+                host.song_list.setCurrentRow(0)
+            if hasattr(host, "trainer_panel"):
+                host.trainer_panel.refresh_songs()
+
+        summary = self.translate(
+            "playlist.bulk_summary",
+            added=len(additions),
+            skipped=skipped,
+            errors=len(errors),
+        )
+        if errors:
+            details = "\\n".join(str(error) for error in errors[:8])
+            summary += self.translate(
+                "playlist.bulk_first_errors",
+                details=details,
+            )
+            if len(errors) > 8:
+                summary += self.translate(
+                    "playlist.bulk_more_errors",
+                    count=len(errors) - 8,
+                )
+
+        QtWidgets.QMessageBox.information(
+            host,
+            self.translate("playlist.bulk_done_title"),
+            summary,
+        )
+        if additions:
+            host.status_label.setText(
+                self.translate("playlist.bulk_added", count=len(additions))
+            )
+        return True
 
     def add_song(self):
         host = self.host
