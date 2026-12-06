@@ -46,6 +46,7 @@ except ImportError:
 
 from astrakeys_app.playlist_service import PlaylistService
 from astrakeys_app.playback_service import TimedPlaybackService
+from astrakeys_app.song_playback_service import SongPlaybackService
 from astrakeys_app.keyboard_input import KeyboardInputRouter
 
 from astrakeys_core.notes import (
@@ -62,7 +63,6 @@ from astrakeys_core.notes import (
     analyze_song_range,
     get_keyboard_parts,
     is_timed_note_text,
-    is_valid_key,
     key_to_midi,
     parse_timed_note_text,
     preprocess_song_text,
@@ -85,7 +85,6 @@ from astrakeys_core.playback import (
     choose_keyboard_mistake_keys,
     delayed_note_deadlines,
     normalize_bpm,
-    no_pedal_timing,
     should_show_bpm_controls,
 )
 from astrakeys_core.audio import synthesize_audio_block
@@ -2800,318 +2799,12 @@ class RobloxPianoBot(QtCore.QObject):
 
 
 
+    def _update_overlay_notes(self):
+        if self.overlay_window:
+            self.overlay_window.update_notes(self.song, self.note_index)
+
     def play_song(self):
-        time.sleep(0.5)
-        current_chord = None
-        current_note_delays = {}
-        while True:
-            try:
-                if self.song.startswith(TIMED_MARKER):
-                    time.sleep(0.1)
-                    continue
-
-                if self.is_playback:
-                    if current_chord:
-                        self._release_active_chord(
-                            current_chord, ctrl=self._current_chord_ctrl
-                        )
-                        current_chord = None
-                        current_note_delays = {}
-                    self._release_ctrl()
-                    time.sleep(0.05)
-                    continue
-                if self.overlay_window:
-                    self.overlay_window.update_notes(self.song, self.note_index)
-                if self.restart:
-                    self.restart = False
-                    self.note_index = 0
-                    self.frozen_note_index = 0
-                    self.progress = 0
-                    if current_chord:
-                        self._release_active_chord(
-                            current_chord, ctrl=self._current_chord_ctrl
-                        )
-                        current_chord = None
-                        current_note_delays = {}
-                    self.release_all()
-                    if self.current_transpose != self.initial_transpose:
-                        self._handle_transpose(self.initial_transpose)
-                    self._gui_update()
-                    continue
-                if not self.playing:
-                    if current_chord:
-                        self._release_active_chord(
-                            current_chord, ctrl=self._current_chord_ctrl
-                        )
-                        current_chord = None
-                        current_note_delays = {}
-                    self._release_ctrl()
-                    time.sleep(0.05)
-                    continue
-                if self.note_index >= len(self.song):
-                    self.playing = False
-                    self.progress = 100
-                    if current_chord:
-                        self._release_active_chord(
-                            current_chord, ctrl=self._current_chord_ctrl
-                        )
-                        current_chord = None
-                        current_note_delays = {}
-                    self._release_ctrl()
-                    if self.current_transpose != self.initial_transpose:
-                        self._handle_transpose(self.initial_transpose)
-                    self._log_play_end()
-                    self._gui_update()
-                    time.sleep(0.3)
-                    continue
-                char = self.song[self.note_index]
-                if char.isspace():
-                    self.note_index += 1
-                    continue
-                if self.skip_notes != 0:
-                    delta = self.skip_notes
-                    self.skip_notes = 0
-                    pos = self.note_index
-                    if delta > 0:
-                        for _ in range(delta):
-                            pos = self._next_note_pos(pos)
-                            if pos >= len(self.song):
-                                break
-                    else:
-                        for _ in range(-delta):
-                            pos = self._prev_note_pos(pos)
-                            if pos <= 0:
-                                break
-                    self.note_index = max(0, min(pos, len(self.song)))
-                    self._gui_update()
-                    continue
-                # Ctrl-маркер '~': следующая одиночная нота играется с Ctrl
-                if char == '~':
-                    self._ctrl_pending = True
-                    self.note_index += 1
-                    self._gui_update()
-                    continue
-                if char == TRANSPOSE_START:
-                    end = self.song.find(TRANSPOSE_END, self.note_index)
-                    if end == -1:
-                        self.note_index += 1
-                        continue
-                    try:
-                        target = int(self.song[self.note_index + 1:end])
-                    except ValueError:
-                        target = None
-                    self.note_index = end + 1
-                    if self.playing and not self.freeze_note:
-                        self._handle_transpose(target)
-                    if self.song:
-                        self.progress = int(self.note_index * 100 / len(self.song))
-                    self._gui_update()
-                    continue
-                if not (self.hold_star or self.auto_play_no_pedal):
-                    time.sleep(0.005)
-                    continue
-                # ── Разбор ноты/аккорда + `~`-маркеров внутри ──
-                no_ctrl = []
-                with_ctrl = []
-                if char == '[':
-                    end = self.song.find(']', self.note_index)
-                    if end == -1:
-                        chord, next_idx = [char], self.note_index + 1
-                        no_ctrl = list(chord)
-                    else:
-                        raw_chord = ''.join(self.song[self.note_index + 1:end].split())
-                        was_pending = self._ctrl_pending
-                        self._ctrl_pending = False
-                        if was_pending:
-                            # ~ перед [, нетипичный случай — весь аккорд с Ctrl
-                            with_ctrl = [c for c in raw_chord
-                                            if c != '~' and is_valid_key(c)]
-                        else:
-                            pending = False
-                            for ch in raw_chord:
-                                if ch == '~':
-                                    pending = True
-                                    continue
-                                if not is_valid_key(ch):
-                                    continue
-                                if pending:
-                                    with_ctrl.append(ch)
-                                    pending = False
-                                else:
-                                    no_ctrl.append(ch)
-                        chord = no_ctrl + with_ctrl
-                        next_idx = end + 1
-                else:
-                    was_pending = self._ctrl_pending
-                    self._ctrl_pending = False
-                    if not is_valid_key(char):
-                        chord, next_idx = [], self.note_index + 1
-                    else:
-                        chord, next_idx = [char], self.note_index + 1
-                        if was_pending:
-                            with_ctrl = [char]
-                        else:
-                            no_ctrl = [char]
-
-                if not chord:
-                    self.note_index = next_idx
-                    continue
-
-                # F6: не начинаем новый аккорд автоматически,
-                # но даём играть его вручную через педаль.
-                if self.freeze_note and self.playing and not self.restart:
-                    self._frozen_loop(chord, no_ctrl, with_ctrl)
-                    continue
-
-                pedal_was_down = bool(self.hold_star)
-                pedal_generation = self._pedal_generation
-                pedal_cycle_generation = self._pedal_pressed_generation if pedal_was_down else None
-                no_pedal_deadline = None
-                no_pedal_tap_seconds = None
-                if self.auto_play_no_pedal and not pedal_was_down:
-                    beat_interval, no_pedal_tap_seconds = no_pedal_timing(
-                        self.bpm, self.speed
-                    )
-                    no_pedal_deadline = time.perf_counter() + beat_interval
-                self._current_chord_ctrl = bool(with_ctrl)
-                if self.mode != 2:
-                    self._record_event(chord, "press", ctrl=bool(with_ctrl))
-
-                current_note_delays = self._press_chord_groups(
-                    no_ctrl, with_ctrl, pedal_bound=pedal_was_down
-                )
-                if not current_note_delays:
-                    if self.freeze_note and self.playing and not self.restart:
-                        self._frozen_loop(chord, no_ctrl, with_ctrl)
-                        continue
-                    self._force_release_all = False
-                    self.note_index = next_idx
-                    if self.song:
-                        self.progress = int(self.note_index * 100 / len(self.song))
-                    self._gui_update()
-                    continue
-
-                current_chord = list(current_note_delays)
-                if self._force_release_all:
-                    self._force_release_all = False
-                    self._release_active_chord(
-                        current_chord, ctrl=self._current_chord_ctrl
-                    )
-                    current_chord = None
-                    current_note_delays = {}
-                    self.note_index = next_idx
-                    self._gui_update()
-                    continue
-
-                self._release_ctrl()
-                # Pedal-triggered note timing is independent of the no-pedal BPM timer.
-                wait_cancelled = lambda: (
-                    (not self.playing) or self.restart
-                    or self.freeze_note or self.hold_star
-                    or self._force_release_all
-                    or self._pedal_generation != pedal_generation
-                )
-                if self.hold_star and not (
-                    pedal_was_down and self._pedal_generation != pedal_generation
-                ):
-                    if not pedal_was_down:
-                        pedal_cycle_generation = self._pedal_pressed_generation
-                    pedal_was_down = True
-                    self._wait_pedal_release(timeout=10.0)
-                elif self.auto_play_no_pedal and not pedal_was_down:
-                    if no_pedal_deadline is None:
-                        beat_interval, no_pedal_tap_seconds = no_pedal_timing(
-                            self.bpm, self.speed
-                        )
-                        no_pedal_deadline = time.perf_counter() + beat_interval
-
-                    # BPM sets the gap between note starts. It must not hold
-                    # the keyboard key for the whole beat.
-                    tap_deadline = min(
-                        no_pedal_deadline,
-                        time.perf_counter() + float(no_pedal_tap_seconds or 0.0),
-                    )
-                    self._wait_until(tap_deadline, wait_cancelled)
-
-                    if self.hold_star:
-                        pedal_cycle_generation = self._pedal_pressed_generation
-                        pedal_was_down = True
-                        self._wait_pedal_release(timeout=10.0)
-                    elif (
-                        self._pedal_generation != pedal_generation
-                        and self._pedal_released_at is not None
-                    ):
-                        pedal_cycle_generation = self._pedal_pressed_generation
-                        pedal_was_down = True
-                    else:
-                        if current_chord:
-                            self._release_active_chord(
-                                current_chord, ctrl=self._current_chord_ctrl
-                            )
-                            current_chord = None
-                            current_note_delays = {}
-
-                        # Wait the remainder of the beat only after releasing
-                        # the note, so the tempo controls rhythm rather than hold.
-                        self._wait_until(no_pedal_deadline, wait_cancelled)
-                        if self.hold_star:
-                            pedal_cycle_generation = self._pedal_pressed_generation
-                            pedal_was_down = True
-                            self._wait_pedal_release(timeout=10.0)
-                        elif (
-                            self._pedal_generation != pedal_generation
-                            and self._pedal_released_at is not None
-                        ):
-                            pedal_cycle_generation = self._pedal_pressed_generation
-                            pedal_was_down = True
-
-                if self._force_release_all:
-                    self._force_release_all = False
-
-                if current_chord:
-                    if self.mode == 2:
-                        release_origin = (
-                            self._get_pedal_release_time(pedal_cycle_generation)
-                            if pedal_was_down and pedal_cycle_generation is not None
-                            else None
-                        )
-                        if release_origin is None:
-                            release_origin = time.perf_counter()
-                        self._release_chord_with_delays(
-                            current_note_delays,
-                            release_origin=release_origin,
-                        )
-                    else:
-                        self._release_active_chord(
-                            current_chord, ctrl=self._current_chord_ctrl
-                        )
-                    current_chord = None
-                    current_note_delays = {}
-                # F6 нажали посреди аккорда: аккорд доиграл и отпустился,
-                # но позицию НЕ двигаем — входим в ручной режим.
-                if self.freeze_note and self.playing and not self.restart:
-                    self._frozen_loop(chord, no_ctrl, with_ctrl)
-                    continue
-                self.note_index = next_idx
-                    
-                if self.song:
-                    self.progress = int(self.note_index * 100 / len(self.song))
-                self._gui_update()
-
-            except Exception as e:
-                logger.error(f"Main loop error: {e}")
-                # Гарантированно отпускаем всё, чтобы не залип ни Ctrl, ни нота
-                if current_chord:
-                    try:
-                        self._release_active_chord(
-                            current_chord, ctrl=self._current_chord_ctrl
-                        )
-                    except Exception:
-                        pass
-                    current_chord = None
-                    current_note_delays = {}
-                self._release_ctrl()
-                time.sleep(0.05)
+        SongPlaybackService.run(self)
 
     def toggle_play_smart(self):
         if self.song.startswith(TIMED_MARKER):
