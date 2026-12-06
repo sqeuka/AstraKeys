@@ -37,15 +37,17 @@ def serialize_composition(
 
         press_ms = round(start * beat_ms, 1)
         release_ms = round((start + duration) * beat_ms, 1)
-        events.append((press_ms, 0, key))
-        events.append((release_ms, 1, key))
+        # On a shared timestamp, release an old note before starting the next
+        # instance of the same key.
+        events.append((press_ms, 1, key))
+        events.append((release_ms, 0, key))
 
     events.sort(key=lambda event: (event[0], event[1], event[2]))
     if not events:
         return ""
 
     tokens = [
-        f"{key} {{{time_ms:g}ms {'press' if action == 0 else 'release'}}}"
+        f"{key} {{{time_ms:g}ms {'release' if action == 0 else 'press'}}}"
         for time_ms, action, key in events
     ]
     return TIMED_MARKER + " ".join(tokens)
