@@ -11,19 +11,20 @@ from typing import Any, Protocol
 
 from PyQt6 import QtCore, QtWidgets
 
-from astrakeys_core.recording_editor import (
-    delete_recording_note,
-    edit_recording_note,
-    finalize_recording_events,
-    normalize_recording_events,
-    pair_recording_events,
-    quantize_recording_events,
-    reconstruct_legacy_recording_events,
-    shift_recording_events,
-)
-
-
 logger = logging.getLogger("AstraKeys.recording_editor_dialog")
+
+
+class RecordingEditorOperations(Protocol):
+    """Domain operations required by the editor, supplied by the app layer."""
+
+    delete_recording_note: Callable[..., list[dict[str, Any]]]
+    edit_recording_note: Callable[..., list[dict[str, Any]]]
+    finalize_recording_events: Callable[..., list[dict[str, Any]]]
+    normalize_recording_events: Callable[..., list[dict[str, Any]]]
+    pair_recording_events: Callable[..., dict[int, int]]
+    quantize_recording_events: Callable[..., list[dict[str, Any]]]
+    reconstruct_legacy_recording_events: Callable[..., list[dict[str, Any]]]
+    shift_recording_events: Callable[..., list[dict[str, Any]]]
 
 
 class RecordingEditorBot(Protocol):
@@ -60,6 +61,7 @@ class RecordingEditorDialog(QtWidgets.QDialog):
         recordings_dir: str | Path,
         button_factory: Callable[[str], QtWidgets.QPushButton],
         safe_filename: Callable[[object, str], str],
+        operations: RecordingEditorOperations,
     ):
         super().__init__(parent)
         self.bot = bot
@@ -67,6 +69,7 @@ class RecordingEditorDialog(QtWidgets.QDialog):
         self.recordings_dir = Path(recordings_dir)
         self._button_factory = button_factory
         self._safe_filename = safe_filename
+        self._operations = operations
         self.initial_json_file = initial_json_file
         self.setWindowTitle(self._tr("editor.title"))
         self.setMinimumSize(940, 680)
@@ -325,10 +328,10 @@ class RecordingEditorDialog(QtWidgets.QDialog):
                 data = json.load(source)
             if not isinstance(data, dict):
                 return None
-            events = reconstruct_legacy_recording_events(data.get("events", []))
+            events = self._operations.reconstruct_legacy_recording_events(data.get("events", []))
             if not events:
                 return None
-            return finalize_recording_events(
+            return self._operations.finalize_recording_events(
                 events,
                 max(event["time"] for event in events),
             )
@@ -447,7 +450,7 @@ class RecordingEditorDialog(QtWidgets.QDialog):
                 preserve_index = current.data(QtCore.Qt.ItemDataRole.UserRole)
 
         events = self._working_events or []
-        self._working_pairs = pair_recording_events(events) if events else {}
+        self._working_pairs = self._operations.pair_recording_events(events) if events else {}
         self._note_indices = [
             index
             for index, event in enumerate(events)
@@ -629,7 +632,7 @@ class RecordingEditorDialog(QtWidgets.QDialog):
             return
         key = self.key_edit.text().strip()
         try:
-            updated = edit_recording_note(
+            updated = self._operations.edit_recording_note(
                 self._working_events,
                 index,
                 new_key=key,
@@ -652,7 +655,7 @@ class RecordingEditorDialog(QtWidgets.QDialog):
             return
         self._push_undo()
         try:
-            self._working_events = delete_recording_note(
+            self._working_events = self._operations.delete_recording_note(
                 self._working_events, index
             )
         except (IndexError, ValueError) as exc:
@@ -678,7 +681,7 @@ class RecordingEditorDialog(QtWidgets.QDialog):
         if not self._working_events:
             return
         try:
-            updated = shift_recording_events(
+            updated = self._operations.shift_recording_events(
                 self._working_events, self.offset_spin.value()
             )
         except ValueError as exc:
@@ -701,7 +704,7 @@ class RecordingEditorDialog(QtWidgets.QDialog):
         }
         grid = grids.get(self.quantize_combo.currentText(), 0.125)
         try:
-            updated = quantize_recording_events(self._working_events, grid)
+            updated = self._operations.quantize_recording_events(self._working_events, grid)
         except ValueError as exc:
             QtWidgets.QMessageBox.warning(self, self._tr("ui.warning"), str(exc))
             return
@@ -718,7 +721,7 @@ class RecordingEditorDialog(QtWidgets.QDialog):
             self.bot.stop_playback()
             QtCore.QTimer.singleShot(150, self._preview_working)
             return
-        events = finalize_recording_events(
+        events = self._operations.finalize_recording_events(
             self._working_events,
             max(event["time"] for event in self._working_events),
         )
@@ -808,10 +811,10 @@ class RecordingEditorDialog(QtWidgets.QDialog):
         first_end = max(event["time"] for event in first)
         second_start = min(event["time"] for event in second)
         desired_start = first_end + self.cat_gap.value()
-        shifted = shift_recording_events(
+        shifted = self._operations.shift_recording_events(
             second, desired_start - second_start
         )
-        merged = normalize_recording_events(first + shifted)
+        merged = self._operations.normalize_recording_events(first + shifted)
 
         first_entry = next(
             entry for entry in self._entries
