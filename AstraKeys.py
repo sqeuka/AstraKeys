@@ -51,6 +51,7 @@ from astrakeys_app.playlist_service import PlaylistService
 from astrakeys_app.song_playback_service import SongPlaybackService
 from astrakeys_app.transport_controller import TransportController
 from astrakeys_app.transport_state import PlaybackTransportState
+from astrakeys_platform.precision_wait import PrecisionWaiter
 
 from astrakeys_core.notes import (
     MIXED_TOKEN_RE,
@@ -1782,6 +1783,7 @@ class RobloxPianoBot(QtCore.QObject):
         midi_service: MidiOutputService | None = None,
     ):
         super().__init__()
+        self._precision_waiter = PrecisionWaiter()
         self._transport_state = PlaybackTransportState()
         self.transport_controller = TransportController(self)
         self.settings_store = get_settings_store(SETTINGS_FILE)
@@ -2138,18 +2140,11 @@ class RobloxPianoBot(QtCore.QObject):
 
     def _wait_until(self, deadline, cancel_fn=None):
         """Wait for a deadline; return False when playback is cancelled."""
-        while True:
-            remaining = deadline - time.perf_counter()
-            if remaining <= 0:
-                return True
-            if cancel_fn and cancel_fn():
-                return False
-            if remaining > 0.05:
-                time.sleep(0.005)
-            elif remaining > 0.01:
-                time.sleep(0.002)
-            else:
-                time.sleep(0.0005)
+        return self._precision_waiter.wait_until(deadline, cancel_fn=cancel_fn)
+
+    def close_runtime_resources(self):
+        """Release native timing resources after all playback workers have stopped."""
+        self._precision_waiter.close()
 
     def _handle_transpose(self, target):
         if target is None:

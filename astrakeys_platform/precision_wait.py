@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ctypes
+import math
 import platform
 import time
 from ctypes import wintypes
@@ -145,6 +146,39 @@ class PrecisionWaiter:
             except (OSError, TypeError, ValueError):
                 pass
         time.sleep(duration)
+
+    def wait_until(self, deadline: float, *, cancel_fn=None) -> bool:
+        """Wait for a monotonic deadline, remaining cancellable between slices.
+
+        Native waits are capped at 5 ms so transport changes remain responsive.
+        The final 2 ms use a tight monotonic loop to avoid a coarse sleep at the
+        exact note boundary.
+        """
+        try:
+            target = float(deadline)
+        except (TypeError, ValueError, OverflowError):
+            return False
+        if not math.isfinite(target):
+            return False
+
+        while True:
+            remaining = target - time.perf_counter()
+            if remaining <= 0:
+                return True
+            if cancel_fn is not None and cancel_fn():
+                return False
+
+            if remaining > 0.002:
+                self.wait(min(0.005, remaining - 0.002))
+                continue
+
+            # Do not let a long OS timer overshoot the final short interval.
+            while True:
+                remaining = target - time.perf_counter()
+                if remaining <= 0:
+                    return True
+                if cancel_fn is not None and cancel_fn():
+                    return False
 
     def close(self) -> None:
         """Release the native timer handle, if one was created."""
