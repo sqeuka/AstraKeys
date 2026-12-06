@@ -1279,8 +1279,9 @@ class Translator:
 tr_obj = Translator()
 
 
-def tr(key, **kw):
-    s = tr_obj.tr(key)
+def tr(message_key, **kw):
+    """Translate a message and safely allow any placeholder name in kwargs."""
+    s = tr_obj.tr(message_key)
     if kw:
         try:
             return s.format(**kw)
