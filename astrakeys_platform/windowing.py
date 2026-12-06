@@ -207,10 +207,10 @@ class MacOSWindowBackend(_WindowLookupMixin):
                 or self._value(info, "kCGWindowOwnerName", "")
             ).strip()
             bounds = self._value(info, "kCGWindowBounds", {}) or {}
-            left = int(round(float(bounds.get("X", 0))))
-            top = int(round(float(bounds.get("Y", 0))))
-            width = int(round(float(bounds.get("Width", 0))))
-            height = int(round(float(bounds.get("Height", 0))))
+            left = round(float(bounds.get("X", 0)))
+            top = round(float(bounds.get("Y", 0)))
+            width = round(float(bounds.get("Width", 0)))
+            height = round(float(bounds.get("Height", 0)))
             visible = bool(self._value(info, "kCGWindowIsOnscreen", True))
             return WindowState(
                 title=title,
