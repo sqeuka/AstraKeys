@@ -1,12 +1,9 @@
-from pathlib import Path
-
-
-REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
-RELEASE_WORKFLOW = REPOSITORY_ROOT / ".github" / "workflows" / "build.yml"
-
-
 def test_release_workflow_builds_and_publishes_native_unix_packages():
-    workflow = RELEASE_WORKFLOW.read_text(encoding="utf-8")
+    from pathlib import Path
+
+    repository_root = Path(__file__).resolve().parents[1]
+    workflow_path = repository_root / ".github" / "workflows" / "build.yml"
+    workflow = workflow_path.read_text(encoding="utf-8")
 
     assert "  unix-build:" in workflow
     assert "target: linux-x86_64" in workflow
