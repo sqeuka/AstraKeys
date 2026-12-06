@@ -70,9 +70,6 @@ def test_composition_converts_to_midi_note_tuples_in_beat_units():
     ])
 
     assert result == [
-        (54, 1.0, 2.0, 100),
-        (53, 0.0, 0.5, 100),
-    ] or result == [
         (53, 0.0, 0.5, 100),
         (54, 1.0, 2.0, 100),
     ]
