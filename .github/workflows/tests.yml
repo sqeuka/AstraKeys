@@ -110,3 +110,87 @@ jobs:
             dist/AstraKeys-lite-build.json
           if-no-files-found: error
           retention-days: 7
+
+  package-unix:
+    name: Build macOS/Linux app artifacts
+    if: github.event_name == 'pull_request'
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - macos-15
+          - ubuntu-24.04
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Install Linux build and display dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            ccache \
+            patchelf \
+            libasound2-dev \
+            libportaudio2 \
+            libgl1 \
+            libegl1 \
+            libxkbcommon-x11-0 \
+            libxcb-cursor0 \
+            xvfb
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.11.9"
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-dev.txt
+            requirements-build.txt
+
+      - name: Install pinned build dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements-build.txt
+          python -m pip check
+
+      - name: Verify source and lint
+        run: |
+          python scripts/update_readme.py --check
+          python -m compileall -q AstraKeys.py astrakeys_converter.py astrakeys_app astrakeys_core astrakeys_platform astrakeys_ui scripts tests
+          ruff check astrakeys_app astrakeys_core astrakeys_platform astrakeys_ui astrakeys_converter.py scripts tests
+
+      - name: Build and smoke-test macOS/Linux artifacts
+        if: runner.os != 'Linux'
+        run: python scripts/build_unix.py
+
+      - name: Build and smoke-test Linux artifacts under Xvfb
+        if: runner.os == 'Linux'
+        run: xvfb-run -a python scripts/build_unix.py
+
+      - name: Upload macOS app archives
+        if: runner.os == 'macOS'
+        uses: actions/upload-artifact@v6
+        with:
+          name: AstraKeys-macos-${{ runner.arch }}
+          path: |
+            dist/AstraKeys-*-macos-*.zip
+            dist/AstraKeys-*-build.json
+            dist/AstraKeys-*.sha256
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Upload Linux app archives
+        if: runner.os == 'Linux'
+        uses: actions/upload-artifact@v6
+        with:
+          name: AstraKeys-linux-${{ runner.arch }}
+          path: |
+            dist/AstraKeys-*-linux-*.tar.gz
+            dist/AstraKeys-*-build.json
+            dist/AstraKeys-*.sha256
+          if-no-files-found: error
+          retention-days: 7

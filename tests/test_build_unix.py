@@ -1,0 +1,101 @@
+from __future__ import annotations
+
+import importlib.util
+import sys
+from pathlib import Path
+
+SCRIPTS_DIR = Path(__file__).resolve().parents[1] / "scripts"
+sys.path.insert(0, str(SCRIPTS_DIR))
+_SPEC = importlib.util.spec_from_file_location(
+    "astrakeys_build_unix", SCRIPTS_DIR / "build_unix.py"
+)
+assert _SPEC is not None and _SPEC.loader is not None
+build_unix = importlib.util.module_from_spec(_SPEC)
+_SPEC.loader.exec_module(build_unix)
+
+
+def test_target_label_normalizes_supported_platform_architectures():
+    assert build_unix._target_label("Darwin", "arm64") == "macos-arm64"
+    assert build_unix._target_label("Darwin", "x86_64") == "macos-x86_64"
+    assert build_unix._target_label("Linux", "aarch64") == "linux-arm64"
+    assert build_unix._target_label("Linux", "amd64") == "linux-x86_64"
+
+
+def test_target_label_rejects_unsupported_operating_system_and_architecture():
+    try:
+        build_unix._target_label("Windows", "AMD64")
+    except SystemExit as exc:
+        assert "supports macOS and Linux" in str(exc)
+    else:
+        raise AssertionError("Windows must continue using the Windows build script.")
+
+    try:
+        build_unix._target_label("Linux", "riscv64")
+    except SystemExit as exc:
+        assert "Unsupported build architecture" in str(exc)
+    else:
+        raise AssertionError("Unknown architectures must be rejected.")
+
+
+def test_macos_command_uses_app_bundle_without_windows_options(tmp_path):
+    command = build_unix._build_command(
+        "full", "1.5.3", "Darwin", tmp_path
+    )
+
+    assert "--mode=app" in command
+    assert "--enable-plugin=pyqt6" in command
+    assert "--macos-app-mode=gui" in command
+    assert not any("windows-" in option for option in command)
+    assert "--include-package=astrakeys_app" in command
+
+
+def test_linux_command_creates_desktop_entry_without_windows_options(tmp_path):
+    command = build_unix._build_command(
+        "full", "1.5.3", "Linux", tmp_path
+    )
+
+    assert "--mode=app" in command
+    assert "--linux-app-console-mode=disable" in command
+    assert not any("windows-" in option or "macos-" in option for option in command)
+    assert "--include-package=astrakeys_platform" in command
+
+
+def test_lite_command_excludes_webengine_and_full_command_keeps_catalog(tmp_path, monkeypatch):
+    full_command = build_unix._build_command(
+        "full", "1.5.3", "Linux", tmp_path
+    )
+    lite_command = build_unix._build_command(
+        "lite", "1.5.3", "Linux", tmp_path
+    )
+
+    assert not any("nofollow-import-to=PyQt6.QtWebEngine" in item for item in full_command)
+    assert any("nofollow-import-to=PyQt6.QtWebEngine" in item for item in lite_command)
+    assert "--output-filename=AstraKeys-full" in full_command
+    assert "--output-filename=AstraKeys-lite" in lite_command
+
+
+def test_linux_executable_resolution_accepts_nuitka_bin_suffix(tmp_path, monkeypatch):
+    monkeypatch.setattr(build_unix, "DIST_DIR", tmp_path)
+    executable = tmp_path / "AstraKeys-full.bin"
+    executable.write_bytes(b"nuitka")
+    executable.chmod(0o755)
+
+    resolved, app_bundle = build_unix._find_executable("AstraKeys-full", "Linux")
+
+    assert resolved == executable
+    assert app_bundle is None
+
+
+def test_macos_executable_resolution_uses_app_bundle_binary(tmp_path, monkeypatch):
+    monkeypatch.setattr(build_unix, "DIST_DIR", tmp_path)
+    app_bundle = tmp_path / "AstraKeys-full.app"
+    executable_dir = app_bundle / "Contents" / "MacOS"
+    executable_dir.mkdir(parents=True)
+    executable = executable_dir / "AstraKeys-full"
+    executable.write_bytes(b"nuitka")
+    executable.chmod(0o755)
+
+    resolved, bundle = build_unix._find_executable("AstraKeys-full", "Darwin")
+
+    assert resolved == executable
+    assert bundle == app_bundle

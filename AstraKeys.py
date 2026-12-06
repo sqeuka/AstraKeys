@@ -6121,7 +6121,6 @@ def _run_packaged_self_test(report_path=None):
         "audio_stack": HAS_AUDIO,
         "midi_export": HAS_MIDI,
         "midi_output": HAS_MIDI_OUT,
-        "windows_api": WINDOWS_BACKEND.available,
         "keyboard_input": (
             keyboard_backend.controller_available
             and keyboard_backend.listener_available
@@ -6133,12 +6132,22 @@ def _run_packaged_self_test(report_path=None):
         ),
         "midi_converter": callable(convert_notes),
     }
+    if sys.platform == "win32":
+        checks["windows_api"] = WINDOWS_BACKEND.available
+    keyboard_capabilities = keyboard_backend.permission_status().as_dict()
     report = {
         "application": "AstraKeys",
         "version": CURRENT_VERSION,
         "flavor": BUILD_FLAVOR,
         "ok": all(checks.values()),
         "checks": checks,
+        "capabilities": {
+            "keyboard": keyboard_capabilities,
+            "window_backend": {
+                "available": WINDOW_BACKEND.available,
+                "platform": platform.system(),
+            },
+        },
     }
 
     if report_path:

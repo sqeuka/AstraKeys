@@ -579,3 +579,24 @@ desktop sessions: macOS может потребовать Screen Recording/Acces
 
 Проверки намеренно read-only: пользователь сам включает разрешения в настройках
 своей ОС; приложение не пытается обходить системные ограничения.
+
+
+## Дополнение: native package builds для macOS и Linux
+
+Добавлен общий build-script scripts/build_unix.py и PR-job package-unix:
+
+- Nuitka 4.4 использует app mode: macOS получает .app bundle, Linux — onefile
+  приложение вместе с desktop entry.
+- Full/Lite собираются отдельно; Lite исключает Qt WebEngine, Full включает
+  сгенерированный каталог песен.
+- Для каждого артефакта создаются self-test report, build metadata и SHA-256.
+- macOS bundle архивируется через системный ditto, Linux бинарник и desktop
+  entry упаковываются в tar.gz.
+- PR workflow собирает оба target на нативных runner-ах macos-15 и ubuntu-24.04;
+  Linux smoke-test проходит под Xvfb.
+- Windows release builder и Windows EXE pipeline остаются отдельными и
+  неизменными.
+
+Эти артефакты предназначены для CI-проверки, не для публичного релиза:
+macOS package ещё требует ручной проверки TCC, подписи/notarization и реального
+переноса на целевые устройства; Linux tarball проверяется пока на Ubuntu 24.04.
