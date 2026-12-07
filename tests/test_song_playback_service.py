@@ -34,13 +34,11 @@ def test_legacy_play_song_method_delegates_to_application_service(monkeypatch):
 
 
 
-def test_playback_exception_releases_all_even_before_chord_state_is_returned(monkeypatch):
-    from threading import Event
+def test_playback_exception_releases_devices_and_stops_transport_without_retrying(monkeypatch):
     from types import SimpleNamespace
 
     from astrakeys_app.song_playback_service import SongPlaybackService
 
-    stop_event = Event()
     calls = []
 
     def fail_during_press(*_args, **_kwargs):
@@ -79,28 +77,22 @@ def test_playback_exception_releases_all_even_before_chord_state_is_returned(mon
         _release_ctrl=lambda: calls.append("release_ctrl"),
         release_all=lambda: calls.append("release_all"),
         _handle_transpose=lambda *_args: None,
-        _gui_update=lambda: None,
-        _log_play_end=lambda: None,
+        _gui_update=lambda: calls.append("gui_update"),
+        _log_play_end=lambda: calls.append("log_end"),
         _frozen_loop=lambda *_args: None,
         _get_pedal_release_time=lambda _generation: None,
         _wait_pedal_release=lambda **_kwargs: None,
         _wait_until=lambda *_args, **_kwargs: None,
     )
 
-    def stop_after_recovery(delay):
-        if delay == 0.05:
-            stop_event.set()
+    SongPlaybackService.run(host)
 
-    monkeypatch.setattr(
-        "astrakeys_app.song_playback_service.time.sleep",
-        stop_after_recovery,
-    )
-
-    SongPlaybackService.run(host, stop_event=stop_event)
-
-    assert stop_event.is_set()
+    assert host.playing is False
+    assert host._ctrl_pending is False
     assert calls.count("partial_press") == 1
-    assert calls.count("release_all") >= 2
+    assert calls.count("release_all") == 1
+    assert "log_end" in calls
+    assert "gui_update" in calls
 
 
 def test_timed_song_mode_releases_any_previous_text_chord(monkeypatch):
