@@ -53,7 +53,7 @@ def test_default_gold_palette_uses_the_shared_graphite_champagne_tokens():
     assert theme["success"] == "#78b8ae"
     stylesheet = build_qss(theme)
     assert theme["accent"] in stylesheet
-    assert theme["success"] in theme["overlay_highlight"] or theme["success"] in stylesheet
+    assert theme["success"] in stylesheet
 
 
 def test_theme_selection_rejects_unknown_keys_and_restores_previous_theme():
