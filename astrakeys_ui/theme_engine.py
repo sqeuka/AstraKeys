@@ -56,9 +56,10 @@ def _mk_theme(key, name_key, is_dark, bg, bg_alt, panel, panel_alt, inp,
 
 THEMES = {
     "gold": _mk_theme("gold", "theme.gold", True,
-        "#0d1118", "#111925", "#151e2b", "#1d2938", "#101823",
-        "#f2f5f8", "#a0adbc", "#6e7c8e",
-        "#d6b66a", "#e9ce88", "#b18f47", "#17130b", "#2b394a"),
+        "#0b1118", "#101923", "#131e29", "#1b2936", "#0e1822",
+        "#f0f4f6", "#a2afba", "#71818f",
+        "#d9b66f", "#e8ca8a", "#b28c49", "#17140e", "#2a3a48",
+        danger="#d87373", danger_hover="#e48b8b", success="#78b8ae"),
     "sand": _mk_theme("sand", "theme.sand", False,
         "#f5efe1", "#ece4d0", "#ffffff", "#faf6ec", "#ffffff",
         "#2b2418", "#7c7160", "#ab9f88",
