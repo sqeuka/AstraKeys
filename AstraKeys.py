@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-AstraKeys v1.4.0 — music studio with integrated MIDI converter
+AstraKeys v1.5.4 — desktop music studio and Roblox piano player
 + mixed timed-notes format:  C {1441ms release}   I   [Q I] {214842ms press}
 + optimized "play without pedal" (progressive sleep instead of busy-wait)
 + no virtual keyboard widget
@@ -20,37 +20,39 @@ import random
 import json
 import logging
 import zipfile
-import html
 import shutil
 import stat
-import hashlib
 import math
 import platform
 from datetime import datetime
 
-import requests
+import requests  # Backward-compatible AstraKeys.requests test/plugin hook.
+
 from PyQt6 import QtWidgets, QtCore, QtGui
 
-try:
-    from PyQt6.QtWebEngineCore import (
-        QWebEnginePage,
-        QWebEngineProfile,
-        QWebEngineScript,
-        QWebEngineSettings,
-    )
-    from PyQt6.QtWebEngineWidgets import QWebEngineView
-    HAS_WEBENGINE = True
-except ImportError:
-    QWebEnginePage = QWebEngineProfile = QWebEngineScript = QWebEngineSettings = QWebEngineView = None
-    HAS_WEBENGINE = False
-
 from astrakeys_app.application_runtime import ApplicationRuntime
+from astrakeys_app.background_workers import (
+    BulkPlaylistImportWorker as _BulkPlaylistImportWorker,
+    ReleaseCatalogWorker as _ReleaseCatalogWorker,
+    SharedCatalogWorker as _SharedCatalogWorker,
+    UpdateDownloadWorker as _UpdateDownloadWorker,
+)
+from astrakeys_platform.updater import (
+    download_asset_to_file,
+    perform_replacement_and_restart,
+    is_self_update_supported,
+    sha256_file,
+    wait_for_update_resume as _wait_for_update_resume,
+)
+from astrakeys_ui.update_selection import UpdateSelectionDialog as _UpdateSelectionDialog
 from astrakeys_app.keyboard_input import KeyboardInputRouter
 from astrakeys_app.playback_service import TimedPlaybackService
 from astrakeys_app.playlist_service import PlaylistService
 from astrakeys_app.song_playback_service import SongPlaybackService
 from astrakeys_app.transport_controller import TransportController
 from astrakeys_app.transport_state import PlaybackTransportState
+from astrakeys_app.update_controller import UpdateControllerMixin
+from astrakeys_platform.precision_wait import PrecisionWaiter
 
 from astrakeys_core.notes import (
     MIXED_TOKEN_RE,
@@ -97,23 +99,7 @@ from astrakeys_core.audio import synthesize_audio_block
 from astrakeys_platform.audio import AUDIO_AVAILABLE as HAS_AUDIO, AudioNotePlayer
 from astrakeys_core.converter import convert_notes
 from astrakeys_core.playlist_library import (
-    allocate_unique_song_name,
     filter_playlist_indices,
-    load_bundled_playlist,
-    load_playlist_sources,
-)
-from astrakeys_core.vp_sheets import (
-    VP_CAPTURE_PAGE_SCRIPT,
-    VP_RESPONSE_CAPTURE_SCRIPT,
-    VP_SHEETS_URL,
-    build_vp_search_focus_script,
-    extract_vp_sheet_candidates,
-    normalize_vp_sheet_notes,
-    normalize_vp_sheet_title,
-)
-from astrakeys_core.shared_catalog import (
-    build_catalog_submission_url,
-    load_shared_catalog,
 )
 from astrakeys_core.build_config import BUILD_FLAVOR as _BUILD_FLAVOR
 from astrakeys_platform.paths import AppPaths
@@ -147,8 +133,30 @@ from astrakeys_ui.song_profile import SongProfileDialog as _SongProfileDialog
 from astrakeys_ui.song_notes_editor import SongNotesEditorDialog as _SongNotesEditorDialog
 from astrakeys_ui.widgets import HoverButton
 from astrakeys_ui.main_window_builder import build_main_window
+from astrakeys_ui.translations import (
+    LANGUAGES,
+    LANG_LABELS,
+    SUPPORTED_LANGS,
+)
+from astrakeys_ui.theme_engine import (
+    THEMES,
+    _lerp_rgba,
+    _mk_theme,
+    _parse_color,
+    _rgba_to_str,
+    apply_theme,
+    build_qss,
+    get_current_theme_key,
+    get_theme,
+    register_theme,
+    set_current_theme_key,
+)
 from astrakeys_ui.playlist_controller import PlaylistController
+from astrakeys_ui.shared_catalog_controller import SharedCatalogController
+from astrakeys_ui.status_display import build_status_metadata
+from astrakeys_ui.song_display import update_song_display
 from astrakeys_ui.overlay import NoteOverlayWindow as _NoteOverlayWindow
+from astrakeys_ui.vp_sheets_browser import HAS_WEBENGINE, VPSheetsBrowserDialog
 from astrakeys_ui.update_progress import UpdateProgressDialog as _UpdateProgressDialog
 from astrakeys_ui.recordings_manager import RecordingsManagerDialog as _RecordingsManagerDialog
 from astrakeys_ui.recording_editor import RecordingEditorDialog as _RecordingEditorDialog
@@ -209,6 +217,11 @@ def _is_packaged_executable():
 
 
 IS_PACKAGED_EXECUTABLE = _is_packaged_executable()
+IS_WINDOWS_UPDATE_SUPPORTED = is_self_update_supported(
+    IS_PACKAGED_EXECUTABLE,
+    sys.argv[0] if sys.argv else None,
+)
+
 
 
 def _get_application_path():
@@ -327,1051 +340,6 @@ def save_hotkeys(hk):
     HotkeyStore(HOTKEYS_FILE, DEFAULT_HOTKEYS).save(hk)
 
 
-# ═══════════════════════════════════════════════════════════════════
-#                            THEMES
-# ═══════════════════════════════════════════════════════════════════
-
-def _to_rgba(hex_color, alpha):
-    h = hex_color.lstrip('#')
-    if len(h) == 3:
-        h = ''.join(c * 2 for c in h)
-    r, g, b = int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
-    return f"rgba({r},{g},{b},{alpha:.3f})"
-
-
-def _mk_theme(key, name_key, is_dark, bg, bg_alt, panel, panel_alt, inp,
-                text, text_muted, text_dim, accent, accent_hover, accent_press,
-                accent_text, border, danger="#e05a4d", danger_hover="#ff6a5d",
-                success="#5cb85c"):
-    return {
-        "key": key, "name_key": name_key, "is_dark": is_dark,
-        "bg": bg, "bg_alt": bg_alt,
-        "panel": panel, "panel_alt": panel_alt, "input": inp,
-        "text": text, "text_muted": text_muted, "text_dim": text_dim,
-        "accent": accent, "accent_hover": accent_hover, "accent_press": accent_press,
-        "accent_text": accent_text,
-        "accent_soft": _to_rgba(accent, 0.10),
-        "border": border, "border_accent": _to_rgba(accent, 0.30),
-        "danger": danger, "danger_hover": danger_hover, "success": success,
-        "selection": _to_rgba(accent, 0.22),
-        "scrollbar": panel_alt, "scrollbar_hover": border,
-        "overlay_bg": bg, "overlay_text": accent_hover,
-        "overlay_accent": accent, "overlay_highlight": _to_rgba(accent, 0.35),
-    }
-
-
-THEMES = {
-    "gold": _mk_theme("gold", "theme.gold", True,
-        "#0a0a0a", "#0f0f0f", "#151515", "#1c1c1c", "#181818",
-        "#f5f3f1", "#8a8a8a", "#5a5a5a",
-        "#d4af37", "#ffd86a", "#b8942a", "#0a0a0a", "#262626"),
-    "sand": _mk_theme("sand", "theme.sand", False,
-        "#f5efe1", "#ece4d0", "#ffffff", "#faf6ec", "#ffffff",
-        "#2b2418", "#7c7160", "#ab9f88",
-        "#a67c00", "#c99612", "#8a6508", "#ffffff", "#e6dcc3"),
-    "blue": _mk_theme("blue", "theme.blue", True,
-        "#08121e", "#0b1824", "#0f1e2e", "#142838", "#101f2d",
-        "#e8f2ff", "#7a90a8", "#4a5d72",
-        "#4ea3ff", "#82c0ff", "#2d7ed4", "#001018", "#1a2e44"),
-    "purple": _mk_theme("purple", "theme.purple", True,
-        "#100a1e", "#160f28", "#1d1433", "#241a40", "#1a1230",
-        "#f0e8ff", "#9488b0", "#5e5578",
-        "#a060ff", "#c896ff", "#7d3fd8", "#0a0618", "#2a1f4a"),
-    "green": _mk_theme("green", "theme.green", True,
-        "#081410", "#0c1c16", "#10281e", "#163428", "#122c22",
-        "#e8fff0", "#80a890", "#4a6a58",
-        "#4dcc80", "#80e8a0", "#2da060", "#041810", "#1c3e30"),
-    "pink": _mk_theme("pink", "theme.pink", True,
-        "#1a0812", "#240c1a", "#2e1022", "#3a162c", "#2a0e20",
-        "#ffe8f2", "#b088a0", "#755868",
-        "#ff5ca8", "#ff8cc4", "#d43a82", "#180610", "#3e1a2e"),
-    "red": _mk_theme("red", "theme.red", True,
-        "#1a0808", "#240c0c", "#2e1010", "#3a1616", "#2a0e0e",
-        "#ffe8e8", "#b08888", "#755858",
-        "#ff5050", "#ff8080", "#d43030", "#180404", "#3e1a1a"),
-    "cyan": _mk_theme("cyan", "theme.cyan", True,
-        "#081618", "#0c1c20", "#10282e", "#163438", "#122c30",
-        "#e8feff", "#80a8b0", "#4a6870",
-        "#3cd0e0", "#70e8f0", "#20a0b0", "#041418", "#1c3a3e"),
-    "orange": _mk_theme("orange", "theme.orange", True,
-        "#1a1008", "#24160c", "#2e1c10", "#3a2416", "#2a1a0e",
-        "#ffeee0", "#b09880", "#756858",
-        "#ff8c30", "#ffb060", "#d46a10", "#180c04", "#3e2818"),
-    "mono": _mk_theme("mono", "theme.mono", True,
-        "#0a0a0a", "#101010", "#161616", "#1e1e1e", "#181818",
-        "#f0f0f0", "#909090", "#606060",
-        "#d0d0d0", "#ffffff", "#a8a8a8", "#0a0a0a", "#282828"),
-}
-
-_current_theme_key = "gold"
-
-
-def get_theme():
-    return THEMES.get(_current_theme_key, THEMES["gold"])
-
-
-def _parse_color(s):
-    try:
-        if not isinstance(s, str):
-            return (255, 255, 255, 255)
-        if s.startswith('#'):
-            h = s[1:]
-            if len(h) == 3:
-                h = ''.join(c * 2 for c in h)
-            return (int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16), 255)
-        if s.startswith('rgba'):
-            parts = s[5:-1].split(',')
-            return (int(float(parts[0])), int(float(parts[1])),
-                    int(float(parts[2])), int(float(parts[3]) * 255))
-        if s.startswith('rgb'):
-            parts = s[4:-1].split(',')
-            return (int(float(parts[0])), int(float(parts[1])),
-                    int(float(parts[2])), 255)
-    except Exception:
-        pass
-    return (255, 255, 255, 255)
-
-
-def _rgba_to_str(c):
-    r, g, b, a = (max(0, min(255, int(x))) for x in c)
-    if a >= 255:
-        return f"#{r:02x}{g:02x}{b:02x}"
-    return f"rgba({r},{g},{b},{a / 255:.3f})"
-
-
-def _lerp_rgba(c1, c2, t):
-    return tuple(a + (b - a) * t for a, b in zip(c1, c2))
-
-
-def build_qss(t):
-    return f"""
-    QWidget {{
-        background: {t['bg']};
-        color: {t['text']};
-        font-family: 'Segoe UI', 'Inter', Arial, sans-serif;
-        font-size: 9pt;
-    }}
-    QToolTip {{
-        background: {t['panel']};
-        color: {t['text']};
-        border: 1px solid {t['border_accent']};
-        padding: 4px 8px;
-        border-radius: 4px;
-    }}
-    QPushButton {{
-        background: {t['panel_alt']};
-        color: {t['text']};
-        border: 1px solid {t['border']};
-        border-radius: 7px;
-        padding: 6px 14px;
-        min-height: 20px;
-        font-weight: 500;
-    }}
-    QPushButton:hover {{
-        background: {t['panel']};
-        border-color: {t['border_accent']};
-    }}
-    QPushButton:pressed {{ background: {t['bg_alt']}; }}
-    QPushButton:disabled {{
-        color: {t['text_dim']};
-        border-color: {t['border']};
-        background: {t['bg_alt']};
-    }}
-    QPushButton[role="primary"] {{
-        background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
-            stop:0 {t['accent_hover']}, stop:1 {t['accent']});
-        color: {t['accent_text']};
-        border: 1px solid {t['accent']};
-        font-weight: 600;
-        padding: 6px 16px;
-    }}
-    QPushButton[role="primary"]:hover {{
-        background: {t['accent_hover']};
-        border-color: {t['accent_hover']};
-    }}
-    QPushButton[role="primary"]:pressed {{ background: {t['accent_press']}; }}
-    QPushButton[role="danger"] {{
-        background: {t['panel_alt']};
-        color: {t['danger']};
-        border: 1px solid {t['danger']};
-    }}
-    QPushButton[role="danger"]:hover {{ background: {t['danger']}; color: #ffffff; }}
-    QPushButton[role="icon"] {{
-        background: transparent;
-        border: 1px solid transparent;
-        border-radius: 7px;
-        padding: 0 6px;
-        font-size: 12pt;
-    }}
-    QPushButton[role="icon"]:hover {{
-        background: {t['accent_soft']};
-        border-color: {t['border_accent']};
-    }}
-    QPushButton[role="icon"]:checked {{
-        background: {t['selection']};
-        border-color: {t['accent']};
-    }}
-    QLineEdit, QTextEdit, QPlainTextEdit, QSpinBox, QDoubleSpinBox {{
-        background: {t['input']};
-        color: {t['text']};
-        border: 1px solid {t['border']};
-        border-radius: 7px;
-        padding: 6px 9px;
-        selection-background-color: {t['accent']};
-        selection-color: {t['accent_text']};
-    }}
-    QLineEdit:focus, QTextEdit:focus, QPlainTextEdit:focus,
-    QSpinBox:focus, QDoubleSpinBox:focus {{ border: 1px solid {t['accent']}; }}
-    QComboBox {{
-        background: {t['input']};
-        color: {t['text']};
-        border: 1px solid {t['border']};
-        border-radius: 7px;
-        padding: 5px 10px;
-        min-height: 22px;
-    }}
-    QComboBox:hover {{ border-color: {t['border_accent']}; }}
-    QComboBox::drop-down {{ border: none; width: 22px; }}
-    QComboBox QAbstractItemView {{
-        background: {t['panel']};
-        color: {t['text']};
-        border: 1px solid {t['border_accent']};
-        border-radius: 7px;
-        selection-background-color: {t['selection']};
-        selection-color: {t['text']};
-        outline: none;
-        padding: 4px;
-    }}
-    QCheckBox {{ color: {t['text']}; spacing: 8px; padding: 2px; }}
-    QCheckBox::indicator {{
-        width: 15px; height: 15px;
-        border: 1.5px solid {t['border_accent']};
-        border-radius: 4px;
-        background: {t['input']};
-    }}
-    QCheckBox::indicator:hover {{ border-color: {t['accent']}; }}
-    QCheckBox::indicator:checked {{
-        background: {t['accent']};
-        border-color: {t['accent']};
-    }}
-    QListWidget, QTreeWidget, QTableWidget {{
-        background: {t['panel']};
-        color: {t['text']};
-        border: 1px solid {t['border']};
-        border-radius: 10px;
-        outline: none;
-        padding: 4px;
-    }}
-    QListWidget::item {{ padding: 6px 10px; border-radius: 5px; min-height: 18px; }}
-    QListWidget::item:hover {{ background: {t['panel_alt']}; }}
-    QListWidget::item:selected {{ background: {t['selection']}; color: {t['text']}; }}
-    QSlider::groove:horizontal {{ height: 5px; background: {t['border']}; border-radius: 3px; }}
-    QSlider::handle:horizontal {{
-        background: {t['accent']};
-        width: 14px; height: 14px;
-        margin: -5px 0; border-radius: 7px;
-        border: 2px solid {t['panel']};
-    }}
-    QSlider::handle:horizontal:hover {{ background: {t['accent_hover']}; }}
-    QSlider::sub-page:horizontal {{
-        background: qlineargradient(x1:0, y1:0, x2:1, y2:0,
-            stop:0 {t['accent']}, stop:1 {t['accent_hover']});
-        border-radius: 3px;
-    }}
-    QProgressBar {{
-        background: {t['input']};
-        border: 1px solid {t['border']};
-        border-radius: 5px;
-        height: 9px;
-        text-align: center;
-        color: transparent;
-    }}
-    QProgressBar::chunk {{
-        background: qlineargradient(x1:0, y1:0, x2:1, y2:0,
-            stop:0 {t['accent']}, stop:1 {t['accent_hover']});
-        border-radius: 4px;
-    }}
-    QTabWidget::pane {{
-        border: 1px solid {t['border']};
-        border-radius: 10px;
-        top: -1px;
-        background: {t['panel']};
-    }}
-    QTabBar::tab {{
-        background: transparent;
-        color: {t['text_muted']};
-        padding: 8px 18px;
-        border: none;
-        border-bottom: 2px solid transparent;
-        margin-right: 2px;
-        font-weight: 500;
-    }}
-    QTabBar::tab:hover {{ color: {t['text']}; }}
-    QTabBar::tab:selected {{ color: {t['accent']}; border-bottom: 2px solid {t['accent']}; }}
-    QGroupBox {{
-        border: 1px solid {t['border']};
-        border-radius: 10px;
-        margin-top: 14px;
-        padding-top: 12px;
-        color: {t['text_muted']};
-        font-weight: 600;
-    }}
-    QGroupBox::title {{
-        subcontrol-origin: margin;
-        left: 14px;
-        padding: 0 6px;
-        color: {t['accent']};
-    }}
-    QScrollBar:vertical {{ background: transparent; width: 10px; margin: 0; }}
-    QScrollBar::handle:vertical {{ background: {t['scrollbar']}; border-radius: 5px; min-height: 30px; }}
-    QScrollBar::handle:vertical:hover {{ background: {t['scrollbar_hover']}; }}
-    QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{ height: 0; }}
-    QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {{ background: transparent; }}
-    QScrollBar:horizontal {{ background: transparent; height: 10px; }}
-    QScrollBar::handle:horizontal {{ background: {t['scrollbar']}; border-radius: 5px; min-width: 30px; }}
-    QScrollBar::handle:horizontal:hover {{ background: {t['scrollbar_hover']}; }}
-    QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal {{ width: 0; }}
-    QScrollBar::add-page:horizontal, QScrollBar::sub-page:horizontal {{ background: transparent; }}
-    QFrame#titlebar {{
-        background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
-            stop:0 {t['bg_alt']}, stop:1 {t['bg']});
-        border: none;
-        border-bottom: 1px solid {t['border']};
-    }}
-    QFrame#accent_line {{ background: {t['accent']}; max-height: 1px; min-height: 1px; border: none; }}
-    QLabel#app_title {{ font-size: 13pt; font-weight: 700; color: {t['accent']}; background: transparent; }}
-    QLabel#section_label {{
-        color: {t['text_muted']};
-        font-size: 8pt; font-weight: 700;
-        letter-spacing: 2px;
-        background: transparent;
-    }}
-    QLabel#status_normal {{ color: {t['text_muted']}; font-size: 8pt; background: transparent; }}
-    QLabel#status_accent {{ color: {t['accent']}; font-size: 9pt; font-weight: 600; background: transparent; }}
-    QLabel#status_pos {{
-        color: {t['text_dim']}; font-size: 8pt;
-        font-family: 'Consolas', 'Courier New', monospace;
-        background: transparent;
-    }}
-    QTextEdit#song_display {{
-        background: {t['input']};
-        border: 1px solid {t['border']};
-        border-radius: 10px;
-        padding: 10px;
-        font-family: 'Consolas', 'Courier New', monospace;
-        font-size: 11pt;
-    }}
-    QDialog {{ background: {t['bg']}; }}
-    QMessageBox {{ background: {t['panel']}; }}
-    QMessageBox QLabel {{ color: {t['text']}; }}
-    QMenu {{
-        background: {t['panel']};
-        color: {t['text']};
-        border: 1px solid {t['border_accent']};
-        border-radius: 7px;
-        padding: 5px;
-    }}
-    QMenu::item {{ padding: 6px 22px; border-radius: 5px; }}
-    QMenu::item:selected {{ background: {t['selection']}; }}
-    QMenu::separator {{ height: 1px; background: {t['border']}; margin: 4px 8px; }}
-    """
-
-
-def apply_theme(app):
-    if app is None:
-        return
-    app.setStyleSheet(build_qss(get_theme()))
-
-
-# ═══════════════════════════════════════════════════════════════════
-#                         TRANSLATIONS
-# ═══════════════════════════════════════════════════════════════════
-
-LANGUAGES = {
-    'ru': {
-        'app.title': 'AstraKeys',
-        'app.about_title': 'О программе',
-        'app.about_text': ('AstraKeys v{version} · {flavor}\nАвтор: SMisha2\n\nПианино для Roblox.'),
-        'ui.ok': 'OK', 'ui.cancel': 'Отмена', 'ui.close': 'Закрыть',
-        'ui.yes': 'Да', 'ui.no': 'Нет', 'ui.add': 'Добавить',
-        'ui.remove': 'Удалить', 'ui.save': 'Сохранить', 'ui.load': 'Загрузить',
-        'ui.import': 'Импорт', 'ui.export': 'Экспорт', 'ui.reset': 'Сбросить',
-        'ui.refresh': 'Обновить', 'ui.error': 'Ошибка',
-        'ui.warning': 'Предупреждение', 'ui.info': 'Информация',
-        'ui.done': 'Готово', 'ui.confirm': 'Подтверждение',
-        'theme.gold': 'Золото', 'theme.sand': 'Песок',
-        'theme.blue': 'Синий', 'theme.purple': 'Фиолетовый',
-        'theme.green': 'Зелёный', 'theme.pink': 'Розовый',
-        'theme.red': 'Красный', 'theme.cyan': 'Голубой',
-        'theme.orange': 'Оранжевый', 'theme.mono': 'Моно',
-        'titlebar.about_tooltip': 'О программе',
-        'titlebar.theme_tooltip': 'Сменить тему',
-        'titlebar.log_tooltip': 'Лог',
-        'titlebar.lang_tooltip': 'Язык',
-        'titlebar.custom_theme': 'Свой цвет',
-        'playlist.section': 'ЛОКАЛЬНЫЙ ПЛЕЙЛИСТ',
-        'playlist.local_tab': 'Локальный',
-        'playlist.local_search_placeholder': 'Поиск по названию песни…',
-        'playlist.local_count': 'Показано: {shown} из {total}',
-        'playlist.action_add': 'Добавить', 'playlist.action_remove': 'Удалить',
-        'playlist.action_rename': 'Имя', 'playlist.action_save': 'Экспорт',
-        'playlist.action_load': 'Открыть', 'playlist.action_bulk': 'Импорт',
-        'playlist.shared_tab': 'Общий каталог',
-        'playlist.shared_intro': 'Общий каталог AstraKeys: одобренные песни сообщества. Свои композиции можно отправить на проверку. VP Sheets открывается отдельно.',
-        'playlist.shared_search_placeholder': 'Введите запрос для поиска…',
-        'playlist.search_title': 'Название',
-        'playlist.search_trello': 'Доска Trello',
-        'playlist.search_label': 'Метка',
-        'playlist.shared_name_placeholder': 'Название песни для добавления из буфера',
-        'playlist.open_shared': 'Искать в VP Sheets',
-        'playlist.add_shared_selected': 'Добавить выбранную в локальный',
-        'playlist.import_clipboard': 'Добавить ноты из буфера',
-        'playlist.shared_api_note': 'Песни из каталога можно добавить в локальный плейлист двойным щелчком. Чтобы поделиться своей композицией, выбери её во вкладке «Локальный» и нажми значок облака. Публикации проверяются перед добавлением.',
-        'playlist.shared_count': 'Песен в каталоге: {total} · Показано: {shown}',
-        'playlist.shared_open_error': 'Не удалось открыть VP Sheets в браузере.',
-        'playlist.shared_query_copied': 'Поисковый запрос скопирован — вставь его в поле поиска на сайте.',
-        'playlist.already_local': 'Эта песня уже есть в локальном плейлисте.',
-        'playlist.select_shared_song': 'Сначала выбери песню во встроенном каталоге.',
-        'playlist.clipboard_empty': 'Буфер обмена пуст. Скопируй ноты на сайте VP Sheets и повтори.',
-        'playlist.added_to_local': 'Добавлено в локальный плейлист: {name}',
-        'playlist.refresh_online': 'Обновить общий каталог',
-        'playlist.publish_tooltip': 'Поделиться выбранной песней',
-        'playlist.online_loading': 'Загружаю общий каталог…',
-        'playlist.online_ready': 'Общий каталог: {count} песен',
-        'playlist.online_empty': 'В каталоге AstraKeys пока нет одобренных песен. Для поиска композиций открой VP Sheets — кнопка ниже.',
-        'playlist.online_failed': 'Не удалось загрузить каталог: {error}',
-        'playlist.publish_confirm': 'Отправить «{name}»? Ноты станут видны публично в GitHub сразу после отправки. Отправляй только собственную композицию, общественное достояние или ноты, на публикацию которых у тебя есть разрешение.',
-        'playlist.publish_started': 'Открыл форму GitHub. Перед отправкой заполни поле «Source» (источник композиции). После проверки администратора песня появится в общем каталоге у всех пользователей.',
-        'playlist.publish_too_large': 'Эта песня не подходит для отправки через форму (лимит 5 000 символов).',
-        'playlist.save_failed': 'Не удалось сохранить локальный плейлист.',
-        'vp_browser.title': 'VP Sheets — общий каталог',
-        'vp_browser.back': '← Назад',
-        'vp_browser.reload': 'Обновить',
-        'vp_browser.add': 'Добавить открытую песню',
-        'vp_browser.open_external': 'В отдельном браузере',
-        'vp_browser.loading': 'Загружаю VP Sheets…',
-        'vp_browser.loading_progress': 'Загружаю… {value}%',
-        'vp_browser.ready': 'Готово',
-        'vp_browser.load_failed': 'Не удалось загрузить страницу',
-        'vp_browser.renderer_crashed': 'Встроенная страница остановилась. Нажми «Обновить», чтобы восстановить её.',
-        'vp_browser.navigation_timeout': 'Переход не завершился. Можно повторить «Назад» или нажать «Обновить».',
-        'vp_browser.fallback_external': 'Встроенное окно не ответило — открываю VP Sheets в браузере',
-        'vp_browser.capture': 'Проверяю открытую композицию…',
-        'vp_browser.hint': 'Найди песню через поиск VP Sheets, открой её, затем нажми «Добавить открытую песню». Можно также выделить ноты на странице перед добавлением.',
-        'vp_browser.not_found': 'Ноты не найдены',
-        'vp_browser.not_found_details': 'Не удалось извлечь ноты с этой страницы. Открой композицию полностью; если ноты видны, выдели их мышью и снова нажми «Добавить открытую песню».',
-        'vp_browser.import_title': 'Добавление песни в локальный плейлист',
-        'vp_browser.candidate_label': 'Найденные варианты',
-        'vp_browser.song_name': 'Название песни',
-        'vp_browser.notes': 'Ноты',
-        'vp_browser.add_to_local': 'Добавить в локальный плейлист',
-        'playlist.add_tooltip': 'Добавить', 'playlist.remove_tooltip': 'Удалить',
-        'playlist.rename_tooltip': 'Переименовать', 'playlist.save_tooltip': 'Сохранить',
-        'playlist.load_tooltip': 'Загрузить', 'playlist.bulk_import_tooltip': 'Импортировать много песен', 'playlist.manage_recordings': 'Записи',
-        'playlist.overlay': 'Оверлей', 'playlist.history': 'История',
-        'playlist.hotkeys': 'Хоткеи', 'playlist.profile': 'Профиль песни',
-        'converter.open': '🎼 MIDI-конвертер',
-        'converter.added': 'Добавлено в плейлист: {name}',
-        'player.section': 'ПРОИГРЫВАТЕЛЬ',
-        'player.input_placeholder': 'Вставьте текст песни...',
-        'player.start_tooltip': 'Играть (F1)', 'player.pause_tooltip': 'Пауза (F1)',
-        'player.record_tooltip': 'Запись (F12)', 'player.playback_tooltip': 'Записи',
-        'player.stop_playback_tooltip': 'Стоп (F9)', 'player.next_song_tooltip': 'Следующая (F8)',
-        'player.next_mode_tooltip': 'Режим (F7)', 'player.btn_play': 'Играть',
-        'player.btn_pause': 'Пауза', 'player.btn_record': 'Запись',
-        'player.btn_stop_rec': 'Стоп', 'player.btn_playback': 'Записи',
-        'player.btn_stop_playback': 'Стоп', 'player.btn_pause_playback': 'Пауза',
-        'player.btn_resume_playback': 'Продолжить',
-        'settings.tab_params': 'Параметры', 'settings.tab_midi': 'MIDI',
-        'settings.mode_label': 'Режим', 'settings.mode1': 'Без задержек',
-        'settings.mode2': 'С задержками',
-        'settings.min_delay': 'Мин. задержка, мс', 'settings.max_delay': 'Макс. задержка, мс',
-        'settings.game_mistakes': 'Игра с ошибками',
-        'settings.game_mistakes_hint': 'Белые ноты иногда заменяются на 1–2 соседние клавиши.',
-        'settings.mistake_percent': 'Вероятность промаха',
-        'settings.transpose_initial': 'Начальный транспоз',
-        'settings.transpose_hint': 'Текущее в игре',
-        'settings.bpm': 'Темп, BPM', 'settings.bpm_hint': 'Темп работает только при игре без педали',
-        'settings.speed': 'Скорость', 'settings.speed_hint': '0.5×–2.0×',
-        'settings.speaker_enable': 'Звук в динамиках',
-        'settings.auto_update': 'Проверять обновления',
-        'settings.update_btn': 'Обновления', 'settings.pedal_btn': 'Педали',
-        'audio.play_with_pedal': 'Играть с педалью',
-        'player.edit_notes': 'Редактировать ноты',
-        'player.notes_click_hint': 'Нажми на ноту слева, чтобы начать с неё. Текст справа можно редактировать.',
-        'player.notes_count': 'Нот и аккордов: {count}',
-        'player.save_notes': 'Сохранить ноты',
-        'player.notes_saved': 'Изменения нот сохранены',
-        'vp_browser.search_placeholder': 'Поиск в VP Sheets…',
-        'vp_browser.search': 'Найти',
-        'update.progress_title': 'Обновление AstraKeys',
-        'update.progress_heading': 'Загружаю {version} · {edition}',
-        'update.progress_downloading': 'Загрузка файла обновления…',
-        'update.progress_verifying': 'Проверяю контрольную сумму и целостность файла…',
-        'update.progress_paused': 'Загрузка приостановлена',
-        'update.progress_cancelling': 'Отменяю загрузку…',
-        'update.pause': 'Пауза',
-        'update.resume': 'Продолжить',
-        'settings.auto_transpose': 'Авто-транспоз',
-        'settings.auto_transpose_hint': 'Подобрать транспоз под диапазон',
-        'audio.auto_play': 'Играть без педали',
-        'audio.warn_title': 'Звук недоступен',
-        'audio.warn_text': 'Установите:\npip install sounddevice numpy',
-        'midi.enable': 'MIDI-выход', 'midi.port': 'Порт', 'midi.test': 'Тест',
-        'midi.no_ports': '(нет портов)', 'midi.hint': 'Установите loopMIDI',
-        'midi.no_lib': 'mido не установлен', 'midi.connected': 'OK: {name}',
-        'midi.error': 'Ошибка MIDI', 'midi.select_port': 'Выберите порт',
-        'midi.refresh_tooltip': 'Обновить',
-        'status.idle': 'Готов', 'status.playing': 'Играет', 'status.paused': 'Пауза',
-        'status.recording': 'Запись', 'status.playback': 'Воспроизведение',
-        'status.preview': 'Превью',
-        'help.text': 'F1 пуск · F2 рестарт · F3/F4 ±25 · F6 заморозка · F7 режим · F8 песня · F9 стоп · F12 запись',
-        'overlay.pin_tooltip': 'Поверх окон', 'overlay.opacity_tooltip': 'Прозрачность',
-        'overlay.target_tooltip': 'Выбрать приложение, над которым показывать ноты',
-        'overlay.select_title': 'Поверх какого приложения показывать ноты?',
-        'overlay.select_window': 'Приложение', 'overlay.desktop': 'Свободно — поверх рабочего стола',
-        'overlay.select_hint': 'Окно будет отслеживаться: заметки останутся поверх него при перемещении и изменении размера.',
-        'overlay.windows_unavailable': 'Выбор окна доступен только в Windows.',
-        'overlay.position': 'Положение', 'overlay.top_left': 'Сверху слева',
-        'overlay.top_right': 'Сверху справа', 'overlay.bottom_left': 'Снизу слева',
-        'overlay.bottom_right': 'Снизу справа',
-        'overlay.close_tooltip': 'Скрыть', 'overlay.font_size': 'Размер шрифта',
-        'overlay.lines': 'Строк', 'overlay.reset': 'Сбросить', 'overlay.opacity_1pct': '1%',
-        'pedal.title': 'Педали', 'pedal.placeholder': 'Символ',
-        'pedal.add': 'Добавить', 'pedal.remove': 'Удалить', 'pedal.reset': 'Сброс',
-        'recordings.title': 'Записи', 'recordings.search': 'Поиск...',
-        'recordings.sort_new': 'Новые', 'recordings.sort_old': 'Старые',
-        'recordings.sort_az': 'А-Я', 'recordings.sort_za': 'Я-А',
-        'recordings.sort_dur': 'Длительность', 'recordings.sort_fav': 'Избранные',
-        'recordings.preview': 'Прослушать', 'recordings.favorite': 'Избранное',
-        'recordings.rename': 'Переименовать', 'recordings.editor': 'Редактор',
-        'recordings.delete': 'Удалить', 'recordings.export_zip': 'Экспорт ZIP',
-        'recordings.import_zip': 'Импорт ZIP', 'recordings.open_folder': 'Папка',
-        'recordings.clean': 'Очистить', 'recordings.confirm_delete': 'Удалить "{name}"?',
-        'recordings.confirm_clean': 'Удалить {n} записей?',
-        'recordings.import_ok': 'Добавлено: {n}',
-        'editor.title': 'Редактор', 'editor.trim': 'Обрезка', 'editor.concat': 'Склейка',
-        'editor.select': 'Выберите:', 'editor.duration': 'Длительность',
-        'editor.start': 'Начало, с', 'editor.end': 'Конец, с',
-        'editor.preview': 'Прослушать', 'editor.save_new': 'Сохранить как новую',
-        'editor.first': 'Первая:', 'editor.second': 'Вторая:',
-        'editor.gap': 'Пауза, с', 'editor.concat_btn': 'Склеить',
-        'editor.notes': 'Ноты', 'editor.offset': 'Сдвиг, с',
-        'editor.quantize': 'Квантовать', 'editor.quantize_btn': 'Применить',
-        'editor.undo': 'Отменить', 'editor.redo': 'Вернуть',
-        'editor.delete_note': 'Удалить ноту', 'editor.save_changes': 'Сохранить',
-        'log.title': 'Лог', 'log.copy': 'Копировать', 'log.close': 'Закрыть',
-        'update.error': 'Ошибка', 'update.latest': 'Установлена последняя версия',
-        'update.asset_missing': 'Файл не найден', 'update.version_unknown': 'Неизвестная версия',
-        'update.choose_title': 'Выбор обновления AstraKeys',
-        'update.choose_version': 'Версия',
-        'update.choose_edition': 'Редакция',
-        'update.full': 'Full — полная, со встроенным VP Sheets',
-        'update.lite': 'Lite — облегчённая, без встроенного браузера',
-        'update.no_compatible': 'Нет релизов с подходящими файлами автообновления.',
-        'update.selected_edition': 'Выбрана версия v{version}. Перед заменой файл будет проверен по SHA-256.',
-        'update.downgrade': 'Установить v{selected} вместо текущей v{current}?',
-        'vp_browser.lite_notice': 'В Lite встроенный браузер отключён для уменьшения размера. VP Sheets откроется во внешнем браузере. Для импорта песни скопируй ноты и используй импорт из буфера обмена.',
-        'songs.name_title': 'Название', 'songs.name_label': 'Введите:',
-        'songs.new_name': 'Новое имя:', 'songs.delete_title': 'Удаление',
-        'songs.delete_text': 'Удалить "{name}"?', 'songs.default_name': 'Песня {n}',
-        'recording.name_title': 'Имя записи', 'recording.name_label': 'Введите имя:',
-        'recording.empty': 'Нет нот',
-        'file.json': 'JSON (*.json)', 'file.zip': 'ZIP (*.zip)',
-        'hotkeys.title': 'Горячие клавиши', 'hotkeys.action': 'Действие',
-        'hotkeys.key': 'Клавиша', 'hotkeys.change': 'Изменить',
-        'hotkeys.press': 'Нажмите клавишу...', 'hotkeys.reset': 'Сброс',
-        'history.title': 'История воспроизведений', 'history.clear': 'Очистить',
-        'history.empty': 'Пусто', 'history.played': 'Играл',
-        'history.stopped_after': 'остановлено через',
-        'theme_custom.title': 'Свой цвет темы', 'theme_custom.accent': 'Акцент',
-        'theme_custom.bg': 'Фон', 'theme_custom.text': 'Текст',
-        'theme_custom.apply': 'Применить',
-        'draft.title': 'Черновик', 'draft.text': 'Найден несохранённый черновик.\nВосстановить?',
-        'profile.title': 'Профиль песни', 'profile.use': 'Использовать профиль для этой песни',
-        'profile.save': 'Сохранить профиль', 'profile.delete': 'Удалить профиль',
-        'autotranspose.title': 'Авто-транспоз',
-        'autotranspose.text': 'Диапазон песни: {lo}..{hi}\nРекомендуемый транспоз: {tr}\nПрименить?',
-        'autotranspose.none': 'Нет нот для анализа',
-        'playlist.bulk_file_filter': 'Коллекция AstraKeys (*.zip *.txt *.json *.mid *.midi *.kar);;ZIP (*.zip);;MIDI (*.mid *.midi *.kar);;Тексты и плейлисты (*.txt *.json);;Все файлы (*)',
-        'playlist.bulk_dialog_title': 'Импорт коллекции',
-        'playlist.bulk_progress_prepare': 'Подготовка коллекции…',
-        'playlist.bulk_progress': 'Обрабатываю {current}/{total}: {name}',
-        'recordings.empty_export': 'Пока нет записей для экспорта.',
-        'help.toggle_play': 'пуск',
-        'help.restart': 'перезапуск',
-        'help.skip_fwd': '+25',
-        'help.skip_back': '-25',
-        'help.freeze': 'заморозка',
-        'help.next_mode': 'режим',
-        'help.next_song': 'песня',
-        'help.stop': 'стоп',
-        'help.record': 'запись',
-        'status.auto_mode': 'БЕЗ ПЕДАЛИ',
-        'status.pedal_mode': 'ПЕДАЛЬ',
-        'player.frozen': '❄️ ЗАМОРОЖЕНО',
-        'player.freeze_label': 'Заморозка',
-        'player.freeze_tooltip': 'F6 — заморозить/продолжить. В Timed Notes останавливает таймлайн; в режиме педали позволяет сыграть текущую ноту вручную.',
-        'player.timed_position': 'по времени · {total} событий',
-        'settings.bpm_interval': 'с / нота',
-        'playlist.bulk_added': 'Добавлено песен: {count}',
-
-        'recordings.count': 'Показано: {shown} из {total}',
-        'recordings.actions': 'Действия с записью',
-        'recordings.file_actions': 'Файлы и перенос',
-        'recordings.file_missing': 'Файл записи не найден. Возможно, он был перемещён или удалён.',
-        'recordings.preview_failed': 'Не удалось запустить предпрослушивание.',
-        'recordings.index_save_failed': 'Не удалось сохранить список записей. Изменения отменены.',
-        'recordings.exported': 'Архив записей сохранён: {path}',
-        'editor.key': 'Клавиша / аккорд',
-        'editor.key_placeholder': 'Например: qwe',
-        'editor.apply_note': 'Применить к ноте',
-        'editor.note_help': 'Изменение начала перемещает нажатие и отпускание вместе, сохраняя длительность.',
-        'editor.timing_tools': 'Время и ритм',
-        'editor.apply_offset': 'Сдвинуть всю запись',
-        'editor.save_as_new': 'Сохранить как новую',
-        'editor.saved_state': 'Все изменения сохранены',
-        'editor.modified': 'Есть несохранённые изменения',
-        'editor.unsaved_title': 'Несохранённые изменения',
-        'editor.unsaved_text': 'Сохранить изменения перед переключением на другую запись?',
-        'editor.discard': 'Не сохранять',
-        'editor.save_failed': 'Не удалось сохранить запись. Исходный файл оставлен без изменений.',
-        'editor.saved': 'Изменения записи сохранены.',
-        'editor.note_row': '{number}. {key} · {start:.3f} с · длительность {duration:.3f} с',
-        'editor.note_unclosed': '{number}. {key} · {start:.3f} с · без пары отпускания',
-        'editor.note_unpaired_release': '{number}. {key} · отпускание {start:.3f} с · без нажатия',
-        'editor.notes_count_detail': 'Нот: {notes} · событий: {events} · длительность: {duration:.2f} с',
-        'editor.duration_seconds': '{duration:.3f} с',
-        'editor.note_unclosed_short': 'Не найдено отпускание',
-        'editor.page_previous': '← Предыдущие ноты',
-        'editor.page_next': 'Следующие ноты →',
-        'editor.page_label': 'Страница {page}/{pages} · ноты {first}–{last} из {total}',
-        'bug.report': 'Сообщить об ошибке',
-        'bug.title': 'Сообщить об ошибке или предложить улучшение',
-        'bug.type': 'Тип обращения',
-        'bug.type_bug': 'Ошибка',
-        'bug.type_crash': 'Вылет или зависание',
-        'bug.type_other': 'Предложение',
-        'bug.summary': 'Короткий заголовок',
-        'bug.summary_placeholder': 'Например: редактор не сохраняет изменения',
-        'bug.details': 'Что произошло и как повторить?',
-        'bug.details_placeholder': 'Шаги, чтобы повторить проблему. Что ожидалось и что произошло?',
-        'bug.include_diagnostics': 'Добавить версию приложения и сведения о системе',
-        'bug.privacy': 'Обращение будет публичным. Проверьте текст перед отправкой. Выбранный журнал будет приложен как текст после проверки и скрытия возможных секретов.',
-        'bug.open_github': 'Открыть форму GitHub',
-        'bug.link_copied': 'Не удалось открыть браузер. Ссылка скопирована в буфер обмена.',
-        'bug.attach_log': 'Прикрепить журнал (.log / .txt)',
-        'bug.remove_log': 'Убрать журнал',
-        'bug.no_log': 'Журнал не выбран',
-        'bug.log_selected': 'Выбран безопасный текстовый журнал: {name}',
-        'bug.log_filter': 'Текстовые журналы (*.log *.txt)',
-        'bug.log_invalid': 'Файл не прошёл проверку безопасности: {reason}',
-        'bug.log_preview': 'Предпросмотр журнала после скрытия секретов',
-        'bug.summary_required': 'Добавьте заголовок и описание проблемы (не менее 10 символов).',
-        'bug.type_bug_title': '[Ошибка] {summary}',
-        'bug.type_crash_title': '[Вылет] {summary}',
-        'bug.type_other_title': '[Предложение] {summary}',
-        'navigation.converter': 'Конвертер',
-        'navigation.autoplayer': 'Автоплеер',
-        'navigation.trainer': 'Тренажёр',
-        'navigation.editor': 'Редактор',
-        'navigation.trainer_title': 'Тренажёр и запись исполнения',
-        'navigation.trainer_hint': 'Записывайте собственную игру, открывайте сохранённые исполнения и историю. Отдельная проверка правильности нот будет развиваться в следующих версиях.',
-        'navigation.editor_title': 'Редактор нот',
-        'navigation.editor_no_song': 'Сначала выберите песню в плейлисте.',
-        'navigation.editor_selected': 'Выбрана песня: {name}',
-        'navigation.editor_hint': 'Также можно открыть редактор двойным нажатием на название песни в плейлисте.',
-        'navigation.converter_title': 'Конвертер',
-        'navigation.converter_hint': 'Преобразование MIDI, аудио и видео в нотную запись AstraKeys.',
-        'songs.add_to_playlist': '＋ Добавить песню в плейлист',
-        'settings.panel_toggle': '⚙ Человечность, темп, педаль и MIDI',
-        'trainer.record': '● Начать запись исполнения',
-        'trainer.title': 'Проверка исполнения',
-        'trainer.song': 'Композиция',
-        'trainer.start_note': 'Начать с ноты',
-        'trainer.notes_count': 'Нот во фрагменте',
-        'trainer.target_now': 'СЛЕДУЮЩАЯ НОТА / АККОРД',
-        'trainer.next_notes': 'Дальше по очереди',
-        'trainer.ready': 'Выбери композицию и фрагмент, затем начни тренировку.',
-        'trainer.song_ready': 'В композиции доступно нот: {count}',
-        'trainer.no_song': 'В плейлисте пока нет композиций.',
-        'trainer.no_notes': 'В выбранном фрагменте не найдено нот.',
-        'trainer.start': '▶ Начать тренировку',
-        'trainer.stop': '■ Завершить',
-        'trainer.restart': 'Заново',
-        'trainer.listening': 'Слушаю клавиатуру. Играй ноты по порядку.',
-        'trainer.stopped': 'Тренировка остановлена.',
-        'trainer.correct': 'Верно! Следующая нота.',
-        'trainer.wrong': 'Не та нота: {key}. Попробуй ещё раз.',
-        'trainer.chord_partial': 'Аккорд: {keys} · нажми остальные ноты',
-        'trainer.completed': 'Фрагмент пройден! Отличная работа.',
-        'trainer.rhythm_unavailable': 'Ритм: —',
-        'trainer.rhythm_score': 'Ритм: {score}%',
-        'composer.title': 'Создание композиции',
-        'composer.name_placeholder': 'Название композиции',
-        'composer.default_name': 'Новая композиция',
-        'composer.tempo': 'Темп',
-        'composer.duration': 'Длительность',
-        'composer.keyboard_hint': 'Нажимай клавиши пианино мышью: обычный клик добавляет ноту и переходит к следующей доле; Ctrl + клик добавляет ноту в текущий аккорд. Клик по пустому месту сетки перемещает курсор.',
-        'composer.roll_title': 'Визуальная композиция',
-        'composer.step': 'Позиция: {step}',
-        'composer.undo': '↶ Отменить',
-        'composer.delete_note': 'Удалить выбранную',
-        'composer.clear': 'Очистить',
-        'composer.add_to_playlist': '＋ Создать и добавить в плейлист',
-        'composer.save_midi': 'Сохранить .mid',
-        'composer.midi_filter': 'MIDI-файлы (*.mid)',
-        'composer.midi_unavailable': 'Экспорт MIDI недоступен: не установлен модуль midiutil.',
-        'composer.midi_export_failed': 'Не удалось сохранить MIDI: {error}',
-        'composer.midi_saved': 'MIDI сохранён: {filename}',
-        'composer.empty': 'Добавь ноты на клавиатуре, чтобы собрать композицию.',
-        'composer.note_added': 'Добавлена нота {key}. Следующая позиция: {step}.',
-        'composer.created': 'Композиция «{name}» добавлена ({count} нот).',
-
-    },
-    'en': {
-        'app.title': 'AstraKeys', 'app.about_title': 'About',
-        'app.about_text': ('AstraKeys v{version} · {flavor}\nAuthor: SMisha2\n\nPiano for Roblox.'),
-        'ui.ok': 'OK', 'ui.cancel': 'Cancel', 'ui.close': 'Close',
-        'ui.yes': 'Yes', 'ui.no': 'No', 'ui.add': 'Add', 'ui.remove': 'Remove',
-        'ui.save': 'Save', 'ui.load': 'Load', 'ui.import': 'Import',
-        'ui.export': 'Export', 'ui.reset': 'Reset', 'ui.refresh': 'Refresh',
-        'ui.error': 'Error', 'ui.warning': 'Warning', 'ui.info': 'Info',
-        'ui.done': 'Done', 'ui.confirm': 'Confirm',
-        'theme.gold': 'Gold', 'theme.sand': 'Sand', 'theme.blue': 'Blue',
-        'theme.purple': 'Purple', 'theme.green': 'Green', 'theme.pink': 'Pink',
-        'theme.red': 'Red', 'theme.cyan': 'Cyan', 'theme.orange': 'Orange',
-        'theme.mono': 'Mono',
-        'titlebar.about_tooltip': 'About', 'titlebar.theme_tooltip': 'Theme',
-        'titlebar.log_tooltip': 'Log', 'titlebar.lang_tooltip': 'Language',
-        'titlebar.custom_theme': 'Custom color',
-        'playlist.section': 'LOCAL PLAYLIST',
-        'playlist.local_tab': 'Local',
-        'playlist.local_search_placeholder': 'Search song titles…',
-        'playlist.local_count': 'Showing {shown} of {total}',
-        'playlist.action_add': 'Add', 'playlist.action_remove': 'Remove',
-        'playlist.action_rename': 'Rename', 'playlist.action_save': 'Export',
-        'playlist.action_load': 'Open', 'playlist.action_bulk': 'Import',
-        'playlist.shared_tab': 'Shared catalogue',
-        'playlist.shared_intro': 'AstraKeys community catalogue with reviewed songs. You can submit your own arrangements for review. VP Sheets opens separately.',
-        'playlist.shared_search_placeholder': 'Enter your search…',
-        'playlist.search_title': 'Title',
-        'playlist.search_trello': 'Trello board',
-        'playlist.search_label': 'Label',
-        'playlist.shared_name_placeholder': 'Song title for clipboard import',
-        'playlist.open_shared': 'Search VP Sheets',
-        'playlist.add_shared_selected': 'Add selected to local',
-        'playlist.import_clipboard': 'Add notes from clipboard',
-        'playlist.shared_api_note': 'Double-click a catalogue song to add it to your local playlist. To share your own arrangement, select it in the Local tab and click the cloud icon. Submissions are reviewed before publication.',
-        'playlist.shared_count': 'Songs in catalogue: {total} · Shown: {shown}',
-        'playlist.shared_open_error': 'Could not open VP Sheets in your browser.',
-        'playlist.shared_query_copied': 'Search query copied. Paste it into the website search field.',
-        'playlist.already_local': 'This song is already in your local playlist.',
-        'playlist.select_shared_song': 'Select a song in the built-in catalogue first.',
-        'playlist.clipboard_empty': 'The clipboard is empty. Copy notes on VP Sheets and try again.',
-        'playlist.added_to_local': 'Added to local playlist: {name}',
-        'playlist.refresh_online': 'Refresh shared catalogue',
-        'playlist.publish_tooltip': 'Share the selected song',
-        'playlist.online_loading': 'Loading shared catalogue…',
-        'playlist.online_ready': 'Shared catalogue: {count} songs',
-        'playlist.online_empty': 'There are no approved AstraKeys community songs yet. Use the VP Sheets button below to browse songs.',
-        'playlist.online_failed': 'Could not load catalogue: {error}',
-        'playlist.publish_confirm': 'Submit “{name}”? Its notes will be visible in a public GitHub issue immediately. Only submit your own arrangement, public-domain material, or notes you have permission to publish.',
-        'playlist.publish_started': 'Opened the GitHub submission form. Fill in the Source field before submitting. After maintainer review, the song will appear in the shared catalogue for everyone.',
-        'playlist.publish_too_large': 'This song is too large for the in-app submission form (5,000-character limit).',
-        'playlist.save_failed': 'Could not save the local playlist.',
-        'vp_browser.title': 'VP Sheets — shared catalogue',
-        'vp_browser.back': '← Back',
-        'vp_browser.reload': 'Reload',
-        'vp_browser.add': 'Add current sheet',
-        'vp_browser.open_external': 'Open in browser',
-        'vp_browser.loading': 'Loading VP Sheets…',
-        'vp_browser.loading_progress': 'Loading… {value}%',
-        'vp_browser.ready': 'Ready',
-        'vp_browser.load_failed': 'Could not load the page',
-        'vp_browser.renderer_crashed': 'The embedded page stopped. Press Reload to recover it.',
-        'vp_browser.navigation_timeout': 'Navigation did not finish. Try Back again or press Reload.',
-        'vp_browser.fallback_external': 'Embedded view did not respond — opening VP Sheets in your browser',
-        'vp_browser.capture': 'Reading the open sheet…',
-        'vp_browser.hint': 'Search VP Sheets, open a song, then click “Add current sheet”. You can also select the notes on the page before importing.',
-        'vp_browser.not_found': 'No notes found',
-        'vp_browser.not_found_details': 'Could not extract notes from this page. Open the full sheet; if the notes are visible, select them with the mouse and click “Add current sheet” again.',
-        'vp_browser.import_title': 'Add song to local playlist',
-        'vp_browser.candidate_label': 'Detected options',
-        'vp_browser.song_name': 'Song title',
-        'vp_browser.notes': 'Notes',
-        'vp_browser.add_to_local': 'Add to local playlist',
-        'playlist.add_tooltip': 'Add', 'playlist.remove_tooltip': 'Remove',
-        'playlist.rename_tooltip': 'Rename',
-        'playlist.save_tooltip': 'Save', 'playlist.load_tooltip': 'Load',
-        'playlist.bulk_import_tooltip': 'Bulk import songs',
-        'playlist.manage_recordings': 'Recordings', 'playlist.overlay': 'Overlay',
-        'playlist.history': 'History', 'playlist.hotkeys': 'Hotkeys',
-        'playlist.profile': 'Profile',
-        'converter.open': '🎼 MIDI Converter',
-        'converter.added': 'Added to playlist: {name}',
-        'player.section': 'PLAYER', 'player.input_placeholder': 'Paste song text...',
-        'player.start_tooltip': 'Play (F1)', 'player.pause_tooltip': 'Pause (F1)',
-        'player.record_tooltip': 'Record (F12)', 'player.playback_tooltip': 'Recordings',
-        'player.stop_playback_tooltip': 'Stop (F9)', 'player.next_song_tooltip': 'Next (F8)',
-        'player.next_mode_tooltip': 'Mode (F7)', 'player.btn_play': 'Play',
-        'player.btn_pause': 'Pause', 'player.btn_record': 'Record',
-        'player.btn_stop_rec': 'Stop', 'player.btn_playback': 'Records',
-        'player.btn_stop_playback': 'Stop', 'player.btn_pause_playback': 'Pause',
-        'player.btn_resume_playback': 'Resume',
-        'settings.tab_params': 'Settings', 'settings.tab_midi': 'MIDI',
-        'settings.mode_label': 'Mode', 'settings.mode1': 'No delays',
-        'settings.mode2': 'With delays',
-        'settings.min_delay': 'Min delay, ms', 'settings.max_delay': 'Max delay, ms',
-        'settings.game_mistakes': 'Play with mistakes',
-        'settings.game_mistakes_hint': 'White notes may be replaced by 1–2 neighbouring keys.',
-        'settings.mistake_percent': 'Mistake chance',
-        'settings.transpose_initial': 'Initial transpose',
-        'settings.transpose_hint': 'Current in-game',
-        'settings.bpm': 'Tempo, BPM', 'settings.bpm_hint': 'Tempo applies only when playing without the pedal',
-        'settings.speed': 'Speed', 'settings.speed_hint': '0.5x-2.0x',
-        'settings.speaker_enable': 'Speaker audio',
-        'settings.auto_update': 'Check updates',
-        'settings.update_btn': 'Updates', 'settings.pedal_btn': 'Pedals',
-        'audio.play_with_pedal': 'Play with pedal',
-        'player.edit_notes': 'Edit notes',
-        'player.notes_click_hint': 'Click a note on the left to start there. Edit the text on the right.',
-        'player.notes_count': 'Notes and chords: {count}',
-        'player.save_notes': 'Save notes',
-        'player.notes_saved': 'Note changes saved',
-        'vp_browser.search_placeholder': 'Search VP Sheets…',
-        'vp_browser.search': 'Search',
-        'update.progress_title': 'AstraKeys update',
-        'update.progress_heading': 'Downloading {version} · {edition}',
-        'update.progress_downloading': 'Downloading update file…',
-        'update.progress_verifying': 'Verifying checksum and file integrity…',
-        'update.progress_paused': 'Download paused',
-        'update.progress_cancelling': 'Cancelling download…',
-        'update.pause': 'Pause',
-        'update.resume': 'Resume',
-        'settings.auto_transpose': 'Auto-transpose',
-        'settings.auto_transpose_hint': 'Fit to range',
-        'audio.auto_play': 'Play without pedal',
-        'audio.warn_title': 'Audio unavailable',
-        'audio.warn_text': 'Install:\npip install sounddevice numpy',
-        'midi.enable': 'MIDI output', 'midi.port': 'Port', 'midi.test': 'Test',
-        'midi.no_ports': '(no ports)', 'midi.hint': 'Install loopMIDI',
-        'midi.no_lib': 'mido not installed', 'midi.connected': 'OK: {name}',
-        'midi.error': 'MIDI error', 'midi.select_port': 'Select port',
-        'midi.refresh_tooltip': 'Refresh',
-        'status.idle': 'Ready', 'status.playing': 'Playing', 'status.paused': 'Paused',
-        'status.recording': 'Recording', 'status.playback': 'Playback',
-        'status.preview': 'Preview',
-        'help.text': 'F1 play · F2 restart · F3/F4 ±25 · F6 freeze · F7 mode · F8 song · F9 stop · F12 record',
-        'overlay.pin_tooltip': 'Pin', 'overlay.opacity_tooltip': 'Opacity',
-        'overlay.target_tooltip': 'Choose the app window for the notes overlay',
-        'overlay.select_title': 'Choose which app should appear behind the notes?',
-        'overlay.select_window': 'Application', 'overlay.desktop': 'Free — over the desktop',
-        'overlay.select_hint': 'The overlay follows this window when it moves or changes size.',
-        'overlay.windows_unavailable': 'Window selection is available on Windows only.',
-        'overlay.position': 'Position', 'overlay.top_left': 'Top left',
-        'overlay.top_right': 'Top right', 'overlay.bottom_left': 'Bottom left',
-        'overlay.bottom_right': 'Bottom right',
-        'overlay.close_tooltip': 'Hide', 'overlay.font_size': 'Font size',
-        'overlay.lines': 'Lines', 'overlay.reset': 'Reset', 'overlay.opacity_1pct': '1%',
-        'pedal.title': 'Pedals', 'pedal.placeholder': 'Char',
-        'pedal.add': 'Add', 'pedal.remove': 'Remove', 'pedal.reset': 'Reset',
-        'recordings.title': 'Recordings', 'recordings.search': 'Search...',
-        'recordings.sort_new': 'Newest', 'recordings.sort_old': 'Oldest',
-        'recordings.sort_az': 'A-Z', 'recordings.sort_za': 'Z-A',
-        'recordings.sort_dur': 'Duration', 'recordings.sort_fav': 'Favorites',
-        'recordings.preview': 'Preview', 'recordings.favorite': 'Favorite',
-        'recordings.rename': 'Rename', 'recordings.editor': 'Editor',
-        'recordings.delete': 'Delete', 'recordings.export_zip': 'Export ZIP',
-        'recordings.import_zip': 'Import ZIP', 'recordings.open_folder': 'Folder',
-        'recordings.clean': 'Clean', 'recordings.confirm_delete': 'Delete "{name}"?',
-        'recordings.confirm_clean': 'Delete {n} recordings?',
-        'recordings.import_ok': 'Added: {n}',
-        'editor.title': 'Editor', 'editor.trim': 'Trim', 'editor.concat': 'Concat',
-        'editor.select': 'Select:', 'editor.duration': 'Duration',
-        'editor.start': 'Start, s', 'editor.end': 'End, s',
-        'editor.preview': 'Preview', 'editor.save_new': 'Save as new',
-        'editor.first': 'First:', 'editor.second': 'Second:',
-        'editor.gap': 'Gap, s', 'editor.concat_btn': 'Concat',
-        'editor.notes': 'Notes', 'editor.offset': 'Offset, s',
-        'editor.quantize': 'Quantize', 'editor.quantize_btn': 'Apply',
-        'editor.undo': 'Undo', 'editor.redo': 'Redo',
-        'editor.delete_note': 'Delete note', 'editor.save_changes': 'Save',
-        'log.title': 'Log', 'log.copy': 'Copy', 'log.close': 'Close',
-        'update.error': 'Error', 'update.latest': 'The latest version is installed',
-        'update.asset_missing': 'Asset missing', 'update.version_unknown': 'Unknown version',
-        'update.choose_title': 'Choose AstraKeys update',
-        'update.choose_version': 'Version',
-        'update.choose_edition': 'Edition',
-        'update.full': 'Full — includes the built-in VP Sheets browser',
-        'update.lite': 'Lite — smaller build without the embedded browser',
-        'update.no_compatible': 'No releases with compatible auto-update files were found.',
-        'update.selected_edition': 'Selected v{version}. The downloaded file will be verified with SHA-256 before replacement.',
-        'update.downgrade': 'Install v{selected} instead of the current v{current}?',
-        'vp_browser.lite_notice': 'The embedded browser is disabled in Lite to keep the download smaller. VP Sheets will open in your default browser. Copy the notes there and use Import from clipboard in AstraKeys.',
-        'songs.name_title': 'Name', 'songs.name_label': 'Enter:',
-        'songs.new_name': 'New name:', 'songs.delete_title': 'Delete',
-        'songs.delete_text': 'Delete "{name}"?', 'songs.default_name': 'Song {n}',
-        'recording.name_title': 'Recording name', 'recording.name_label': 'Enter name:',
-        'recording.empty': 'No notes',
-        'file.json': 'JSON (*.json)', 'file.zip': 'ZIP (*.zip)',
-        'hotkeys.title': 'Hotkeys', 'hotkeys.action': 'Action',
-        'hotkeys.key': 'Key', 'hotkeys.change': 'Change',
-        'hotkeys.press': 'Press a key...', 'hotkeys.reset': 'Reset',
-        'history.title': 'Play history', 'history.clear': 'Clear',
-        'history.empty': 'Empty', 'history.played': 'Played',
-        'history.stopped_after': 'stopped after',
-        'theme_custom.title': 'Custom theme color', 'theme_custom.accent': 'Accent',
-        'theme_custom.bg': 'Background', 'theme_custom.text': 'Text',
-        'theme_custom.apply': 'Apply',
-        'draft.title': 'Draft', 'draft.text': 'Unsent draft found.\nRestore?',
-        'profile.title': 'Song profile', 'profile.use': 'Use profile for this song',
-        'profile.save': 'Save profile', 'profile.delete': 'Delete profile',
-        'autotranspose.title': 'Auto-transpose',
-        'autotranspose.text': 'Song range: {lo}..{hi}\nSuggested transpose: {tr}\nApply?',
-        'autotranspose.none': 'No notes to analyze',
-        'playlist.bulk_file_filter': 'AstraKeys collections (*.zip *.txt *.json *.mid *.midi *.kar);;ZIP (*.zip);;MIDI (*.mid *.midi *.kar);;Text and playlists (*.txt *.json);;All files (*)',
-        'playlist.bulk_dialog_title': 'Import collection',
-        'playlist.bulk_progress_prepare': 'Preparing collection…',
-        'playlist.bulk_progress': 'Processing {current}/{total}: {name}',
-        'recordings.empty_export': 'There are no recordings to export yet.',
-        'help.toggle_play': 'play',
-        'help.restart': 'restart',
-        'help.skip_fwd': '+25',
-        'help.skip_back': '-25',
-        'help.freeze': 'freeze',
-        'help.next_mode': 'mode',
-        'help.next_song': 'song',
-        'help.stop': 'stop',
-        'help.record': 'record',
-        'status.auto_mode': 'NO PEDAL',
-        'status.pedal_mode': 'PEDAL',
-        'player.frozen': '❄️ FROZEN',
-        'player.freeze_label': 'Freeze',
-        'player.freeze_tooltip': 'F6 — freeze/resume. In Timed Notes it pauses the timeline; in pedal mode it lets you play the current note manually.',
-        'player.timed_position': 'timed · {total} events',
-        'settings.bpm_interval': 's / note',
-        'playlist.bulk_added': 'Songs added: {count}',
-'recordings.count': 'Showing {shown} of {total}',
- 'recordings.actions': 'Recording actions',
- 'recordings.file_actions': 'Files and transfer',
-        'recordings.file_missing': 'The recording file could not be found. It may have been moved or deleted.',
-        'recordings.preview_failed': 'Could not start the recording preview.',
-        'recordings.index_save_failed': 'Could not save the recordings list. Changes were rolled back.',
-        'recordings.exported': 'Recordings archive saved: {path}',
-        'editor.key': 'Key / chord',
-        'editor.key_placeholder': 'For example: qwe',
-        'editor.apply_note': 'Apply to note',
-        'editor.note_help': 'Changing the start moves the press and release together and preserves the note duration.',
-        'editor.timing_tools': 'Timing and rhythm',
-        'editor.apply_offset': 'Shift the whole recording',
-        'editor.save_as_new': 'Save as new',
-        'editor.saved_state': 'All changes are saved',
-        'editor.modified': 'Unsaved changes',
-        'editor.unsaved_title': 'Unsaved changes',
-        'editor.unsaved_text': 'Save your changes before switching to another recording?',
-        'editor.discard': 'Discard',
-        'editor.save_failed': 'Could not save the recording. The original file was kept unchanged.',
-        'editor.saved': 'Recording changes saved.',
-        'editor.note_row': '{number}. {key} · {start:.3f} s · duration {duration:.3f} s',
-        'editor.note_unclosed': '{number}. {key} · {start:.3f} s · release event missing',
-        'editor.note_unpaired_release': '{number}. {key} · release at {start:.3f} s · press event missing',
-        'editor.notes_count_detail': 'Notes: {notes} · events: {events} · duration: {duration:.2f} s',
-        'editor.duration_seconds': '{duration:.3f} s',
-        'editor.note_unclosed_short': 'Release event missing',
-        'editor.page_previous': '← Previous notes',
-        'editor.page_next': 'Next notes →',
-        'editor.page_label': 'Page {page}/{pages} · notes {first}–{last} of {total}',
-        'bug.report': 'Report a bug',
-        'bug.title': 'Report a bug or suggest an improvement',
-        'bug.type': 'Report type',
-        'bug.type_bug': 'Bug',
-        'bug.type_crash': 'Crash or freeze',
-        'bug.type_other': 'Suggestion',
-        'bug.summary': 'Short title',
-        'bug.summary_placeholder': 'For example: the editor does not save changes',
-        'bug.details': 'What happened and how can it be reproduced?',
-        'bug.details_placeholder': 'Steps to reproduce. What did you expect, and what happened?',
-        'bug.include_diagnostics': 'Include app version and basic system information',
-        'bug.privacy': 'Your report will be public. Review it before submitting. A selected log is included as text only after content validation and secret redaction.',
-        'bug.open_github': 'Open GitHub form',
-        'bug.link_copied': 'Could not open the browser. The link was copied to the clipboard.',
-        'bug.attach_log': 'Attach log (.log / .txt)',
-        'bug.remove_log': 'Remove log',
-        'bug.no_log': 'No log selected',
-        'bug.log_selected': 'Safe text log selected: {name}',
-        'bug.log_filter': 'Text logs (*.log *.txt)',
-        'bug.log_invalid': 'The file did not pass the safety check: {reason}',
-        'bug.log_preview': 'Preview of the log after secret redaction',
-        'bug.summary_required': 'Add a title and a description of at least 10 characters.',
-        'bug.type_bug_title': '[Bug] {summary}',
-        'bug.type_crash_title': '[Crash] {summary}',
-        'bug.type_other_title': '[Suggestion] {summary}',
-        'navigation.converter': 'Converter',
-        'navigation.autoplayer': 'Autoplayer',
-        'navigation.trainer': 'Trainer',
-        'navigation.editor': 'Editor',
-        'navigation.trainer_title': 'Trainer and performance recording',
-        'navigation.trainer_hint': 'Record your playing, open saved performances and review play history. Note-by-note practice checking will be developed in a later version.',
-        'navigation.editor_title': 'Note editor',
-        'navigation.editor_no_song': 'Select a song in the playlist first.',
-        'navigation.editor_selected': 'Selected song: {name}',
-        'navigation.editor_hint': 'You can also open the editor by double-clicking a song name in the playlist.',
-        'navigation.converter_title': 'Converter',
-        'navigation.converter_hint': 'Convert MIDI, audio and video into AstraKeys note notation.',
-        'songs.add_to_playlist': '＋ Add song to playlist',
-        'settings.panel_toggle': '⚙ Humanization, tempo, pedal and MIDI',
-        'trainer.record': '● Start recording',
-        'trainer.title': 'Performance check',
-        'trainer.song': 'Song',
-        'trainer.start_note': 'Start at note',
-        'trainer.notes_count': 'Notes in phrase',
-        'trainer.target_now': 'NEXT NOTE / CHORD',
-        'trainer.next_notes': 'Coming up',
-        'trainer.ready': 'Choose a song and phrase, then start practising.',
-        'trainer.song_ready': 'Notes available in this song: {count}',
-        'trainer.no_song': 'There are no songs in the playlist yet.',
-        'trainer.no_notes': 'No playable notes were found in this phrase.',
-        'trainer.start': '▶ Start practice',
-        'trainer.stop': '■ Finish',
-        'trainer.restart': 'Restart',
-        'trainer.listening': 'Listening to the keyboard. Play the notes in order.',
-        'trainer.stopped': 'Practice stopped.',
-        'trainer.correct': 'Correct! Next note.',
-        'trainer.wrong': 'Incorrect note: {key}. Try again.',
-        'trainer.chord_partial': 'Chord: {keys} · press the remaining notes',
-        'trainer.completed': 'Phrase completed! Great work.',
-        'trainer.rhythm_unavailable': 'Rhythm: —',
-        'trainer.rhythm_score': 'Rhythm: {score}%',
-        'composer.title': 'Compose a song',
-        'composer.name_placeholder': 'Composition name',
-        'composer.default_name': 'New composition',
-        'composer.tempo': 'Tempo',
-        'composer.duration': 'Duration',
-        'composer.keyboard_hint': 'Click the piano keys: a normal click adds a note and advances one beat; Ctrl + click adds a note to the current chord. Click an empty grid cell to move the playhead.',
-        'composer.roll_title': 'Composition timeline',
-        'composer.step': 'Position: {step}',
-        'composer.undo': '↶ Undo',
-        'composer.delete_note': 'Delete selected',
-        'composer.clear': 'Clear',
-        'composer.add_to_playlist': '＋ Create and add to playlist',
-        'composer.save_midi': 'Save .mid',
-        'composer.midi_filter': 'MIDI files (*.mid)',
-        'composer.midi_unavailable': 'MIDI export is unavailable because midiutil is not installed.',
-        'composer.midi_export_failed': 'Could not save MIDI: {error}',
-        'composer.midi_saved': 'MIDI saved: {filename}',
-        'composer.empty': 'Add notes on the piano keyboard to start composing.',
-        'composer.note_added': 'Added note {key}. Next position: {step}.',
-        'composer.created': 'Composition "{name}" added ({count} notes).',
-    },
-
-
-}
-
-SUPPORTED_LANGS = ['ru', 'en']
-LANG_LABELS = {'ru': 'Русский', 'en': 'English'}
-
-
 class Translator:
     def __init__(self):
         self.lang = 'ru'
@@ -1439,182 +407,6 @@ def find_roblox_window():
 def activate_roblox_window():
     """Restore and focus the Roblox player window when supported."""
     return WINDOW_BACKEND.activate_window(WINDOW_BACKEND.find_roblox_window())
-
-
-def _wait_for_update_resume(pause_event=None, cancel_event=None):
-    """Wait for an updater pause to clear; return False when cancelled."""
-    while pause_event is not None and not pause_event.is_set():
-        if cancel_event is not None and cancel_event.is_set():
-            return False
-        time.sleep(0.1)
-    return cancel_event is None or not cancel_event.is_set()
-
-
-def download_asset_to_file(
-    url,
-    dest,
-    progress_callback=None,
-    chunk_size=65536,
-    max_retries=3,
-    pause_event=None,
-    cancel_event=None,
-    expected_size=None,
-):
-    """Download one release asset with strict byte limits and cleanup."""
-    try:
-        expected_size = int(expected_size) if expected_size is not None else None
-    except (TypeError, ValueError):
-        return False, "Invalid expected update size."
-    if expected_size is not None and not 0 < expected_size <= MAX_UPDATE_ASSET_BYTES:
-        return False, "Update size is outside the allowed limit."
-
-    byte_limit = expected_size or MAX_UPDATE_ASSET_BYTES
-
-    def remove_partial():
-        try:
-            os.remove(dest)
-        except FileNotFoundError:
-            pass
-        except OSError:
-            logger.warning("Could not remove partial update file: %s", dest)
-
-    for attempt in range(max_retries):
-        try:
-            if not _wait_for_update_resume(pause_event, cancel_event):
-                remove_partial()
-                return False, "__cancelled__"
-            with requests.get(url, stream=True, timeout=30) as response:
-                response.raise_for_status()
-                raw_length = response.headers.get("content-length")
-                try:
-                    declared_size = int(raw_length) if raw_length else None
-                except (TypeError, ValueError) as exc:
-                    raise RuntimeError("The update server returned an invalid Content-Length.") from exc
-
-                if declared_size is not None and declared_size <= 0:
-                    raise RuntimeError("The update server returned an invalid Content-Length.")
-                if expected_size is not None and declared_size is not None:
-                    if declared_size != expected_size:
-                        raise RuntimeError(
-                            f"Update size mismatch: server declared {declared_size} "
-                            f"bytes, release metadata declares {expected_size}."
-                        )
-                total = expected_size or declared_size
-                written = 0
-                cancelled = False
-                with open(dest, "wb") as target:
-                    for chunk in response.iter_content(chunk_size):
-                        if not _wait_for_update_resume(pause_event, cancel_event):
-                            cancelled = True
-                            break
-                        if not chunk:
-                            continue
-                        written += len(chunk)
-                        if written > byte_limit:
-                            raise RuntimeError("The downloaded update exceeds its allowed size.")
-                        target.write(chunk)
-                        if progress_callback and total:
-                            progress_callback(min(100, int(written * 100 // total)))
-
-                if cancelled or (
-                    cancel_event is not None and cancel_event.is_set()
-                ):
-                    remove_partial()
-                    return False, "__cancelled__"
-
-                if expected_size is not None and written != expected_size:
-                    size_error = (
-                        f"Downloaded {written} bytes, expected {expected_size}."
-                    )
-                elif declared_size is not None and written != declared_size:
-                    size_error = (
-                        f"Downloaded {written} bytes, server declared {declared_size}."
-                    )
-                else:
-                    size_error = None
-
-                if size_error is None:
-                    if progress_callback:
-                        progress_callback(100)
-                    return True, None
-
-                if attempt < max_retries - 1:
-                    remove_partial()
-                    time.sleep(1)
-                    continue
-                remove_partial()
-                return False, size_error
-        except Exception as exc:
-            if cancel_event is not None and cancel_event.is_set():
-                remove_partial()
-                return False, "__cancelled__"
-            if attempt < max_retries - 1:
-                remove_partial()
-                time.sleep(2)
-            else:
-                remove_partial()
-                return False, str(exc)
-    remove_partial()
-    return False, "Retries exceeded"
-
-
-def sha256_file(path, pause_event=None, cancel_event=None):
-    digest = hashlib.sha256()
-    with open(path, "rb") as source:
-        while True:
-            if not _wait_for_update_resume(pause_event, cancel_event):
-                raise RuntimeError("__cancelled__")
-            chunk = source.read(1024 * 1024)
-            if not chunk:
-                break
-            digest.update(chunk)
-    return digest.hexdigest()
-
-
-def perform_replacement_and_restart(new_file, target_name, is_frozen):
-    if not (is_frozen or sys.argv[0].lower().endswith(".exe")):
-        raise RuntimeError("Self-update is supported only in packaged EXE builds")
-
-    current_path = os.path.abspath(sys.argv[0])
-    install_dir = os.path.dirname(current_path)
-    current = os.path.basename(current_path)
-    new_file_path = os.path.abspath(new_file)
-    if os.path.normcase(os.path.dirname(new_file_path)) != os.path.normcase(install_dir):
-        raise RuntimeError("Update file must be in the application directory")
-
-    backup = current + ".bak"
-    new_name = os.path.basename(new_file_path)
-    bat_path = os.path.join(install_dir, "update.bat")
-    bat = f"""@echo off
-setlocal
-cd /d "%~dp0"
-:wait_for_exit
-tasklist /fi "IMAGENAME eq {current}" 2>nul | findstr /i /c:"{current}" >nul && (
-  timeout /t 1 /nobreak >nul
-  goto wait_for_exit
-)
-if exist "{backup}" del /f /q "{backup}" >nul 2>&1
-if exist "{current}" move /y "{current}" "{backup}" >nul 2>&1
-if exist "{new_name}" move /y "{new_name}" "{target_name}" >nul 2>&1
-if exist "{target_name}" (
-  start "" "{target_name}"
-  del /f /q "{backup}" >nul 2>&1
-) else (
-  if exist "{backup}" (
-    move /y "{backup}" "{current}" >nul 2>&1
-    start "" "{current}"
-  )
-)
-del /f /q "%~f0" >nul 2>&1
-exit
-"""
-    with open(bat_path, "w", encoding="utf-8") as output:
-        output.write(bat)
-    try:
-        os.startfile(bat_path)
-    except Exception:
-        os.system(f'start "" "{bat_path}"')
-    sys.exit(0)
 
 
 def version_tuple(v):
@@ -1782,6 +574,7 @@ class RobloxPianoBot(QtCore.QObject):
         midi_service: MidiOutputService | None = None,
     ):
         super().__init__()
+        self._precision_waiter = PrecisionWaiter()
         self._transport_state = PlaybackTransportState()
         self.transport_controller = TransportController(self)
         self.settings_store = get_settings_store(SETTINGS_FILE)
@@ -2033,7 +826,7 @@ class RobloxPianoBot(QtCore.QObject):
                     "game_mistakes_enabled": bool(self.game_mistakes_enabled),
                     "game_mistake_percent": self.game_mistake_percent,
                     "lang": tr_obj.lang,
-                    "theme": _current_theme_key,
+                    "theme": get_current_theme_key(),
                     "check_updates_on_start": bool(self.check_updates_on_start),
                     "midi_out_enabled": bool(self.midi_out_enabled),
                     "midi_port_name": self.midi_port_name,
@@ -2138,18 +931,11 @@ class RobloxPianoBot(QtCore.QObject):
 
     def _wait_until(self, deadline, cancel_fn=None):
         """Wait for a deadline; return False when playback is cancelled."""
-        while True:
-            remaining = deadline - time.perf_counter()
-            if remaining <= 0:
-                return True
-            if cancel_fn and cancel_fn():
-                return False
-            if remaining > 0.05:
-                time.sleep(0.005)
-            elif remaining > 0.01:
-                time.sleep(0.002)
-            else:
-                time.sleep(0.0005)
+        return self._precision_waiter.wait_until(deadline, cancel_fn=cancel_fn)
+
+    def close_runtime_resources(self):
+        """Release native timing resources after all playback workers have stopped."""
+        self._precision_waiter.close()
 
     def _handle_transpose(self, target):
         if target is None:
@@ -3200,613 +1986,17 @@ class BugReportDialog(_BugReportDialog):
         )
 
 
-class _BulkPlaylistImportWorker(QtCore.QObject):
-    progress = QtCore.pyqtSignal(int, int, str)
-    completed = QtCore.pyqtSignal(object, object)
-
-    def __init__(self, sources):
-        super().__init__()
-        self.sources = list(sources)
-
-    @QtCore.pyqtSlot()
-    def run(self):
-        try:
-            songs, errors = load_playlist_sources(
-                self.sources,
-                progress=self.progress.emit,
-            )
-            self.completed.emit(songs, errors)
-        except Exception as exc:  # noqa: BLE001 - return an import error to the GUI thread
-            self.completed.emit([], [str(exc)])
-
-
-class _SharedCatalogWorker(QtCore.QObject):
-    completed = QtCore.pyqtSignal(object, object)
-
-    @QtCore.pyqtSlot()
-    def run(self):
-        try:
-            songs = load_shared_catalog()
-            self.completed.emit(songs, "")
-        except Exception as exc:  # noqa: BLE001 - report network errors to the GUI
-            self.completed.emit([], str(exc))
-
-
-class _ReleaseCatalogWorker(QtCore.QObject):
-    completed = QtCore.pyqtSignal(object, str)
-
-    @QtCore.pyqtSlot()
-    def run(self):
-        try:
-            self.completed.emit(fetch_release_catalog(), "")
-        except Exception as exc:  # noqa: BLE001 - return network/API errors to the UI
-            self.completed.emit([], str(exc))
-
-
-class _UpdateDownloadWorker(QtCore.QObject):
-    progress = QtCore.pyqtSignal(int)
-    completed = QtCore.pyqtSignal(bool, str, str, str)
-
-    def __init__(self, release, flavor, pause_event=None, cancel_event=None):
-        super().__init__()
-        self.release = release
-        self.flavor = flavor
-        self.pause_event = pause_event or threading.Event()
-        if pause_event is None:
-            self.pause_event.set()
-        self.cancel_event = cancel_event or threading.Event()
-
-    @QtCore.pyqtSlot()
-    def run(self):
-        temporary_path = ""
-        try:
-            variant = self.release["variants"][self.flavor]
-            filename = variant["filename"]
-            install_dir = os.path.dirname(os.path.abspath(sys.argv[0]))
-            temporary_path = os.path.join(
-                install_dir,
-                f".AstraKeys-{self.flavor}-{os.getpid()}-update.exe",
-            )
-
-            def report_progress(value):
-                self.progress.emit(max(0, min(95, int(value * 0.95))))
-
-            ok, error = download_asset_to_file(
-                variant["url"],
-                temporary_path,
-                progress_callback=report_progress,
-                pause_event=self.pause_event,
-                cancel_event=self.cancel_event,
-                expected_size=variant.get("size"),
-            )
-            if not ok:
-                raise RuntimeError(error or "Could not download the update.")
-            if not _wait_for_update_resume(self.pause_event, self.cancel_event):
-                raise RuntimeError("__cancelled__")
-
-            self.progress.emit(96)
-            checksum_response = requests.get(
-                variant["checksum_url"],
-                timeout=20,
-                headers={"User-Agent": "AstraKeys-updater"},
-            )
-            checksum_response.raise_for_status()
-            expected_digest = parse_checksum_file(
-                checksum_response.text,
-                filename,
-            )
-            actual_digest = sha256_file(
-                temporary_path,
-                pause_event=self.pause_event,
-                cancel_event=self.cancel_event,
-            )
-            if actual_digest != expected_digest:
-                raise RuntimeError(
-                    "The downloaded update failed SHA-256 verification."
-                )
-
-            published_digest = variant.get("digest", "")
-            if published_digest.startswith("sha256:"):
-                published_digest = published_digest.split(":", 1)[1]
-                if actual_digest != published_digest:
-                    raise RuntimeError(
-                        "The GitHub asset digest does not match the downloaded file."
-                    )
-
-            if self.cancel_event.is_set():
-                raise RuntimeError("__cancelled__")
-            self.progress.emit(100)
-            self.completed.emit(True, temporary_path, filename, "")
-        except Exception as exc:  # noqa: BLE001 - report the failure to the UI
-            if temporary_path and os.path.exists(temporary_path):
-                try:
-                    os.remove(temporary_path)
-                except OSError:
-                    pass
-            self.completed.emit(False, "", "", str(exc))
-
-
-class UpdateSelectionDialog(QtWidgets.QDialog):
-    """Let a user choose a stable release and the Full/Lite edition."""
+class UpdateSelectionDialog(_UpdateSelectionDialog):
+    """Compatibility facade preserving AstraKeys' historical constructor."""
 
     def __init__(self, releases, current_flavor, parent=None):
-        super().__init__(parent)
-        self.releases = list(releases)
-        self.current_flavor = current_flavor if current_flavor in UPDATE_FLAVORS else "full"
-        self.setWindowTitle(tr("update.choose_title"))
-        self.setMinimumWidth(420)
-
-        layout = QtWidgets.QVBoxLayout(self)
-        form = QtWidgets.QFormLayout()
-        self.version_combo = QtWidgets.QComboBox()
-        for release in self.releases:
-            published = str(release.get("published_at") or "")[:10]
-            label = f"v{release['version']}"
-            if published:
-                label += f"  ·  {published}"
-            self.version_combo.addItem(label, release)
-        self.flavor_combo = QtWidgets.QComboBox()
-        form.addRow(tr("update.choose_version"), self.version_combo)
-        form.addRow(tr("update.choose_edition"), self.flavor_combo)
-        layout.addLayout(form)
-
-        self.note_label = QtWidgets.QLabel()
-        self.note_label.setWordWrap(True)
-        self.note_label.setObjectName("status_normal")
-        layout.addWidget(self.note_label)
-
-        buttons = QtWidgets.QDialogButtonBox(
-            QtWidgets.QDialogButtonBox.StandardButton.Ok
-            | QtWidgets.QDialogButtonBox.StandardButton.Cancel
+        super().__init__(
+            releases,
+            current_flavor,
+            parent,
+            translate=tr,
+            update_flavors=UPDATE_FLAVORS,
         )
-        buttons.accepted.connect(self.accept)
-        buttons.rejected.connect(self.reject)
-        layout.addWidget(buttons)
-
-        self.version_combo.currentIndexChanged.connect(self._sync_editions)
-        self._sync_editions()
-
-    def _sync_editions(self):
-        release = self.version_combo.currentData()
-        self.flavor_combo.clear()
-        if not release:
-            self.note_label.setText(tr("update.no_compatible"))
-            return
-        variants = release.get("variants", {})
-        for flavor in UPDATE_FLAVORS:
-            if flavor not in variants:
-                continue
-            label = tr("update.full") if flavor == "full" else tr("update.lite")
-            self.flavor_combo.addItem(label, flavor)
-        preferred_index = self.flavor_combo.findData(self.current_flavor)
-        if preferred_index >= 0:
-            self.flavor_combo.setCurrentIndex(preferred_index)
-        self.note_label.setText(
-            tr("update.selected_edition", version=release["version"])
-        )
-
-    def selected_update(self):
-        release = self.version_combo.currentData()
-        flavor = self.flavor_combo.currentData()
-        if not release or flavor not in release.get("variants", {}):
-            return None, None
-        return release, flavor
-
-
-class VPSheetsBrowserDialog(QtWidgets.QDialog):
-    """Embedded official VP Sheets browser with a safe import-to-local action."""
-
-    song_added = QtCore.pyqtSignal(str, str)
-
-    def __init__(self, search_query="", search_field="title", parent=None):
-        super().__init__(parent)
-        self.search_query = str(search_query or "").strip()
-        self.search_field = search_field if search_field in {"title", "trello", "label"} else "title"
-        self._initial_query_applied = False
-        self.setWindowTitle(tr('vp_browser.title'))
-        self.setMinimumSize(780, 620)
-        self.resize(1120, 820)
-
-        layout = QtWidgets.QVBoxLayout(self)
-        layout.setContentsMargins(10, 10, 10, 10)
-        layout.setSpacing(8)
-
-        toolbar = QtWidgets.QHBoxLayout()
-        self.back_button = QtWidgets.QPushButton(tr('vp_browser.back'))
-        self.back_button.clicked.connect(self._go_back)
-        toolbar.addWidget(self.back_button)
-
-        self.reload_button = QtWidgets.QPushButton(tr('vp_browser.reload'))
-        self.reload_button.clicked.connect(self._reload)
-        toolbar.addWidget(self.reload_button)
-
-        self.page_status = QtWidgets.QLabel(tr('vp_browser.loading'))
-        self.page_status.setObjectName("status_normal")
-        toolbar.addWidget(self.page_status, 1)
-
-        self.search_input = QtWidgets.QLineEdit(self.search_query)
-        self.search_input.setPlaceholderText(tr("vp_browser.search_placeholder"))
-        self.search_input.setMaximumWidth(240)
-        self.search_input.returnPressed.connect(self._search_from_toolbar)
-        toolbar.addWidget(self.search_input)
-
-        self.search_button = QtWidgets.QPushButton(tr("vp_browser.search"))
-        self.search_button.clicked.connect(self._search_from_toolbar)
-        toolbar.addWidget(self.search_button)
-
-        self.add_button = QtWidgets.QPushButton(tr('vp_browser.add'))
-        self.add_button.setProperty("role", "primary")
-        self.add_button.clicked.connect(self.capture_current_sheet)
-        toolbar.addWidget(self.add_button)
-
-        self.external_button = QtWidgets.QPushButton(
-            tr('vp_browser.open_external')
-        )
-        self.external_button.clicked.connect(
-            lambda: QtGui.QDesktopServices.openUrl(QtCore.QUrl(VP_SHEETS_URL))
-        )
-        toolbar.addWidget(self.external_button)
-        layout.addLayout(toolbar)
-
-        self.view = QWebEngineView(self)
-        self.profile_dir = os.path.join(APP_DATA_DIR, "vp_sheets_browser")
-        self.cache_dir = os.path.join(self.profile_dir, "cache")
-        os.makedirs(self.cache_dir, exist_ok=True)
-
-        self.profile = QWebEngineProfile("AstraKeysVP", self)
-        self.profile.setPersistentStoragePath(self.profile_dir)
-        self.profile.setCachePath(self.cache_dir)
-        # VP Sheets is a normal web app; strip QtWebEngine's token so strict
-        # edge/CDN rules do not mistake the embedded browser for an old client.
-        user_agent = re.sub(
-            r"\s+QtWebEngine/\S+", "",
-            self.profile.httpUserAgent(),
-            flags=re.IGNORECASE,
-        )
-        self.profile.setHttpUserAgent(user_agent)
-        self.profile.setHttpAcceptLanguage("en-US,en;q=0.9")
-        self.page = QWebEnginePage(self.profile, self.view)
-        self.view.setPage(self.page)
-        self.page.settings().setAttribute(
-            QWebEngineSettings.WebAttribute.JavascriptEnabled, True
-        )
-        self.page.settings().setAttribute(
-            QWebEngineSettings.WebAttribute.LocalStorageEnabled, True
-        )
-        self._external_fallback_opened = False
-        self._navigation_loading = False
-        self._back_navigation_pending = False
-        self._browser_disposed = False
-        self._renderer_crashed = False
-        self._back_navigation_timeout = QtCore.QTimer(self)
-        self._back_navigation_timeout.setSingleShot(True)
-        self._back_navigation_timeout.setInterval(15000)
-        self._back_navigation_timeout.timeout.connect(
-            self._on_back_navigation_timeout
-        )
-        self.back_button.setEnabled(False)
-        self.reload_button.setEnabled(False)
-
-        capture_script = QWebEngineScript()
-        capture_script.setName("AstraKeysVPResponseCapture")
-        capture_script.setInjectionPoint(
-            QWebEngineScript.InjectionPoint.DocumentCreation
-        )
-        capture_script.setWorldId(QWebEngineScript.ScriptWorldId.MainWorld)
-        capture_script.setRunsOnSubFrames(False)
-        capture_script.setSourceCode(VP_RESPONSE_CAPTURE_SCRIPT)
-        self.page.scripts().insert(capture_script)
-
-        self.view.loadStarted.connect(self._on_load_started)
-        self.view.urlChanged.connect(self._on_url_changed)
-        self.view.loadProgress.connect(self._update_load_progress)
-        self.view.loadFinished.connect(self._on_load_finished)
-        renderer_terminated = getattr(self.page, "renderProcessTerminated", None)
-        if renderer_terminated is not None:
-            renderer_terminated.connect(self._on_renderer_terminated)
-        layout.addWidget(self.view, 1)
-
-        hint = QtWidgets.QLabel(tr('vp_browser.hint'))
-        hint.setWordWrap(True)
-        hint.setObjectName("status_normal")
-        layout.addWidget(hint)
-
-        self.view.setUrl(QtCore.QUrl(VP_SHEETS_URL))
-
-    def _sync_navigation_controls(self):
-        if self._browser_disposed:
-            return
-        try:
-            can_interact = not (
-                self._navigation_loading or self._back_navigation_pending
-            )
-            can_go_back = self.page.history().canGoBack()
-        except RuntimeError:
-            can_interact = False
-            can_go_back = False
-        self.back_button.setEnabled(can_interact and can_go_back)
-        self.reload_button.setEnabled(can_interact)
-        self.search_button.setEnabled(can_interact)
-        self.add_button.setEnabled(can_interact)
-
-    def _on_load_started(self):
-        if self._browser_disposed:
-            return
-        self._navigation_loading = True
-        self._back_navigation_pending = False
-        self._back_navigation_timeout.stop()
-        self.page_status.setText(tr("vp_browser.loading"))
-        self._sync_navigation_controls()
-
-    def _on_url_changed(self, _url):
-        if self._browser_disposed:
-            return
-        # Same-document SPA history changes may not emit loadStarted/loadFinished.
-        # Release the pending-back guard after the URL settles in that case.
-        if self._back_navigation_pending:
-            QtCore.QTimer.singleShot(
-                250, self._finish_same_document_back_navigation
-            )
-        QtCore.QTimer.singleShot(0, self._sync_navigation_controls)
-
-    def _finish_same_document_back_navigation(self):
-        if self._browser_disposed or self._navigation_loading:
-            return
-        if self._back_navigation_pending:
-            self._back_navigation_pending = False
-            self._back_navigation_timeout.stop()
-            self._sync_navigation_controls()
-
-    def _on_back_navigation_timeout(self):
-        if self._browser_disposed or self._navigation_loading:
-            return
-        if self._back_navigation_pending:
-            self._back_navigation_pending = False
-            logger.warning("VP Sheets browser back navigation timed out")
-            self.page_status.setText(tr("vp_browser.navigation_timeout"))
-            self._sync_navigation_controls()
-
-    def _go_back(self):
-        if (
-            self._browser_disposed
-            or self._navigation_loading
-            or self._back_navigation_pending
-        ):
-            return
-        try:
-            if not self.page.history().canGoBack():
-                self._sync_navigation_controls()
-                return
-        except RuntimeError:
-            self._sync_navigation_controls()
-            return
-        self._back_navigation_pending = True
-        self._back_navigation_timeout.start()
-        self._sync_navigation_controls()
-        # Defer the history operation outside the button's signal dispatch.
-        QtCore.QTimer.singleShot(0, self._perform_back_navigation)
-
-    def _perform_back_navigation(self):
-        if self._browser_disposed:
-            return
-        try:
-            if not self.page.history().canGoBack():
-                self._back_navigation_pending = False
-                self._back_navigation_timeout.stop()
-                self._sync_navigation_controls()
-                return
-            self.view.back()
-        except RuntimeError as exc:
-            logger.warning("VP Sheets browser back navigation failed: %s", exc)
-            self._navigation_loading = False
-            self._back_navigation_pending = False
-            self._back_navigation_timeout.stop()
-            self.page_status.setText(tr("vp_browser.load_failed"))
-            self._sync_navigation_controls()
-
-    def _reload(self):
-        if (
-            self._browser_disposed
-            or self._navigation_loading
-            or self._back_navigation_pending
-        ):
-            return
-        self._renderer_crashed = False
-        self._navigation_loading = True
-        self._sync_navigation_controls()
-        try:
-            self.view.reload()
-        except RuntimeError as exc:
-            logger.warning("VP Sheets browser reload failed: %s", exc)
-            self._navigation_loading = False
-            self.page_status.setText(tr("vp_browser.load_failed"))
-            self._sync_navigation_controls()
-
-    def _on_renderer_terminated(self, status, exit_code):
-        if self._browser_disposed:
-            return
-        self._renderer_crashed = True
-        self._navigation_loading = False
-        self._back_navigation_pending = False
-        self._back_navigation_timeout.stop()
-        logger.error(
-            "VP Sheets WebEngine renderer terminated (status=%s, exit_code=%s)",
-            status,
-            exit_code,
-        )
-        self.page_status.setText(tr("vp_browser.renderer_crashed"))
-        self._sync_navigation_controls()
-
-    def _update_load_progress(self, progress):
-        if progress < 100:
-            self.page_status.setText(
-                tr('vp_browser.loading_progress', value=int(progress))
-            )
-
-    def _on_load_finished(self, ok):
-        if self._browser_disposed:
-            return
-        self._navigation_loading = False
-        self._back_navigation_pending = False
-        self._back_navigation_timeout.stop()
-        self._sync_navigation_controls()
-        if not ok:
-            if self._renderer_crashed:
-                self.page_status.setText(tr("vp_browser.renderer_crashed"))
-                return
-            self.page_status.setText(tr('vp_browser.load_failed'))
-            if not self._external_fallback_opened:
-                self._external_fallback_opened = True
-                self.page_status.setText(tr('vp_browser.fallback_external'))
-                target = self.view.url()
-                if not target.isValid() or target.isEmpty():
-                    target = QtCore.QUrl(VP_SHEETS_URL)
-                QtGui.QDesktopServices.openUrl(target)
-            return
-
-        self.page_status.setText(tr('vp_browser.ready'))
-        if ok and not self._initial_query_applied:
-            self._initial_query_applied = True
-            if self.search_query:
-                QtCore.QTimer.singleShot(500, self._apply_initial_search)
-            else:
-                QtCore.QTimer.singleShot(500, self._focus_site_search)
-
-    def _search_from_toolbar(self):
-        self.search_query = self.search_input.text().strip()
-        self._initial_query_applied = True
-        self._apply_initial_search()
-
-    def _focus_site_search(self):
-        self.page.runJavaScript(
-            build_vp_search_focus_script(self.search_field)
-        )
-
-    def _apply_initial_search(self):
-        # Fill the selected field in VP Sheets' own search UI.
-        self.search_query = self.search_input.text().strip() or self.search_query
-        query = json.dumps(self.search_query, ensure_ascii=False)
-        search_field = json.dumps(self.search_field)
-        script = f"""
-        (() => {{
-            const query = {query};
-            const searchField = {search_field};
-            const expectedPlaceholder = 'search by ' + searchField;
-            const input = Array.from(document.querySelectorAll('input'))
-                .find((element) => String(
-                    (element.placeholder || '') + ' ' +
-                    (element.getAttribute('aria-label') || '')
-                ).toLowerCase().includes(expectedPlaceholder));
-            if (!input) return false;
-            const setter = Object.getOwnPropertyDescriptor(
-                HTMLInputElement.prototype, 'value'
-            ).set;
-            setter.call(input, query);
-            input.dispatchEvent(new Event('input', {{bubbles: true}}));
-            input.dispatchEvent(new Event('change', {{bubbles: true}}));
-            const button = Array.from(
-                document.querySelectorAll('button, input[type="submit"]')
-            ).find((element) => String(
-                element.innerText || element.value || ''
-            ).trim().toLowerCase() === 'search');
-            if (button) button.click();
-            return true;
-        }})()
-        """
-        self.page.runJavaScript(script)
-
-    def capture_current_sheet(self):
-        self.page_status.setText(tr('vp_browser.capture'))
-        self.page.runJavaScript(
-            VP_CAPTURE_PAGE_SCRIPT,
-            self._handle_page_snapshot,
-        )
-
-    def closeEvent(self, event):
-        self._browser_disposed = True
-        self._back_navigation_timeout.stop()
-        try:
-            self.view.stop()
-        except RuntimeError:
-            pass
-        super().closeEvent(event)
-
-    def _handle_page_snapshot(self, snapshot):
-        if self._browser_disposed:
-            return
-        candidates = extract_vp_sheet_candidates(snapshot)
-        if not candidates:
-            self.page_status.setText(tr('vp_browser.not_found'))
-            QtWidgets.QMessageBox.information(
-                self,
-                tr('ui.info'),
-                tr('vp_browser.not_found_details'),
-            )
-            return
-
-        self._show_import_preview(candidates)
-
-    def _show_import_preview(self, candidates):
-        preview = QtWidgets.QDialog(self)
-        preview.setWindowTitle(tr('vp_browser.import_title'))
-        preview.setMinimumSize(650, 540)
-        layout = QtWidgets.QVBoxLayout(preview)
-
-        layout.addWidget(QtWidgets.QLabel(tr('vp_browser.candidate_label')))
-        candidate_list = QtWidgets.QListWidget()
-        candidate_list.setSelectionMode(
-            QtWidgets.QAbstractItemView.SelectionMode.SingleSelection
-        )
-        for index, (name, _content) in enumerate(candidates):
-            item = QtWidgets.QListWidgetItem(name)
-            item.setData(QtCore.Qt.ItemDataRole.UserRole, index)
-            candidate_list.addItem(item)
-        layout.addWidget(candidate_list, 1)
-
-        layout.addWidget(QtWidgets.QLabel(tr('vp_browser.song_name')))
-        name_input = QtWidgets.QLineEdit(candidates[0][0])
-        layout.addWidget(name_input)
-
-        layout.addWidget(QtWidgets.QLabel(tr('vp_browser.notes')))
-        notes_input = QtWidgets.QPlainTextEdit()
-        notes_input.setReadOnly(True)
-        notes_input.setPlainText(candidates[0][1])
-        layout.addWidget(notes_input, 2)
-
-        def select_candidate(row):
-            if 0 <= row < len(candidates):
-                name, content = candidates[row]
-                name_input.setText(name)
-                notes_input.setPlainText(content)
-
-        candidate_list.currentRowChanged.connect(select_candidate)
-        candidate_list.setCurrentRow(0)
-
-        buttons = QtWidgets.QHBoxLayout()
-        buttons.addStretch()
-        cancel_button = QtWidgets.QPushButton(tr('ui.cancel'))
-        cancel_button.clicked.connect(preview.reject)
-        buttons.addWidget(cancel_button)
-
-        add_button = QtWidgets.QPushButton(tr('vp_browser.add_to_local'))
-        add_button.setProperty("role", "primary")
-
-        def confirm_import():
-            name = name_input.text().strip() or "VP Sheets"
-            content = notes_input.toPlainText().strip()
-            if not content:
-                QtWidgets.QMessageBox.warning(
-                    preview, tr('ui.warning'), tr('recording.empty')
-                )
-                return
-            self.song_added.emit(name, content)
-            preview.accept()
-            self.accept()
-
-        add_button.clicked.connect(confirm_import)
-        buttons.addWidget(add_button)
-        layout.addLayout(buttons)
-        preview.exec()
 
 
 class UpdateProgressDialog(_UpdateProgressDialog):
@@ -3823,7 +2013,7 @@ class SongNotesEditorDialog(_SongNotesEditorDialog):
         super().__init__(song, parent, translate=tr)
 
 
-class BotGUI(QtWidgets.QWidget):
+class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
     _update_requested = QtCore.pyqtSignal()
     _training_note_event = QtCore.pyqtSignal(str, str, float)
 
@@ -3869,6 +2059,19 @@ class BotGUI(QtWidgets.QWidget):
     def __init__(self, bot):
         super().__init__()
         self.bot = bot
+        self._configure_update_controller(
+            translate=tr,
+            update_supported=IS_WINDOWS_UPDATE_SUPPORTED,
+            build_flavor=BUILD_FLAVOR,
+            current_version=CURRENT_VERSION,
+            select_release=select_release,
+            version_parser=version_tuple,
+            selection_dialog_factory=UpdateSelectionDialog,
+            progress_dialog_factory=UpdateProgressDialog,
+            release_worker_factory=_ReleaseCatalogWorker,
+            download_worker_factory=_UpdateDownloadWorker,
+            replace_and_restart=perform_replacement_and_restart,
+        )
         self.playlist_service = PlaylistService()
         self.playlist_store = PlaylistStore(PLAYLIST_FILE)
         self.playlist_controller = PlaylistController(
@@ -3877,6 +2080,7 @@ class BotGUI(QtWidgets.QWidget):
             backup_playlist=backup_playlist,
             save_draft=save_draft,
             playlist_file=PLAYLIST_FILE,
+            bulk_worker_factory=_BulkPlaylistImportWorker,
         )
         self.shared_catalog = []
         self.bundled_shared_catalog = []
@@ -3884,23 +2088,25 @@ class BotGUI(QtWidgets.QWidget):
         self._online_catalog_loaded = False
         self._shared_catalog_thread = None
         self._shared_catalog_worker = None
+        self.shared_catalog_controller = SharedCatalogController(
+            self,
+            translate=tr,
+            has_webengine=HAS_WEBENGINE,
+            vp_sheets_url=VP_SHEETS_URL,
+            app_data_dir=APP_DATA_DIR,
+            bundled_playlist_file=BUNDLED_PLAYLIST_FILE,
+            browser_dialog_factory=VPSheetsBrowserDialog,
+            catalog_worker_factory=_SharedCatalogWorker,
+        )
         self._i18n_widgets = {}
         self._animations = []
-        self._rec_pulse_anim = None
-        self._rec_pulse_effect = None
-        self._last_status = None
         self._last_recording = False
         self._last_playback = False
         self._theme_anim = None
-        self._status_flash_effect = None
         self._save_settings_timer = QtCore.QTimer(self)
         self._save_settings_timer.setSingleShot(True)
         self._save_settings_timer.setInterval(500)
         self._save_settings_timer.timeout.connect(self.bot.save_app_settings)
-        self.update_progress = None
-        self._update_dialog = None
-        self._update_pause_event = None
-        self._update_cancel_event = None
         self._local_playlist_search_names = []
         self._local_playlist_search_timer = QtCore.QTimer(self)
         self._local_playlist_search_timer.setSingleShot(True)
@@ -4056,13 +2262,13 @@ class BotGUI(QtWidgets.QWidget):
         self._keep_anim(anim)
 
     def _animate_theme(self, target_key, duration=260):
-        global _current_theme_key
+        
         if self._theme_anim is not None:
             try: self._theme_anim.stop()
             except Exception: pass
         from_theme = dict(get_theme())
         to_theme = dict(THEMES[target_key])
-        _current_theme_key = target_key
+        set_current_theme_key(target_key)
         color_keys = [k for k, v in to_theme.items()
                         if isinstance(v, str) and (v.startswith('#') or v.startswith('rgb'))]
         from_parsed = {k: _parse_color(from_theme.get(k, to_theme[k])) for k in color_keys}
@@ -4126,8 +2332,8 @@ class BotGUI(QtWidgets.QWidget):
         if BUILD_FLAVOR != "lite":
             return
 
-        self.custom_theme_btn.hide()
-        self.log_btn.hide()
+        self.theme_menu_actions["custom"].setVisible(False)
+        self.more_menu_actions["log"].setVisible(False)
         self.converter_nav_btn.hide()
         if self.playlist_tabs.count() > 1:
             self.playlist_tabs.removeTab(1)
@@ -4148,9 +2354,6 @@ class BotGUI(QtWidgets.QWidget):
             self.pause_btn,
             self.audio_enable_check,
             self.hint,
-            self.mode_lbl,
-            self.spd_lbl,
-            self.auto_lbl,
         ):
             widget.hide()
 
@@ -4274,7 +2477,7 @@ class BotGUI(QtWidgets.QWidget):
 
     def _cycle_theme(self):
         keys = list(THEMES.keys())
-        i = keys.index(_current_theme_key)
+        i = keys.index(get_current_theme_key())
         self._animate_theme(keys[(i + 1) % len(keys)], duration=260)
 
     def _open_custom_theme(self):
@@ -4288,10 +2491,10 @@ class BotGUI(QtWidgets.QWidget):
             border = QtGui.QColor(bg).lighter(150).name() if is_dark else QtGui.QColor(bg).darker(130).name()
             text_muted = QtGui.QColor(text).darker(140).name() if is_dark else QtGui.QColor(text).lighter(140).name()
             text_dim = QtGui.QColor(text).darker(180).name() if is_dark else QtGui.QColor(text).lighter(180).name()
-            THEMES["custom"] = _mk_theme(
+            register_theme(_mk_theme(
                 "custom", "theme_custom.title", is_dark,
                 bg, panel_alt, panel, panel_alt, inp, text, text_muted, text_dim,
-                accent, accent, accent, text if is_dark else bg, border)
+                accent, accent, accent, text if is_dark else bg, border))
             self._animate_theme("custom", duration=200)
 
     def toggle_play(self):
@@ -4663,132 +2866,19 @@ class BotGUI(QtWidgets.QWidget):
         PedalSettingsDialog(self.bot, self).exec()
 
     def import_songs_bulk(self):
-        if getattr(self, "_bulk_import_thread", None) is not None:
-            if self._bulk_import_thread.isRunning():
-                return
-
-        filters = (
-            tr("playlist.bulk_file_filter")
-        )
-        paths, _selected = QtWidgets.QFileDialog.getOpenFileNames(
-            self,
-            tr("playlist.bulk_dialog_title"),
-            "",
-            filters,
-        )
-        if not paths:
-            return
-
-        dialog = QtWidgets.QProgressDialog(
-            tr("playlist.bulk_progress_prepare"),
-            "",
-            0,
-            0,
-            self,
-        )
-        dialog.setWindowTitle(tr("playlist.bulk_dialog_title"))
-        dialog.setWindowModality(QtCore.Qt.WindowModality.WindowModal)
-        dialog.setCancelButton(None)
-        dialog.setMinimumDuration(0)
-        dialog.show()
-        self._bulk_import_dialog = dialog
-
-        thread = QtCore.QThread(self)
-        worker = _BulkPlaylistImportWorker(paths)
-        worker.moveToThread(thread)
-        thread.started.connect(worker.run)
-        worker.progress.connect(self._update_bulk_import_progress)
-        worker.completed.connect(self._finish_bulk_import)
-        worker.completed.connect(thread.quit)
-        worker.completed.connect(worker.deleteLater)
-        thread.finished.connect(thread.deleteLater)
-        thread.finished.connect(self._bulk_import_thread_finished)
-        self._bulk_import_worker = worker
-        self._bulk_import_thread = thread
-        thread.start()
+        """Compatibility delegate to the playlist controller."""
+        return self.playlist_controller.import_songs_bulk()
 
     def _update_bulk_import_progress(self, current, total, name):
-        dialog = getattr(self, "_bulk_import_dialog", None)
-        if dialog is None:
-            return
-        dialog.setRange(0, max(1, int(total)))
-        dialog.setValue(int(current))
-        dialog.setLabelText(tr("playlist.bulk_progress", current=current, total=total, name=name))
+        return self.playlist_controller._update_bulk_import_progress(
+            current, total, name
+        )
 
     def _bulk_import_thread_finished(self):
-        self._bulk_import_thread = None
-        self._bulk_import_worker = None
+        return self.playlist_controller._bulk_import_thread_finished()
 
     def _finish_bulk_import(self, songs, errors):
-        dialog = getattr(self, "_bulk_import_dialog", None)
-        if dialog is not None:
-            dialog.close()
-            self._bulk_import_dialog = None
-
-        self.bot.playlist = [
-            (name, content) for name, content in self.bot.playlist if content.strip()
-        ]
-        existing_contents = {
-            content.strip()
-            for _name, content in self.bot.playlist
-            if content.strip()
-        }
-        existing_names = {
-            str(name).casefold() for name, _content in self.bot.playlist
-        }
-        next_name_suffixes = {}
-        additions = []
-        skipped = 0
-
-        for raw_name, raw_content in songs:
-            sanitized = self.bot.sanitize_song(raw_content)
-            content = sanitized.strip()
-            if not content or content in existing_contents:
-                skipped += 1
-                continue
-
-            base_name = str(raw_name).strip() or f"Song {len(self.bot.playlist) + len(additions) + 1}"
-            name = allocate_unique_song_name(
-                base_name, existing_names, next_name_suffixes
-            )
-            additions.append((name, sanitized))
-            existing_contents.add(content)
-
-        was_empty = not self.bot.playlist
-        self.bot.playlist.extend(additions)
-        if was_empty and self.bot.playlist:
-            self.bot.song_index = 0
-            self.bot.song_name, self.bot.song = self.bot.playlist[0]
-            self.bot.note_index = 0
-            self.bot.frozen_note_index = 0
-            self.bot.progress = 0
-            self.bot._reset_ctrl_state()
-            self.bot._apply_song_profile()
-
-        if additions:
-            self.refresh_list()
-            self._save_playlist_silent()
-
-        summary = (
-            f"Добавлено песен: {len(additions)}\n"
-            f"Пропущено повторов или пустых записей: {skipped}\n"
-            f"Ошибок файлов: {len(errors)}"
-        )
-        if errors:
-            details = "\n".join(errors[:8])
-            if len(errors) > 8:
-                details += f"\nИ ещё ошибок: {len(errors) - 8}"
-            summary += f"\n\nПервые ошибки:\n{details}"
-
-        QtWidgets.QMessageBox.information(
-            self,
-            "Импорт завершён",
-            summary,
-        )
-        if additions:
-            self.status_label.setText(
-            tr("playlist.bulk_added", count=len(additions))
-        )
+        return self.playlist_controller._finish_bulk_import(songs, errors)
 
     def add_song(self):
         """Compatibility delegate to the dedicated playlist controller."""
@@ -4814,281 +2904,37 @@ class BotGUI(QtWidgets.QWidget):
         """Compatibility delegate to the dedicated playlist controller."""
         return self.playlist_controller.save_playlist()
     def _load_bundled_catalog(self):
-        """Load release-bundled songs without mixing them into the local playlist."""
-        self.bundled_shared_catalog = []
-        if os.path.isfile(BUNDLED_PLAYLIST_FILE):
-            try:
-                bundled_songs, _catalogue_digest = load_bundled_playlist(
-                    BUNDLED_PLAYLIST_FILE
-                )
-                self.bundled_shared_catalog = [
-                    (str(name).strip() or "Song", self.bot.sanitize_song(content))
-                    for name, content in bundled_songs
-                    if isinstance(content, str) and content.strip()
-                ]
-                logger.info(
-                    "Loaded %s release-bundled songs.",
-                    len(self.bundled_shared_catalog),
-                )
-            except Exception as exc:
-                logger.error("Could not load the bundled catalogue: %s", exc)
-        self._combine_shared_catalogs()
-        return len(self.bundled_shared_catalog)
+        return self.shared_catalog_controller._load_bundled_catalog()
 
     def _combine_shared_catalogs(self):
-        combined = []
-        seen = set()
-        for name, content in (
-            self.bundled_shared_catalog + self.online_shared_catalog
-        ):
-            clean_content = self.bot.sanitize_song(content).strip()
-            fingerprint = clean_content.casefold()
-            if not clean_content or fingerprint in seen:
-                continue
-            seen.add(fingerprint)
-            combined.append((str(name).strip() or "Song", clean_content))
-        self.shared_catalog = combined
-        self.refresh_shared_catalog()
+        return self.shared_catalog_controller._combine_shared_catalogs()
 
     def _on_playlist_tab_changed(self, index):
-        if index == 1 and not self._online_catalog_loaded:
-            self.refresh_online_shared_catalog()
+        return self.shared_catalog_controller._on_playlist_tab_changed(index)
 
     def refresh_online_shared_catalog(self):
-        if self._shared_catalog_thread is not None:
-            if self._shared_catalog_thread.isRunning():
-                return
-
-        self.refresh_shared_btn.setEnabled(False)
-        self.shared_catalog_info.setText(tr('playlist.online_loading'))
-        thread = QtCore.QThread(self)
-        worker = _SharedCatalogWorker()
-        worker.moveToThread(thread)
-        thread.started.connect(worker.run)
-        worker.completed.connect(self._on_online_catalog_loaded)
-        worker.completed.connect(thread.quit)
-        worker.completed.connect(worker.deleteLater)
-        thread.finished.connect(thread.deleteLater)
-        thread.finished.connect(
-            lambda: setattr(self, "_shared_catalog_thread", None)
-        )
-        self._shared_catalog_thread = thread
-        self._shared_catalog_worker = worker
-        thread.start()
+        return self.shared_catalog_controller.refresh_online_shared_catalog()
 
     def _on_online_catalog_loaded(self, songs, error):
-        if not error:
-            self.online_shared_catalog = [
-                (str(name).strip() or "Song", self.bot.sanitize_song(content))
-                for name, content in songs
-                if isinstance(content, str) and content.strip()
-            ]
-        self._online_catalog_loaded = not bool(error)
-        self._combine_shared_catalogs()
-        self.refresh_shared_btn.setEnabled(True)
-        if error:
-            logger.warning("Could not refresh the community catalogue: %s", error)
-            self.shared_catalog_info.setText(
-                tr('playlist.online_failed', error=str(error)[:180])
-            )
-        # refresh_shared_catalog() already displays the loaded count or an
-        # explicit empty-catalogue message after _combine_shared_catalogs().
+        return self.shared_catalog_controller._on_online_catalog_loaded(songs, error)
 
     def refresh_shared_catalog(self):
-        if not hasattr(self, "shared_song_list"):
-            return
-
-        search_text = self.shared_search_input.text().strip().casefold()
-        self.shared_song_list.blockSignals(True)
-        self.shared_song_list.clear()
-        visible = 0
-
-        for name, content in self.shared_catalog:
-            if search_text and (
-                search_text not in name.casefold()
-                and search_text not in content.casefold()
-            ):
-                continue
-            item = QtWidgets.QListWidgetItem(name)
-            item.setData(QtCore.Qt.ItemDataRole.UserRole, content)
-            self.shared_song_list.addItem(item)
-            visible += 1
-
-        self.shared_song_list.blockSignals(False)
-        if self._online_catalog_loaded and not self.shared_catalog:
-            self.shared_catalog_info.setText(tr('playlist.online_empty'))
-        else:
-            self.shared_catalog_info.setText(
-                tr('playlist.shared_count', total=len(self.shared_catalog), shown=visible)
-            )
+        return self.shared_catalog_controller.refresh_shared_catalog()
 
     def open_shared_catalog(self):
-        if not HAS_WEBENGINE:
-            QtWidgets.QMessageBox.information(
-                self,
-                tr("playlist.shared_tab"),
-                tr("vp_browser.lite_notice"),
-            )
-            QtGui.QDesktopServices.openUrl(QtCore.QUrl(VP_SHEETS_URL))
-            return
-        dialog = VPSheetsBrowserDialog(
-            search_query=self.shared_search_input.text(),
-            search_field=self.shared_search_type.currentData() or "title",
-            parent=self,
-        )
-        dialog.song_added.connect(self._add_song_to_local)
-        dialog.exec()
-    
+        return self.shared_catalog_controller.open_shared_catalog()
+
     def _add_song_to_local(self, raw_name, raw_content):
-        try:
-            original_name = str(raw_name or "")
-            clean_name = normalize_vp_sheet_title(original_name)
-            raw_content = normalize_vp_sheet_notes(
-                str(raw_content or ""), title=original_name
-            )
-            raw_name = clean_name or raw_name
-        except Exception as exc:
-            logger.warning("VP Sheets import normalization skipped: %s", exc)
-        previous_playlist = list(self.bot.playlist)
-        result = self.playlist_service.add_song(
-            self.bot.playlist,
-            str(raw_name or ""),
-            str(raw_content or ""),
-            reject_duplicate_content=True,
-        )
-        if result.reason == "empty":
-            QtWidgets.QMessageBox.warning(
-                self, tr('ui.error'), tr('recording.empty')
-            )
-            return False
-        if result.reason == "duplicate":
-            QtWidgets.QMessageBox.information(
-                self,
-                tr('ui.info'),
-                tr('playlist.already_local'),
-            )
-            return False
-
-        self.bot.playlist = list(result.songs)
-        name = result.name
-        sanitized = result.content
-        was_empty = result.was_empty
-        if was_empty:
-            self.bot.song_index = 0
-            self.bot.song_name = name
-            self.bot.song = sanitized
-            self.bot.note_index = 0
-            self.bot.frozen_note_index = 0
-            self.bot.progress = 0
-            self.bot._reset_ctrl_state()
-            self.bot._apply_song_profile()
-
-        if not self._save_playlist_silent():
-            self.bot.playlist = previous_playlist
-            if was_empty:
-                self.bot.song_index = 0
-                self.bot.song_name = ""
-                self.bot.song = ""
-            QtWidgets.QMessageBox.warning(
-                self, tr('ui.error'), tr('playlist.save_failed')
-            )
-            return False
-
-        self.local_search_input.clear()
-        self._local_playlist_search_timer.stop()
-        self.refresh_list()
-        self.playlist_tabs.setCurrentIndex(0)
-        # Importing a sheet should select it immediately so Play always targets
-        # the song the user has just added, not the previously selected track.
-        self.song_list.setCurrentRow(len(self.bot.playlist) - 1)
-        self.refresh()
-        self.status_label.setText(tr('playlist.added_to_local', name=name))
-        return True
+        return self.shared_catalog_controller._add_song_to_local(raw_name, raw_content)
 
     def publish_selected_song(self):
-        row = self.song_list.currentRow()
-        if row < 0 or row >= len(self.bot.playlist):
-            QtWidgets.QMessageBox.information(
-                self, tr('ui.info'), tr('songs.select_first')
-            )
-            return
-
-        name, content = self.bot.playlist[row]
-        try:
-            url = build_catalog_submission_url(name, content)
-        except ValueError:
-            QtWidgets.QMessageBox.warning(
-                self, tr('ui.error'), tr('playlist.publish_too_large')
-            )
-            return
-
-        answer = QtWidgets.QMessageBox.question(
-            self,
-            tr('playlist.publish_tooltip'),
-            tr('playlist.publish_confirm', name=name),
-            QtWidgets.QMessageBox.StandardButton.Yes
-            | QtWidgets.QMessageBox.StandardButton.No,
-            QtWidgets.QMessageBox.StandardButton.No,
-        )
-        if answer != QtWidgets.QMessageBox.StandardButton.Yes:
-            return
-
-        opened = QtGui.QDesktopServices.openUrl(QtCore.QUrl(url))
-        if opened:
-            self.status_label.setText(tr('playlist.publish_started'))
-            QtWidgets.QMessageBox.information(
-                self, tr('ui.done'), tr('playlist.publish_started')
-            )
-        else:
-            QtWidgets.QApplication.clipboard().setText(url)
-            QtWidgets.QMessageBox.information(
-                self,
-                tr('ui.info'),
-                tr('playlist.publish_started') + "\nURL copied to clipboard.",
-            )
+        return self.shared_catalog_controller.publish_selected_song()
 
     def add_shared_selected_to_local(self):
-        item = self.shared_song_list.currentItem()
-        if item is None:
-            QtWidgets.QMessageBox.information(
-                self, tr('ui.info'), tr('playlist.select_shared_song')
-            )
-            return
-
-        self._add_song_to_local(
-            item.text(),
-            item.data(QtCore.Qt.ItemDataRole.UserRole) or "",
-        )
+        return self.shared_catalog_controller.add_shared_selected_to_local()
 
     def import_shared_song_from_clipboard(self):
-        content = QtWidgets.QApplication.clipboard().text().strip()
-        if not content:
-            QtWidgets.QMessageBox.information(
-                self, tr('ui.info'), tr('playlist.clipboard_empty')
-            )
-            return
-
-        name = normalize_vp_sheet_title(
-            self.shared_song_name_input.text().strip()
-        )
-        if not name:
-            name, ok = QtWidgets.QInputDialog.getText(
-                self,
-                tr('songs.name_title'),
-                tr('songs.name_label'),
-                text=f"VP Sheets {len(self.bot.playlist) + 1}",
-            )
-            if not ok:
-                return
-
-        try:
-            name = normalize_vp_sheet_title(name) or name
-            content = normalize_vp_sheet_notes(content, title=name)
-        except Exception as exc:
-            logger.warning("VP Sheets clipboard normalization skipped: %s", exc)
-
-        if self._add_song_to_local(name, content):
-            self.shared_song_name_input.clear()
+        return self.shared_catalog_controller.import_shared_song_from_clipboard()
 
     def load_playlist(self):
         try:
@@ -5143,17 +2989,19 @@ class BotGUI(QtWidgets.QWidget):
         elif self.bot.playing: st = tr('status.playing')
         else: st = tr('status.idle')
         if self.bot.playback_paused: st += " ⏸"
-        if self.bot.freeze_note: st += " ❄️ FROZEN"
-        if st != self._last_status:
-            self._last_status = st
-            self._flash_status()
+        if self.bot.freeze_note: st += " · " + tr("player.frozen")
         self.status_label.setText(st)
-        self.mode_lbl.setText(f"· {self.mode_combo.currentText()}")
-        self.tr_lbl.setText(f"· tr {self.bot.current_transpose:+d}")
-        self.spd_lbl.setText(f"· {self.bot.speed:.2f}×")
-        self.auto_lbl.setText(
-            "· " + tr(
-                "status.auto_mode" if self.bot.auto_play_no_pedal else "status.pedal_mode"
+        self.metadata_lbl.setText(
+            build_status_metadata(
+                mode=self.mode_combo.currentText(),
+                transpose=self.bot.current_transpose,
+                speed=self.bot.speed,
+                auto_mode=tr(
+                    "status.auto_mode"
+                    if self.bot.auto_play_no_pedal
+                    else "status.pedal_mode"
+                ),
+                compact=BUILD_FLAVOR == "lite",
             )
         )
         self.hint.setText(self._build_help_text())
@@ -5208,11 +3056,8 @@ class BotGUI(QtWidgets.QWidget):
         self.freeze_btn.setStatusTip(tr("player.freeze_tooltip"))
         self.freeze_btn.setAccessibleName(tr("player.freeze_tooltip"))
         self.freeze_btn.blockSignals(False)
-        if self.bot.is_recording and not self._last_recording:
-            self._start_record_pulse()
-        elif not self.bot.is_recording and self._last_recording:
-            self._stop_record_pulse()
-        self._last_recording = self.bot.is_recording
+        if bool(self.bot.is_recording) != self._last_recording:
+            self._set_record_indicator(self.bot.is_recording)
         if BUILD_FLAVOR == "lite":
             self.rec_btn.hide()
             self.playback_btn.hide()
@@ -5232,124 +3077,31 @@ class BotGUI(QtWidgets.QWidget):
             self.song_list.blockSignals(False)
 
     def _flash_status(self):
-        try:
-            if self._status_flash_effect is not None:
-                try: self.status_label.setGraphicsEffect(None)
-                except Exception: pass
-                self._status_flash_effect = None
-            eff = QtWidgets.QGraphicsOpacityEffect(self.status_label)
-            self._status_flash_effect = eff
-            self.status_label.setGraphicsEffect(eff)
-            anim = QtCore.QPropertyAnimation(eff, b"opacity")
-            anim.setDuration(420)
-            anim.setKeyValueAt(0.0, 0.35); anim.setKeyValueAt(1.0, 1.0)
-            anim.setEasingCurve(QtCore.QEasingCurve.Type.OutCubic)
-            def _cleanup():
-                try: self.status_label.setGraphicsEffect(None)
-                except Exception: pass
-                self._status_flash_effect = None
-            self._keep_anim(anim, on_finished=_cleanup)
-        except Exception:
-            pass
+        """Compatibility no-op: routine status changes should not flash."""
+        return None
+
+    def _set_record_indicator(self, active):
+        recording = bool(active)
+        self.rec_btn.setChecked(recording)
+        self.rec_btn.setProperty("recording", "true" if recording else "false")
+        self.rec_btn.style().unpolish(self.rec_btn)
+        self.rec_btn.style().polish(self.rec_btn)
+        self._last_recording = recording
 
     def _start_record_pulse(self):
-        if self._rec_pulse_anim is not None: return
-        try:
-            self._rec_pulse_effect = QtWidgets.QGraphicsOpacityEffect(self.rec_btn)
-            self.rec_btn.setGraphicsEffect(self._rec_pulse_effect)
-            anim = QtCore.QPropertyAnimation(self._rec_pulse_effect, b"opacity")
-            anim.setDuration(900)
-            anim.setKeyValueAt(0.0, 1.0); anim.setKeyValueAt(0.5, 0.4); anim.setKeyValueAt(1.0, 1.0)
-            anim.setLoopCount(-1); anim.setEasingCurve(QtCore.QEasingCurve.Type.InOutSine)
-            self._rec_pulse_anim = anim
-            anim.start()
-        except Exception: pass
+        """Compatibility wrapper for the non-animated recording indicator."""
+        self._set_record_indicator(True)
 
     def _stop_record_pulse(self):
-        try:
-            if self._rec_pulse_anim is not None:
-                self._rec_pulse_anim.stop(); self._rec_pulse_anim = None
-            self.rec_btn.setGraphicsEffect(None)
-        except Exception: pass
-        self._rec_pulse_effect = None
+        """Compatibility wrapper for the non-animated recording indicator."""
+        self._set_record_indicator(False)
 
     def on_state_changed(self):
         self.refresh()
 
     def _update_song_display(self):
-        if not self.bot.song:
-            self.song_display.setPlainText("")
-            self._song_display_cache = None
-            self._song_display_last_pos = -1
-            return
-        if self.bot.song.startswith(TIMED_MARKER):
-            content = self.bot.song[len(TIMED_MARKER):]
-            total = len(MIXED_TOKEN_RE.findall(content))
-            preview = content[:400]
-            self.song_display.setPlainText(f"[Timed notes · {total} events]\n{preview}")
-            return
-
-        pos = self.bot.note_index
-        # Кэш по содержимому песни
-        cached = getattr(self, '_song_display_cache', None)
-        if cached is None or cached['song'] != self.bot.song:
-            song = self.bot.song
-            visible = []
-            vis_to_orig = []
-            i = 0
-            while i < len(song):
-                c = song[i]
-                if c == TRANSPOSE_START:
-                    end = song.find(TRANSPOSE_END, i)
-                    if end != -1:
-                        try:
-                            val = int(song[i + 1:end])
-                            marker_text = f'⟨{val:+d}⟩'
-                        except Exception:
-                            marker_text = '⟨?⟩'
-                        for ch in marker_text:
-                            visible.append(ch); vis_to_orig.append(i)
-                        i = end + 1
-                        continue
-                visible.append(c); vis_to_orig.append(i); i += 1
-            cached = {
-                'song': self.bot.song,
-                'vis_str': ''.join(visible),
-                'vis_to_orig': vis_to_orig,
-            }
-            self._song_display_cache = cached
-            # A new song can start at the same note index as the previous one.
-            # Force one repaint even when the cursor position itself is unchanged.
-            self._song_display_last_pos = -1
-
-        # Пропускаем перерисовку, если позиция не изменилась
-        last_pos = getattr(self, '_song_display_last_pos', -1)
-        if last_pos == pos:
-            return
-        self._song_display_last_pos = pos
-
-        vis_str = cached['vis_str']
-        vis_to_orig = cached['vis_to_orig']
-        cpl, lines = 45, 3
-        total = cpl * lines
-        vis_pos = len(vis_str)
-        for vi, oi in enumerate(vis_to_orig):
-            if oi >= pos:
-                vis_pos = vi
-                break
-        start = max(0, vis_pos - total // 3)
-        disp = vis_str[start:start + total]
-        ci = vis_pos - start
-        t = get_theme()
-        if 0 <= ci < len(disp):
-            before = html.escape(disp[:ci]); cur = html.escape(disp[ci:ci+1]); after = html.escape(disp[ci+1:])
-            self.song_display.setHtml(
-                f'<span style="color:{t["text_muted"]};">{before}</span>'
-                f'<span style="background-color:{t["selection"]}; color:{t["accent_press"]}; '
-                f'font-weight:bold; padding:0 4px; border-radius:3px;">{cur}</span>'
-                f'<span style="color:{t["text_muted"]};">{after}</span>')
-        else:
-            self.song_display.setPlainText(disp)
+        """Compatibility facade for the extracted note preview renderer."""
+        return update_song_display(self, theme_provider=get_theme)
 
     def show_about(self):
         flavor_label = tr("update.full") if BUILD_FLAVOR == "full" else tr("update.lite")
@@ -5414,200 +3166,6 @@ class BotGUI(QtWidgets.QWidget):
                 logger.error("MIDI test error: %s", exc)
 
         self.bot.application_runtime.start_task("midi-test", go)
-
-    def gui_update_client(self, automatic=False):
-        if getattr(self, "_update_in_progress", False):
-            return
-        if not IS_PACKAGED_EXECUTABLE:
-            if not automatic:
-                self.show_message_box(
-                    tr("update.error"),
-                    "Автообновление доступно только в EXE-сборке. "
-                    "Скачайте подходящую редакцию из GitHub Releases.",
-                )
-            return
-
-        self._update_in_progress = True
-        self._update_automatic = bool(automatic)
-
-        thread = QtCore.QThread(self)
-        worker = _ReleaseCatalogWorker()
-        worker.moveToThread(thread)
-        thread.started.connect(worker.run)
-        worker.completed.connect(self._on_update_catalog_loaded)
-        worker.completed.connect(thread.quit)
-        worker.completed.connect(worker.deleteLater)
-        thread.finished.connect(thread.deleteLater)
-        thread.finished.connect(
-            lambda: setattr(self, "_release_lookup_thread", None)
-        )
-        self._release_lookup_thread = thread
-        self._release_lookup_worker = worker
-        thread.start()
-
-    def _on_update_catalog_loaded(self, releases, error):
-        if error:
-            logger.warning("Could not check AstraKeys updates: %s", error)
-            self._finish_update(
-                tr("update.error") + ": " + str(error),
-                show_message=not self._update_automatic,
-            )
-            return
-        if not releases:
-            self._finish_update(
-                tr("update.no_compatible"),
-                show_message=not self._update_automatic,
-            )
-            return
-
-        current_flavor = BUILD_FLAVOR
-        if self._update_automatic:
-            release = select_release(releases, current_flavor)
-            flavor = current_flavor
-            if not release or release["version_tuple"] <= version_tuple(CURRENT_VERSION):
-                self._finish_update()
-                return
-        else:
-            dialog = UpdateSelectionDialog(releases, current_flavor, self)
-            if dialog.exec() != QtWidgets.QDialog.DialogCode.Accepted:
-                self._finish_update()
-                return
-            release, flavor = dialog.selected_update()
-            if not release or not flavor:
-                self._finish_update(
-                    tr("update.no_compatible"),
-                    show_message=True,
-                )
-                return
-
-            selected_version = release["version_tuple"]
-            current_version = version_tuple(CURRENT_VERSION)
-            if selected_version < current_version:
-                answer = QtWidgets.QMessageBox.question(
-                    self,
-                    tr("update.choose_title"),
-                    tr(
-                        "update.downgrade",
-                        selected=f"v{release['version']}",
-                        current=f"v{CURRENT_VERSION}",
-                    ),
-                    QtWidgets.QMessageBox.StandardButton.Yes
-                    | QtWidgets.QMessageBox.StandardButton.No,
-                    QtWidgets.QMessageBox.StandardButton.No,
-                )
-                if answer != QtWidgets.QMessageBox.StandardButton.Yes:
-                    self._finish_update()
-                    return
-            elif (
-                selected_version == current_version
-                and flavor == current_flavor
-            ):
-                self._finish_update(
-                    tr("update.latest"),
-                    show_message=True,
-                )
-                return
-
-        self._start_update_download(release, flavor)
-
-    def _start_update_download(self, release, flavor):
-        self._update_pause_event = threading.Event()
-        self._update_pause_event.set()
-        self._update_cancel_event = threading.Event()
-        edition = tr("update.full") if flavor == "full" else tr("update.lite")
-        self._update_dialog = UpdateProgressDialog(
-            release.get("version", CURRENT_VERSION), edition, self
-        )
-        self.update_progress = self._update_dialog.progress_bar
-        self._update_dialog.pause_requested.connect(self.toggle_update_pause)
-        self._update_dialog.cancel_requested.connect(self.cancel_update_download)
-        self._update_dialog.show()
-
-        thread = QtCore.QThread(self)
-        worker = _UpdateDownloadWorker(
-            release,
-            flavor,
-            pause_event=self._update_pause_event,
-            cancel_event=self._update_cancel_event,
-        )
-        worker.moveToThread(thread)
-        thread.started.connect(worker.run)
-        worker.progress.connect(self._update_dialog.set_progress)
-        worker.completed.connect(self._on_update_download_completed)
-        worker.completed.connect(thread.quit)
-        worker.completed.connect(worker.deleteLater)
-        thread.finished.connect(thread.deleteLater)
-        thread.finished.connect(
-            lambda: setattr(self, "_update_download_thread", None)
-        )
-        self._update_download_thread = thread
-        self._update_download_worker = worker
-        thread.start()
-
-    def toggle_update_pause(self):
-        pause_event = self._update_pause_event
-        if pause_event is None or self._update_cancel_event is None:
-            return
-        if pause_event.is_set():
-            pause_event.clear()
-            paused = True
-        else:
-            pause_event.set()
-            paused = False
-        if self._update_dialog is not None:
-            self._update_dialog.set_paused(paused)
-
-    def cancel_update_download(self):
-        cancel_event = self._update_cancel_event
-        if cancel_event is not None:
-            cancel_event.set()
-        if self._update_dialog is not None:
-            self._update_dialog.set_cancelling()
-
-    def _on_update_download_completed(
-        self,
-        success,
-        temporary_path,
-        target_name,
-        error,
-    ):
-        self._update_in_progress = False
-        self._close_update_progress_dialog()
-        if not success:
-            if str(error) == "__cancelled__":
-                logger.info("AstraKeys update was cancelled by the user.")
-                self._finish_update()
-                return
-            logger.error("AstraKeys update failed: %s", error)
-            self.show_message_box(tr("update.error"), str(error))
-            return
-        try:
-            perform_replacement_and_restart(
-                temporary_path,
-                target_name,
-                IS_PACKAGED_EXECUTABLE,
-            )
-        except Exception as exc:
-            logger.exception("Could not restart after AstraKeys update")
-            try:
-                if os.path.exists(temporary_path):
-                    os.remove(temporary_path)
-            except OSError:
-                pass
-            self.show_message_box(tr("update.error"), str(exc))
-
-    def _close_update_progress_dialog(self):
-        dialog = self._update_dialog
-        self._update_dialog = None
-        self.update_progress = None
-        if dialog is not None:
-            dialog.allow_close()
-
-    def _finish_update(self, message="", show_message=False):
-        self._update_in_progress = False
-        self._close_update_progress_dialog()
-        if message and show_message:
-            self.show_message_box(tr("settings.update_btn"), message)
 
     def show_message_box(self, title, text):
         QtCore.QTimer.singleShot(0, lambda: QtWidgets.QMessageBox.information(self, title, text))
@@ -5678,6 +3236,10 @@ def _run_packaged_self_test(report_path=None):
     keyboard_backend = PynputKeyboardBackend()
     checks = {
         "frozen_runtime": IS_PACKAGED_EXECUTABLE,
+        "self_update_platform_gate": (
+            IS_WINDOWS_UPDATE_SUPPORTED
+            == bool(sys.platform == "win32" and IS_PACKAGED_EXECUTABLE)
+        ),
         "bundle_directory": bool(
             (getattr(sys, "_MEIPASS", None) and os.path.isdir(getattr(sys, "_MEIPASS", "")))
             or (IS_PACKAGED_EXECUTABLE and os.path.isfile(APP_EXECUTABLE_PATH))
@@ -5750,7 +3312,7 @@ def _run_packaged_self_test(report_path=None):
 
 def main(argv=None):
     """Run the desktop application or one of its packaged command modes."""
-    global _current_theme_key
+    
 
     arguments = list(sys.argv[1:] if argv is None else argv)
     if "--version" in arguments:
@@ -5775,7 +3337,7 @@ def main(argv=None):
     try:
         _t = get_settings_store(SETTINGS_FILE).load().get('theme', 'gold')
         if _t in THEMES:
-            _current_theme_key = _t
+            set_current_theme_key(_t)
     except Exception:
         pass
 

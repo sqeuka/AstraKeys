@@ -74,6 +74,27 @@
 <!-- ASTRAKEYS:CHANGELOG:START -->
 <p><strong>Current version: <code>v1.5.4</code></strong> · <a href="CHANGELOG.md">Full changelog</a></p>
 
+### 🚧 Unreleased
+
+- Normalize bulk-import deduplication across letter case and whitespace; display result summaries and file errors with real line breaks.
+- Harden user palette registration: reject malformed color values and prevent custom themes from overwriting built-in palettes.
+- Initialize the playback start cursor when a VP Sheets song becomes the first local playlist entry, and reuse the atomic playlist commit path.
+- Add rhythm scoring to the trainer and a Piano Roll composition editor with standard MIDI export and direct playlist insertion.
+- Fix trainer rhythm scoring so the first correct note establishes a timing baseline instead of being counted as an automatic perfect hit.
+- Show practice accuracy as undefined until the learner makes an attempt.
+- Fall back to a standard Windows waitable timer when high-resolution timer creation is unavailable.
+- Use the precision deadline waiter for ordinary text-song timing as well as timed recordings, with cancellation-aware short slices and a final 2 ms precision window.
+- Close native timing resources only after managed playback workers have exited.
+- Clarify that the Android companion is attached to the latest public GitHub Release rather than pinning documentation to an old version.
+- Extract release checking, download verification and restart orchestration into platform, worker and UI modules; preserve the existing BotGUI update methods as compatibility delegates.
+- Restrict automatic self-update to recognized Windows Full/Lite executables, validate staging and target filenames, and show localized guidance on macOS/Linux.
+- Move the community catalogue and VP Sheets import flow into a GUI-thread controller, and move bulk collection import into the local playlist controller.
+- Make playlist add, remove, rename, reorder and bulk-import mutations roll back when atomic persistence fails; do not stop active playback before a requested removal is safely saved.
+- Extract cached note-preview rendering into its own UI module and test timed-note previews, transpose markers, cursor caching and HTML escaping.
+- Simplify the title bar with palette and overflow menus, combine player metadata into one compact status strip, and replace blinking recording animation with a stable recording indicator.
+- Localize bulk-import results and file-error summaries in Russian and English.
+- Extract the palette catalog and stylesheet engine into a Qt-independent module, validate custom theme registration and color handling, and consolidate duplicate menu styles.
+
 ### v1.5.4
 
 - Include the native Android companion as one APK alongside the Windows Full and Lite builds in this release.
@@ -176,7 +197,7 @@ Lite is designed for comfortable gameplay. It keeps the local playlist, playback
 - Timed note presses and releases, including overlapping notes and holds continued across Android gesture segments.
 - Requires Android 8.0+ and the user to enable AstraKeys' Accessibility Service. The service sends touches only to user-calibrated coordinates; it does not read another app's content.
 
-The Android APK is distributed in the same **AstraKeys v1.5.2** GitHub Release as the Windows Full/Lite executables, together with a SHA-256 checksum and build provenance. It is currently debug-signed for direct testing, not a Play Store production build. Android's simultaneous-gesture limit still applies; oversized chords are reported and excess notes are skipped rather than silently shifted.
+The Android APK is distributed in the [latest public AstraKeys GitHub Release](https://github.com/sqeuka/AstraKeys/releases/latest) alongside the Windows Full/Lite executables, together with a SHA-256 checksum and build provenance. It is currently debug-signed for direct testing, not a Play Store production build. Android's simultaneous-gesture limit still applies; oversized chords are reported and excess notes are skipped rather than silently shifted.
 
 <details>
 <summary><b>📑 Full feature list</b></summary>

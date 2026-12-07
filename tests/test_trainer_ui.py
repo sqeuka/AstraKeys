@@ -171,3 +171,46 @@ def test_trainer_start_note_and_count_limit_the_practice_fragment():
     assert panel.target_label.text() == "we"
 
     _dispose(panel)
+
+def test_trainer_accuracy_is_undefined_until_the_first_attempt():
+    panel = _panel(FakeBot(playlist=[
+        ("Practice phrase", "q"),
+        ("Second phrase", "w"),
+    ]))
+
+    assert panel.accuracy_label.text() == "—"
+
+    panel.toggle_training()
+    assert panel.accuracy_label.text() == "—"
+
+    panel.handle_keyboard_event("q", "press", 10.0)
+    assert panel.accuracy_label.text() == "100%"
+
+    _dispose(panel)
+
+
+def test_trainer_selection_change_clears_previous_session_results():
+    panel = _panel(FakeBot(playlist=[
+        ("Practice phrase", "q"),
+        ("Second phrase", "w"),
+    ]))
+
+    panel.toggle_training()
+    panel.handle_keyboard_event("q", "press", 20.0)
+    assert panel.accuracy_label.text() == "100%"
+    assert panel.correct_label.text() == "✓ 1"
+    assert panel.restart_btn.isEnabled()
+
+    panel.song_combo.setCurrentIndex(1)
+
+    assert panel._session is None
+    assert panel.accuracy_label.text() == "—"
+    assert panel.correct_label.text() == "✓ 0"
+    assert panel.wrong_label.text() == "✕ 0"
+    assert panel.progress.value() == 0
+    assert panel.target_label.text() == "—"
+    assert panel.partial_label.text() == ""
+    assert not panel.restart_btn.isEnabled()
+    assert panel.feedback_label.text() == "trainer.song_ready"
+
+    _dispose(panel)

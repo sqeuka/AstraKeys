@@ -134,7 +134,7 @@ def test_rebuild_playlist_preserves_current_song_across_reorder_and_saves():
         local_search_input=QtWidgets.QLineEdit(),
         local_playlist_count=QtWidgets.QLabel(),
         _local_playlist_search_names=[],
-        _save_playlist_silent=lambda: saved.append(True),
+        _save_playlist_silent=lambda: (saved.append(True) or True),
         _apply_local_playlist_filter=lambda: filtered.append(True),
     )
     for name, song_text in new_items:
@@ -204,7 +204,7 @@ def test_add_song_initializes_first_playlist_entry_and_clears_draft(monkeypatch)
         _local_playlist_search_timer=SimpleNamespace(stop=lambda: calls.append("timer_stop")),
         refresh_list=lambda: calls.append("refresh"),
         song_list=QtWidgets.QListWidget(),
-        _save_playlist_silent=lambda: calls.append("save"),
+        _save_playlist_silent=lambda: (calls.append("save") or True),
     )
     host.song_input.setPlainText("q w e")
     host.playlist_service = SimpleNamespace(
@@ -221,6 +221,6 @@ def test_add_song_initializes_first_playlist_entry_and_clears_draft(monkeypatch)
 
     assert bot.playlist == [("New song", "q w e")]
     assert (bot.song_name, bot.song, bot.note_index, bot.progress) == ("New song", "q w e", 0, 0)
-    assert calls == ["reset", "profile", "timer_stop", "refresh", "save"]
+    assert calls == ["save", "reset", "profile", "timer_stop", "refresh"]
     assert drafts == [""]
     assert host.song_input.toPlainText() == ""

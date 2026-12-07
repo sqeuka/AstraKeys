@@ -23,6 +23,7 @@ class RuntimeHost(Protocol):
     def _set_pedal_state(self, is_down: bool) -> None: ...
     def stop_playback(self) -> None: ...
     def release_all(self) -> None: ...
+    def close_runtime_resources(self) -> None: ...
 
 
 class ApplicationRuntime:
@@ -44,6 +45,7 @@ class ApplicationRuntime:
         self._workers: dict[str, Thread] = {}
         self._started = False
         self._stopped = False
+        self._resources_closed = False
 
     @property
     def stop_event(self) -> Event:
@@ -209,3 +211,25 @@ class ApplicationRuntime:
                 logger.exception(
                     "Could not release all keys during application shutdown"
                 )
+
+        # A native timer or other platform resource must not be closed while a
+        # managed playback worker can still be using it. stop() is retryable,
+        # so a later call performs cleanup after an over-time worker exits.
+        with self._lock:
+            resources_can_close = (
+                not self._resources_closed
+                and all(not worker.is_alive() for worker in self._workers.values())
+            )
+            if resources_can_close:
+                self._resources_closed = True
+        if resources_can_close:
+            close_resources = getattr(
+                self.host, "close_runtime_resources", None
+            )
+            if callable(close_resources):
+                try:
+                    close_resources()
+                except Exception:
+                    logger.exception(
+                        "Could not close platform resources during shutdown"
+                    )
