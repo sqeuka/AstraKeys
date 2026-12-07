@@ -2142,11 +2142,11 @@ class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
         )
         max_width = max(1, screen.width() - 24)
         max_height = max(1, screen.height() - 24)
-        minimum_width = min(440, max_width)
-        minimum_height = min(560, max_height)
+        minimum_width = min(760, max_width)
+        minimum_height = min(620, max_height)
         self.setMinimumSize(minimum_width, minimum_height)
-        width = min(560, max_width)
-        height = min(720, max_height)
+        width = min(1040, max_width)
+        height = min(760, max_height)
         self.setGeometry(
             screen.x() + max(0, (screen.width() - width) // 2),
             screen.y() + max(0, (screen.height() - height) // 2),
@@ -2160,7 +2160,7 @@ class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
         current = self.geometry()
         width = min(
             max(minimum_width, current.width()),
-            min(680, max_width),
+            min(1180, max_width),
         )
         height = min(max(minimum_height, current.height()), max_height)
         x = min(
@@ -2400,7 +2400,30 @@ class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
             self.trainer_panel.deactivate()
         elif section == "trainer" and hasattr(self, "trainer_panel"):
             self.trainer_panel.refresh_songs()
-        self.main_stack.setCurrentIndex(indexes[section])
+        target_index = indexes[section]
+        if self.main_stack.currentIndex() != target_index:
+            effect = self.main_stack.graphicsEffect()
+            if not isinstance(effect, QtWidgets.QGraphicsOpacityEffect):
+                effect = QtWidgets.QGraphicsOpacityEffect(self.main_stack)
+                self.main_stack.setGraphicsEffect(effect)
+
+            previous_animation = getattr(self, "_section_transition_animation", None)
+            if previous_animation is not None:
+                previous_animation.stop()
+
+            self.main_stack.setCurrentIndex(target_index)
+            effect.setOpacity(0.76)
+            animation = QtCore.QPropertyAnimation(effect, b"opacity", self)
+            animation.setDuration(170)
+            animation.setStartValue(0.76)
+            animation.setEndValue(1.0)
+            animation.setEasingCurve(QtCore.QEasingCurve.Type.OutCubic)
+            self._section_transition_animation = animation
+            animation.finished.connect(lambda: effect.setOpacity(1.0))
+            animation.start()
+        else:
+            self.main_stack.setCurrentIndex(target_index)
+
         for name, button in self.navigation_buttons.items():
             active = name == section
             button.setChecked(active)
