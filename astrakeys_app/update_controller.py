@@ -101,6 +101,9 @@ class UpdateControllerMixin:
         thread.start()
 
     def _on_update_catalog_loaded(self, releases, error):
+        if str(error) == "__cancelled__":
+            self._finish_update()
+            return
         if error:
             logger.warning("Could not check AstraKeys updates: %s", error)
             self._finish_update(
