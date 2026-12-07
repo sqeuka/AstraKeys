@@ -108,14 +108,14 @@ class AudioNotePlayer:
             note_number = int(note)
         except (TypeError, ValueError, OverflowError):
             return
-        if not 0 <= note_number <= 127 or not self._ensure_stream():
+        if not 0 <= note_number <= 127:
             return
 
         try:
             velocity_value = float(velocity)
         except (TypeError, ValueError, OverflowError):
             return
-        if not math.isfinite(velocity_value):
+        if not math.isfinite(velocity_value) or not self._ensure_stream():
             return
 
         frequency = 440.0 * (2.0 ** ((note_number - 69) / 12.0))
