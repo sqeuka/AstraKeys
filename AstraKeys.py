@@ -128,7 +128,6 @@ from astrakeys_platform.windows import WindowsKeyStateBackend, WindowsWindowBack
 from astrakeys_platform.windowing import create_window_backend
 from astrakeys_ui.hotkey_settings import HotkeySettingsDialog as _HotkeySettingsDialog
 from astrakeys_ui.play_history import PlayHistoryDialog as _PlayHistoryDialog
-from astrakeys_ui.custom_theme import CustomThemeDialog as _CustomThemeDialog
 from astrakeys_ui.pedal_settings import PedalSettingsDialog as _PedalSettingsDialog
 from astrakeys_ui.song_profile import SongProfileDialog as _SongProfileDialog
 from astrakeys_ui.song_notes_editor import SongNotesEditorDialog as _SongNotesEditorDialog
@@ -142,14 +141,12 @@ from astrakeys_ui.translations import (
 from astrakeys_ui.theme_engine import (
     THEMES,
     _lerp_rgba,
-    _mk_theme,
     _parse_color,
     _rgba_to_str,
     apply_theme,
     build_qss,
     get_current_theme_key,
     get_theme,
-    register_theme,
     set_current_theme_key,
 )
 from astrakeys_ui.playlist_controller import PlaylistController
@@ -2340,7 +2337,6 @@ class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
         if BUILD_FLAVOR != "lite":
             return
 
-        self.theme_menu_actions["custom"].setVisible(False)
         self.more_menu_actions["log"].setVisible(False)
         self.converter_nav_btn.hide()
         if self.playlist_tabs.count() > 1:
@@ -2506,27 +2502,6 @@ class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
         self.bot.save_app_settings()
         self._retranslate_ui()
 
-    def _cycle_theme(self):
-        keys = list(THEMES.keys())
-        i = keys.index(get_current_theme_key())
-        self._animate_theme(keys[(i + 1) % len(keys)], duration=260)
-
-    def _open_custom_theme(self):
-        dlg = CustomThemeDialog(self)
-        if dlg.exec() == QtWidgets.QDialog.DialogCode.Accepted:
-            accent, bg, text = dlg.get_colors()
-            is_dark = QtGui.QColor(bg).lightness() < 128
-            panel = QtGui.QColor(bg).lighter(115).name() if is_dark else QtGui.QColor(bg).darker(105).name()
-            panel_alt = QtGui.QColor(bg).lighter(125).name() if is_dark else QtGui.QColor(bg).darker(110).name()
-            inp = QtGui.QColor(bg).lighter(110).name() if is_dark else QtGui.QColor(bg).darker(103).name()
-            border = QtGui.QColor(bg).lighter(150).name() if is_dark else QtGui.QColor(bg).darker(130).name()
-            text_muted = QtGui.QColor(text).darker(140).name() if is_dark else QtGui.QColor(text).lighter(140).name()
-            text_dim = QtGui.QColor(text).darker(180).name() if is_dark else QtGui.QColor(text).lighter(180).name()
-            register_theme(_mk_theme(
-                "custom", "theme_custom.title", is_dark,
-                bg, panel_alt, panel, panel_alt, inp, text, text_muted, text_dim,
-                accent, accent, accent, text if is_dark else bg, border))
-            self._animate_theme("custom", duration=200)
 
     def toggle_play(self):
         self.bot.transport_controller.toggle_play()
@@ -3444,9 +3419,8 @@ def main(argv=None):
 
     try:
         try:
-            _t = get_settings_store(SETTINGS_FILE).load().get('theme', 'gold')
-            if _t in THEMES:
-                set_current_theme_key(_t)
+            _t = get_settings_store(SETTINGS_FILE).load().get('theme', 'original')
+            set_current_theme_key(_t)
         except Exception:
             logger.exception("Could not load the saved application theme")
 
