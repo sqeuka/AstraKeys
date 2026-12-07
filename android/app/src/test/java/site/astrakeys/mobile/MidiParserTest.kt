@@ -203,6 +203,25 @@ class MidiParserTest {
         assertTrue(bytes.contentEquals(decoded))
     }
 
+    @Test
+    fun retriesAStreamThatTemporarilyReturnsZeroBytes() {
+        val source = byteArrayOf(1, 2, 3)
+        val stream = object : java.io.ByteArrayInputStream(source) {
+            private var returnZero = true
+
+            override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+                if (returnZero) {
+                    returnZero = false
+                    return 0
+                }
+                return super.read(buffer, offset, length)
+            }
+        }
+
+        assertTrue(source.contentEquals(MidiParser.readLimited(stream, maxBytes = 3)))
+    }
+
+
     @Test(expected = IllegalArgumentException::class)
     fun rejectsMidiInputStreamsThatExceedTheirLimit() {
         MidiParser.readLimited(byteArrayOf(1, 2, 3, 4, 5).inputStream(), maxBytes = 4)
