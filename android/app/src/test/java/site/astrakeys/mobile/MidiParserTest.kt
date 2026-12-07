@@ -124,6 +124,18 @@ class MidiParserTest {
         assertEquals(500L, notes[1].durationMs)
     }
 
+    @Test
+    fun readsMidiInputStreamsWithinTheConfiguredLimit() {
+        val bytes = byteArrayOf(1, 2, 3, 4)
+        val decoded = MidiParser.readLimited(bytes.inputStream(), maxBytes = 4)
+        assertTrue(bytes.contentEquals(decoded))
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun rejectsMidiInputStreamsThatExceedTheirLimit() {
+        MidiParser.readLimited(byteArrayOf(1, 2, 3, 4, 5).inputStream(), maxBytes = 4)
+    }
+
     @Test(expected = IllegalArgumentException::class)
     fun rejectsAnUnexpectedEndOfMidiData() {
         MidiParser.parse(byteArrayOf())
