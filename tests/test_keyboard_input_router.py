@@ -76,6 +76,26 @@ def test_router_matches_hotkeys_with_exact_modifier_state():
 
 
 
+def test_router_ignores_os_autorepeat_until_the_physical_key_is_released():
+    backend, actions, pedals, notes = make_router(
+        hotkeys={"record": "ctrl+q"}
+    )
+
+    backend.on_press(key_event(char="q"))
+    backend.on_press(key_event(char="q"))
+    backend.on_release(key_event(char="q"))
+
+    backend.on_press(backend.key.ctrl_l)
+    backend.on_press(key_event(char="q"))
+    backend.on_press(key_event(char="q"))
+    backend.on_release(key_event(char="q"))
+    backend.on_release(backend.key.ctrl_l)
+
+    assert actions == ["record"]
+    assert pedals == []
+    assert notes == [("q", "press"), ("q", "release")]
+
+
 def test_hotkey_release_does_not_leak_into_manual_note_recording():
     backend, actions, pedals, notes = make_router(
         hotkeys={"record": "ctrl+q"}
