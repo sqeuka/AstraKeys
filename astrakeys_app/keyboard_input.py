@@ -125,7 +125,10 @@ class KeyboardInputRouter:
                 return
 
             identity = self._key_identity(key)
-            self._held_key_state.press(identity, key_char, base)
+            if not self._held_key_state.press(identity, key_char, base):
+                # OS key-repeat events are not new physical presses. Suppress
+                # them for notes and hotkeys alike until the matching key-up.
+                return
             self._pressed.add(base)
             matched_action = self._matched_hotkey(base)
             if matched_action is not None:
