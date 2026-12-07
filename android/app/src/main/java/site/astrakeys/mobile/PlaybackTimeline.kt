@@ -72,7 +72,9 @@ internal object PlaybackTimeline {
             )
         }.sortedWith(compareBy<TimedTouchNote> { it.startMs }.thenBy { it.pitch }.thenBy { it.id })
 
-        if (notes.isEmpty()) return PlaybackPlan(emptyList(), 0)
+        if (notes.isEmpty()) {
+            return PlaybackPlan(emptyList(), notesBeyondPlaybackWindow)
+        }
 
         val songEnd = notes.maxOf { it.endMs }
         val activeNotes = mutableListOf<TimedTouchNote>()
