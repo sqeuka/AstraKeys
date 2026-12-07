@@ -2274,6 +2274,8 @@ class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
         from_theme = dict(get_theme())
         to_theme = dict(THEMES[target_key])
         set_current_theme_key(target_key)
+        for theme_key, action in getattr(self, "theme_menu_actions", {}).items():
+            action.setChecked(theme_key == target_key)
         color_keys = [k for k, v in to_theme.items()
                         if isinstance(v, str) and (v.startswith('#') or v.startswith('rgb'))]
         from_parsed = {k: _parse_color(from_theme.get(k, to_theme[k])) for k in color_keys}
