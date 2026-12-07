@@ -2735,8 +2735,13 @@ class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
 
     def open_converter(self):
         dialog = ConverterDialog(self)
+        self._converter_dialog = dialog
         dialog.add_to_player.connect(self._add_converted_song)
-        dialog.exec()
+        try:
+            dialog.exec()
+        finally:
+            if getattr(self, "_converter_dialog", None) is dialog:
+                self._converter_dialog = None
 
     def _export_composition_to_midi(self, notes, bpm, filename):
         """Write a visual composition as a standard beat-based MIDI file."""
@@ -3262,6 +3267,7 @@ class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
             getattr(playlist_controller, "_bulk_import_thread", None),
             getattr(self, "_release_lookup_thread", None),
             getattr(self, "_update_download_thread", None),
+            getattr(getattr(self, "_converter_dialog", None), "_thread", None),
         )
         return tuple(
             thread
