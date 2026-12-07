@@ -7,6 +7,15 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import android.provider.Settings
 import android.widget.Toast
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.ComponentActivity
@@ -453,8 +462,24 @@ private fun AstraKeysAndroidApp(vm: AndroidAppViewModel, onImport: () -> Unit) {
                     )
             ) {
                 Header()
-                Box(modifier = Modifier.weight(1f)) {
-                    when (tab) {
+                AnimatedContent(
+                    targetState = tab,
+                    modifier = Modifier.weight(1f),
+                    transitionSpec = {
+                        (fadeIn(animationSpec = tween(190)) +
+                            slideInHorizontally(
+                                initialOffsetX = { fullWidth -> fullWidth / 24 },
+                                animationSpec = tween(190)
+                            )) togetherWith
+                            (fadeOut(animationSpec = tween(130)) +
+                                slideOutHorizontally(
+                                    targetOffsetX = { fullWidth -> -fullWidth / 24 },
+                                    animationSpec = tween(130)
+                                ))
+                    },
+                    label = "main-tab-transition"
+                ) { targetTab ->
+                    when (targetTab) {
                         AppTab.PLAYER -> PlayerScreen(vm, onImport)
                         AppTab.LAYOUT -> LayoutScreen(vm)
                         AppTab.SETTINGS -> SettingsScreen(vm)
@@ -468,19 +493,40 @@ private fun AstraKeysAndroidApp(vm: AndroidAppViewModel, onImport: () -> Unit) {
                         selected = tab == AppTab.PLAYER,
                         onClick = { tab = AppTab.PLAYER },
                         icon = { Icon(Icons.Filled.LibraryMusic, null) },
-                        label = { Text("Плеер") }
+                        label = { Text("Плеер") },
+                        colors = androidx.compose.material3.NavigationBarItemDefaults.colors(
+                            selectedIconColor = Cyan,
+                            selectedTextColor = SoftWhite,
+                            indicatorColor = Violet.copy(alpha = 0.18f),
+                            unselectedIconColor = Muted,
+                            unselectedTextColor = Muted
+                        )
                     )
                     NavigationBarItem(
                         selected = tab == AppTab.LAYOUT,
                         onClick = { tab = AppTab.LAYOUT },
                         icon = { Icon(Icons.Filled.Tune, null) },
-                        label = { Text("Клавиши") }
+                        label = { Text("Клавиши") },
+                        colors = androidx.compose.material3.NavigationBarItemDefaults.colors(
+                            selectedIconColor = Cyan,
+                            selectedTextColor = SoftWhite,
+                            indicatorColor = Violet.copy(alpha = 0.18f),
+                            unselectedIconColor = Muted,
+                            unselectedTextColor = Muted
+                        )
                     )
                     NavigationBarItem(
                         selected = tab == AppTab.SETTINGS,
                         onClick = { tab = AppTab.SETTINGS },
                         icon = { Icon(Icons.Filled.Settings, null) },
-                        label = { Text("Настройки") }
+                        label = { Text("Настройки") },
+                        colors = androidx.compose.material3.NavigationBarItemDefaults.colors(
+                            selectedIconColor = Cyan,
+                            selectedTextColor = SoftWhite,
+                            indicatorColor = Violet.copy(alpha = 0.18f),
+                            unselectedIconColor = Muted,
+                            unselectedTextColor = Muted
+                        )
                     )
                 }
             }
@@ -493,7 +539,7 @@ private fun Header() {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = 22.dp, end = 22.dp, top = 20.dp, bottom = 10.dp),
+            .padding(start = 22.dp, end = 22.dp, top = 22.dp, bottom = 14.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(
@@ -535,9 +581,13 @@ private fun PlayerScreen(vm: AndroidAppViewModel, onImport: () -> Unit) {
         Card(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(26.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .animateContentSize(animationSpec = tween(180))
+                .border(1.dp, Violet.copy(alpha = 0.22f), RoundedCornerShape(26.dp)),
             colors = CardDefaults.cardColors(containerColor = Panel)
         ) {
-            Column(modifier = Modifier.padding(18.dp)) {
+            Column(modifier = Modifier.padding(20.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text("СЕЙЧАС ИГРАЕТ", color = Cyan, fontSize = 10.sp, letterSpacing = 1.6.sp, fontWeight = FontWeight.Bold)
@@ -707,12 +757,23 @@ private fun PlaylistRow(
     onClick: () -> Unit,
     onDelete: () -> Unit
 ) {
+    val rowBackground by animateColorAsState(
+        targetValue = if (selected) Color(0xFF292746) else Panel,
+        animationSpec = tween(180),
+        label = "playlist-row-background"
+    )
+    val rowBorder by animateColorAsState(
+        targetValue = if (selected) Violet.copy(alpha = 0.68f) else Color.Transparent,
+        animationSpec = tween(180),
+        label = "playlist-row-border"
+    )
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .animateContentSize(animationSpec = tween(180))
             .clip(RoundedCornerShape(16.dp))
-            .background(if (selected) Color(0xFF292746) else Panel)
-            .border(1.dp, if (selected) Violet.copy(alpha = 0.65f) else Color.Transparent, RoundedCornerShape(16.dp))
+            .background(rowBackground)
+            .border(1.dp, rowBorder, RoundedCornerShape(16.dp))
             .clickable(onClick = onClick)
             .padding(horizontal = 13.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically
