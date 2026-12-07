@@ -147,4 +147,9 @@ class UpdateDownloadWorker(QtCore.QObject):
                     os.remove(temporary_path)
                 except OSError:
                     pass
-            self.completed.emit(False, "", "", str(exc))
+            error = (
+                "__cancelled__"
+                if self.cancel_event.is_set() or str(exc) == "__cancelled__"
+                else str(exc)
+            )
+            self.completed.emit(False, "", "", error)
