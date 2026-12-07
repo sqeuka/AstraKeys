@@ -38,37 +38,67 @@ def build_main_window(
     title_layout.addWidget(title)
     title_layout.addStretch()
 
-    self.theme_btn = self._icon_btn("🎨", "titlebar.theme_tooltip", size=28)
-    self.theme_btn.clicked.connect(self._cycle_theme)
+    self.theme_btn = self._icon_btn("◐", "titlebar.theme_tooltip", size=28)
+    theme_menu = QtWidgets.QMenu(self.theme_btn)
+    cycle_theme_action = theme_menu.addAction(translate("titlebar.theme_tooltip"))
+    cycle_theme_action.triggered.connect(self._cycle_theme)
+    custom_theme_action = theme_menu.addAction(translate("titlebar.custom_theme"))
+    custom_theme_action.triggered.connect(self._open_custom_theme)
+    self._i18n_widgets.setdefault("titlebar.theme_tooltip", []).append(
+        ("text", cycle_theme_action)
+    )
+    self._i18n_widgets.setdefault("titlebar.custom_theme", []).append(
+        ("text", custom_theme_action)
+    )
+    self.theme_menu_actions = {
+        "cycle": cycle_theme_action,
+        "custom": custom_theme_action,
+    }
+    self.theme_btn.setMenu(theme_menu)
     title_layout.addWidget(self.theme_btn)
-
-    self.custom_theme_btn = self._icon_btn("🖌", "titlebar.custom_theme", size=28)
-    self.custom_theme_btn.clicked.connect(self._open_custom_theme)
-    title_layout.addWidget(self.custom_theme_btn)
 
     self.lang_combo = QtWidgets.QComboBox()
     for code in supported_langs:
         self.lang_combo.addItem(lang_labels[code], code)
     self.lang_combo.setCurrentIndex(supported_langs.index(translator.lang))
     self.lang_combo.setFixedWidth(88)
+    self.lang_combo.setToolTip(translate("titlebar.lang_tooltip"))
     self.lang_combo.currentIndexChanged.connect(self._change_lang)
     title_layout.addWidget(self.lang_combo)
 
-    self.bug_report_btn = self._icon_btn("🐞", "bug.report", size=28)
-    self.bug_report_btn.clicked.connect(
-        lambda: bug_report_dialog(
+    self.more_btn = self._icon_btn("⋯", "titlebar.more_tooltip", size=28)
+    more_menu = QtWidgets.QMenu(self.more_btn)
+    bug_report_action = more_menu.addAction(translate("bug.report"))
+    bug_report_action.triggered.connect(
+        lambda _checked=False: bug_report_dialog(
             self, keyboard_backend=self.bot.keyboard_backend
         ).exec()
     )
-    title_layout.addWidget(self.bug_report_btn)
-
-    self.log_btn = self._icon_btn("📋", "titlebar.log_tooltip", size=28)
-    self.log_btn.clicked.connect(lambda: log_viewer_dialog(self).exec())
-    title_layout.addWidget(self.log_btn)
-
-    self.about_btn = self._icon_btn("ⓘ", "titlebar.about_tooltip", size=28)
-    self.about_btn.clicked.connect(self.show_about)
-    title_layout.addWidget(self.about_btn)
+    log_action = more_menu.addAction(translate("titlebar.log_tooltip"))
+    log_action.triggered.connect(
+        lambda _checked=False: log_viewer_dialog(self).exec()
+    )
+    more_menu.addSeparator()
+    about_action = more_menu.addAction(translate("titlebar.about_tooltip"))
+    about_action.triggered.connect(
+        lambda _checked=False: self.show_about()
+    )
+    self._i18n_widgets.setdefault("bug.report", []).append(
+        ("text", bug_report_action)
+    )
+    self._i18n_widgets.setdefault("titlebar.log_tooltip", []).append(
+        ("text", log_action)
+    )
+    self._i18n_widgets.setdefault("titlebar.about_tooltip", []).append(
+        ("text", about_action)
+    )
+    self.more_menu_actions = {
+        "bug": bug_report_action,
+        "log": log_action,
+        "about": about_action,
+    }
+    self.more_btn.setMenu(more_menu)
+    title_layout.addWidget(self.more_btn)
     root.addWidget(titlebar)
 
     accent = QtWidgets.QFrame()
@@ -359,6 +389,8 @@ def build_main_window(
 
     self.rec_btn = QtWidgets.QPushButton("●")
     self.rec_btn.setProperty("role", "icon")
+    self.rec_btn.setCheckable(True)
+    self.rec_btn.setProperty("recording", "false")
     self.rec_btn.setFixedHeight(34)
     self.rec_btn.setToolTip(translate("player.record_tooltip"))
     self._i18n_widgets.setdefault(
@@ -549,22 +581,14 @@ def build_main_window(
     statusbar.setFixedHeight(25)
     status_layout = QtWidgets.QHBoxLayout(statusbar)
     status_layout.setContentsMargins(10, 0, 10, 0)
+    status_layout.setSpacing(10)
     self.status_label = QtWidgets.QLabel(translate("status.idle"))
     self.status_label.setObjectName("status_accent")
-    status_layout.addWidget(self.status_label)
-    self.mode_lbl = QtWidgets.QLabel("")
-    self.mode_lbl.setObjectName("status_normal")
-    status_layout.addWidget(self.mode_lbl)
-    self.tr_lbl = QtWidgets.QLabel("")
-    self.tr_lbl.setObjectName("status_normal")
-    status_layout.addWidget(self.tr_lbl)
-    self.spd_lbl = QtWidgets.QLabel("")
-    self.spd_lbl.setObjectName("status_normal")
-    status_layout.addWidget(self.spd_lbl)
-    self.auto_lbl = QtWidgets.QLabel("")
-    self.auto_lbl.setObjectName("status_normal")
-    status_layout.addWidget(self.auto_lbl)
-    status_layout.addStretch()
+    status_layout.addWidget(self.status_label, 1)
+    self.metadata_lbl = QtWidgets.QLabel("")
+    self.metadata_lbl.setObjectName("status_normal")
+    self.metadata_lbl.setAlignment(QtCore.Qt.AlignmentFlag.AlignRight)
+    status_layout.addWidget(self.metadata_lbl)
     self.pos_lbl = QtWidgets.QLabel("0/0")
     self.pos_lbl.setObjectName("status_pos")
     status_layout.addWidget(self.pos_lbl)
