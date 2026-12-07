@@ -26,6 +26,10 @@ class BulkPlaylistImportWorker(QtCore.QObject):
     def __init__(self, sources):
         super().__init__()
         self.sources = list(sources)
+        self.cancel_event = threading.Event()
+
+    def cancel(self) -> None:
+        self.cancel_event.set()
 
     @QtCore.pyqtSlot()
     def run(self):
@@ -33,8 +37,12 @@ class BulkPlaylistImportWorker(QtCore.QObject):
             songs, errors = load_playlist_sources(
                 self.sources,
                 progress=self.progress.emit,
+                cancel_event=self.cancel_event,
             )
-            self.completed.emit(songs, errors)
+            if self.cancel_event.is_set():
+                self.completed.emit([], [])
+            else:
+                self.completed.emit(songs, errors)
         except Exception as exc:  # noqa: BLE001 - return an import error to the GUI thread
             self.completed.emit([], [str(exc)])
 
