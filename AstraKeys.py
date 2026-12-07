@@ -152,6 +152,7 @@ from astrakeys_ui.theme_engine import (
 )
 from astrakeys_ui.playlist_controller import PlaylistController
 from astrakeys_ui.shared_catalog_controller import SharedCatalogController
+from astrakeys_ui.thread_lifecycle import ThreadShutdownGate
 from astrakeys_ui.status_display import build_status_metadata
 from astrakeys_ui.song_display import update_song_display
 from astrakeys_ui.overlay import NoteOverlayWindow as _NoteOverlayWindow
@@ -3206,7 +3207,48 @@ class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
             pass
 
     
+    def _application_background_threads(self):
+        """Return every owned QThread that must finish before this window dies."""
+        playlist_controller = getattr(self, "playlist_controller", None)
+        candidates = (
+            getattr(self, "_shared_catalog_thread", None),
+            getattr(playlist_controller, "_bulk_import_thread", None),
+            getattr(self, "_release_lookup_thread", None),
+            getattr(self, "_update_download_thread", None),
+        )
+        return tuple(thread for thread in candidates if thread is not None)
+
     def closeEvent(self, event):
+        threads = self._application_background_threads()
+        if any(
+            thread.isRunning()
+            for thread in threads
+            if isinstance(thread, QtCore.QThread)
+        ):
+            # A paused download must be resumed before cancellation can be
+            # observed. Other bounded workers finish naturally; the window
+            # remains alive until their queued completion handlers are safe.
+            cancel_download = getattr(self, "cancel_update_download", None)
+            if callable(cancel_download):
+                cancel_download()
+            pause_event = getattr(self, "_update_pause_event", None)
+            if pause_event is not None:
+                pause_event.set()
+
+            status_label = getattr(self, "status_label", None)
+            if status_label is not None:
+                status_label.setText(tr("status.finishing_background_tasks"))
+            self.setEnabled(False)
+
+            gate = getattr(self, "_thread_shutdown_gate", None)
+            if gate is None:
+                gate = ThreadShutdownGate(self, self.close)
+                self._thread_shutdown_gate = gate
+            if gate.defer(event, threads):
+                return
+
+            self.setEnabled(True)
+
         try:
             self.bot.note_input_callback = None
             self.trainer_panel.deactivate()
