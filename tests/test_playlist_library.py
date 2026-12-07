@@ -142,6 +142,47 @@ def test_directory_discovery_stops_at_the_source_file_limit(tmp_path, monkeypatc
     assert "больше 2 файлов" in errors[0]
 
 
+def test_bulk_import_stops_scanning_zip_metadata_at_song_limit(tmp_path, monkeypatch):
+    first = tmp_path / "first.zip"
+    second = tmp_path / "second.zip"
+    with zipfile.ZipFile(first, "w") as archive:
+        archive.writestr("one.txt", "q")
+        archive.writestr("two.txt", "w")
+        archive.writestr("three.txt", "e")
+    with zipfile.ZipFile(second, "w") as archive:
+        archive.writestr("four.txt", "r")
+
+    monkeypatch.setattr(playlist_library, "MAX_IMPORT_SONGS", 2)
+    opened = []
+    original = zipfile.ZipFile
+
+    def track_open(path, *args, **kwargs):
+        opened.append(str(path))
+        return original(path, *args, **kwargs)
+
+    monkeypatch.setattr(playlist_library.zipfile, "ZipFile", track_open)
+
+    songs, errors = load_playlist_sources([first, second])
+
+    assert songs == []
+    assert len(opened) == 1
+    assert "больше 2 файлов" in errors[0]
+
+
+def test_bulk_import_stops_before_accumulating_over_total_size(tmp_path, monkeypatch):
+    first = tmp_path / "first.txt"
+    second = tmp_path / "second.txt"
+    first.write_text("qwe", encoding="utf-8")
+    second.write_text("rty", encoding="utf-8")
+    monkeypatch.setattr(playlist_library, "MAX_IMPORT_TOTAL_BYTES", 4)
+
+    songs, errors = load_playlist_sources([first, second])
+
+    assert songs == []
+    assert len(errors) == 1
+    assert "общий размер коллекции" in errors[0].lower()
+
+
 def test_zip_import_reports_corrupt_archive(tmp_path):
     archive = tmp_path / "broken.zip"
     archive.write_text("not a zip", encoding="utf-8")
