@@ -38,6 +38,9 @@ internal data class PlaybackPlan(
 internal const val MAX_PLAYBACK_DURATION_MS = 24L * 60L * 60L * 1000L
 
 internal object PlaybackTimeline {
+    fun noteStrokeCapacity(platformStrokeLimit: Int, pedalEnabled: Boolean): Int =
+        (platformStrokeLimit - if (pedalEnabled) 1 else 0).coerceAtLeast(1)
+
     fun build(
         events: List<NoteEvent>,
         speed: Float,
@@ -48,11 +51,15 @@ internal object PlaybackTimeline {
         require(maxStrokes > 0) { "Stroke limit must be positive." }
 
         val safeSpeed = (if (speed.isFinite()) speed else 1f).coerceIn(0.1f, 5f).toDouble()
+        var notesBeyondPlaybackWindow = 0
         val notes = events.mapIndexedNotNull { index, event ->
             val sourceStart = event.startMs.coerceAtLeast(0L)
             val sourceDuration = event.durationMs.coerceAtLeast(1L)
             val start = (sourceStart / safeSpeed).roundToLong().coerceAtLeast(0L)
-            if (start >= MAX_PLAYBACK_DURATION_MS) return@mapIndexedNotNull null
+            if (start >= MAX_PLAYBACK_DURATION_MS) {
+                notesBeyondPlaybackWindow += 1
+                return@mapIndexedNotNull null
+            }
 
             val scaledDuration = (sourceDuration.toDouble() / safeSpeed).roundToLong().coerceAtLeast(1L)
             val duration = scaledDuration.coerceAtMost(MAX_PLAYBACK_DURATION_MS - start)
@@ -70,7 +77,7 @@ internal object PlaybackTimeline {
         val songEnd = notes.maxOf { it.endMs }
         val activeNotes = mutableListOf<TimedTouchNote>()
         val result = mutableListOf<TouchGestureSlice>()
-        var droppedCount = 0
+        var droppedCount = notesBeyondPlaybackWindow
         var nextStartIndex = 0
         var cursor = 0L
 
