@@ -216,7 +216,12 @@ class ApplicationRuntime:
                     self.join_timeout,
                 )
 
-        self._run_shutdown_step("release all keys", self.host.release_all)
+        with self._lock:
+            workers_stopped = all(
+                not worker.is_alive() for worker in self._workers.values()
+            )
+        if workers_stopped:
+            self._run_shutdown_step("release all keys", self.host.release_all)
 
         # A native timer or other platform resource must not be closed while a
         # managed playback worker can still be using it. stop() is retryable,
