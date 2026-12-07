@@ -3292,18 +3292,46 @@ class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
         except RuntimeError:
             logger.debug("Converter dialog was already destroyed", exc_info=True)
 
+    def _cancel_application_background_workers(self):
+        """Signal cancellable workers before waiting for their QThreads to stop."""
+        cancel_download = getattr(self, "cancel_update_download", None)
+        if callable(cancel_download):
+            try:
+                cancel_download()
+            except Exception:
+                logger.exception("Could not cancel the update download during shutdown")
+
+        pause_event = getattr(self, "_update_pause_event", None)
+        if pause_event is not None:
+            pause_event.set()
+
+        playlist_controller = getattr(self, "playlist_controller", None)
+        cancel_bulk = getattr(playlist_controller, "cancel_bulk_import", None)
+        if callable(cancel_bulk):
+            try:
+                cancel_bulk()
+            except Exception:
+                logger.exception("Could not cancel the bulk import during shutdown")
+
+        workers = (
+            getattr(self, "_shared_catalog_worker", None),
+            getattr(self, "_release_lookup_worker", None),
+        )
+        for worker in workers:
+            cancel = getattr(worker, "cancel", None)
+            if callable(cancel):
+                try:
+                    cancel()
+                except Exception:
+                    logger.exception("Could not cancel a background worker during shutdown")
+
     def closeEvent(self, event):
         threads = self._application_background_threads()
         if any(self._qt_thread_is_running(thread) for thread in threads):
             # A paused download must be resumed before cancellation can be
             # observed. Other bounded workers finish naturally; the window
             # remains alive until their queued completion handlers are safe.
-            cancel_download = getattr(self, "cancel_update_download", None)
-            if callable(cancel_download):
-                cancel_download()
-            pause_event = getattr(self, "_update_pause_event", None)
-            if pause_event is not None:
-                pause_event.set()
+            self._cancel_application_background_workers()
 
             status_label = getattr(self, "status_label", None)
             if status_label is not None:
