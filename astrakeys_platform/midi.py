@@ -114,9 +114,9 @@ class MidiOutputService:
             velocity_number = int(velocity)
         except (TypeError, ValueError, OverflowError):
             return
-        if not 0 <= note_number <= 127:
+        if not 0 <= note_number <= 127 or velocity_number < 0:
             return
-        velocity_number = max(0, min(127, velocity_number))
+        velocity_number = min(127, velocity_number)
         if velocity_number == 0:
             # MIDI defines note-on with velocity zero as note-off.
             self.note_off(note_number)
