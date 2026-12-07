@@ -79,3 +79,30 @@ def test_unmatched_keyup_is_ignored_when_another_source_holds_a_shared_target(mo
 
     bot.release_key("q")
     assert bot.released == ["x"]
+
+
+def test_force_release_tracks_all_outstanding_releases_for_a_repeated_source():
+    bot = _bot(monkeypatch=None)
+    bot._ctrl_active = False
+    bot.keyboard = None
+    bot.active_keys = {}
+    bot.lock = threading.RLock()
+    bot.audio_enabled = False
+    bot.midi_out_enabled = False
+    bot.midi_port = False
+
+    bot.press_key("q")
+    bot.press_key("q")
+    bot._force_release_everything()
+
+    assert bot.released == ["q"]
+    assert bot._mistake_key_map == {}
+    assert bot._mistake_key_press_counts == {}
+    assert bot._mistake_key_ref_counts == {}
+    assert bot._mistake_stale_releases == {"q": 2}
+
+    bot.release_key("q")
+    bot.release_key("q")
+
+    assert bot.released == ["q"]
+    assert bot._mistake_stale_releases == {}
