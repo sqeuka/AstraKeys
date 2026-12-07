@@ -121,7 +121,7 @@ class PrecisionWaiter:
             duration = float(seconds)
         except (TypeError, ValueError, OverflowError):
             return
-        if duration <= 0:
+        if not math.isfinite(duration) or duration <= 0:
             return
 
         if self._handle is not None:
@@ -164,7 +164,7 @@ class PrecisionWaiter:
         while True:
             remaining = target - time.perf_counter()
             if remaining <= 0:
-                return True
+                return not (cancel_fn is not None and cancel_fn())
             if cancel_fn is not None and cancel_fn():
                 return False
 
@@ -176,7 +176,7 @@ class PrecisionWaiter:
             while True:
                 remaining = target - time.perf_counter()
                 if remaining <= 0:
-                    return True
+                    return not (cancel_fn is not None and cancel_fn())
                 if cancel_fn is not None and cancel_fn():
                     return False
 
