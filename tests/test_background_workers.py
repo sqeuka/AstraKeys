@@ -58,6 +58,12 @@ def test_update_download_worker_verifies_checksum_and_emits_completion(tmp_path,
     class ChecksumResponse:
         text = f"{digest}  AstraKeys-full.exe"
 
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
         def raise_for_status(self):
             return None
 
@@ -92,6 +98,48 @@ def test_update_download_worker_verifies_checksum_and_emits_completion(tmp_path,
     assert progress == [95, 96, 100]
 
 
+
+def test_update_download_worker_maps_checksum_network_error_to_cancellation(
+    tmp_path, monkeypatch
+):
+    payload = b"cancelled during checksum"
+    cancel_event = __import__("threading").Event()
+    monkeypatch.setattr(workers.sys, "argv", [str(tmp_path / "AstraKeys.exe")])
+
+    def fake_download(_url, destination, **_kwargs):
+        Path(destination).write_bytes(payload)
+        return True, None
+
+    def fail_checksum_request(*_args, **_kwargs):
+        cancel_event.set()
+        raise workers.requests.Timeout("checksum read timed out")
+
+    monkeypatch.setattr(workers, "download_asset_to_file", fake_download)
+    monkeypatch.setattr(workers.requests, "get", fail_checksum_request)
+
+    completed = []
+    worker = workers.UpdateDownloadWorker(
+        {
+            "variants": {
+                "full": {
+                    "filename": "AstraKeys-full.exe",
+                    "url": "https://example.invalid/AstraKeys-full.exe",
+                    "checksum_url": "https://example.invalid/AstraKeys-full.exe.sha256",
+                    "size": len(payload),
+                }
+            }
+        },
+        "full",
+        cancel_event=cancel_event,
+    )
+    worker.completed.connect(lambda *args: completed.append(args))
+
+    worker.run()
+
+    assert completed == [(False, "", "", "__cancelled__")]
+    assert not list(tmp_path.glob(".*-update.exe"))
+
+
 def test_update_download_worker_removes_file_after_checksum_failure(tmp_path, monkeypatch):
     payload = b"bad checksum"
     monkeypatch.setattr(workers.sys, "argv", [str(tmp_path / "AstraKeys.exe")])
@@ -102,6 +150,12 @@ def test_update_download_worker_removes_file_after_checksum_failure(tmp_path, mo
 
     class ChecksumResponse:
         text = "malformed"
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
 
         def raise_for_status(self):
             return None
