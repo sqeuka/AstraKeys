@@ -61,12 +61,16 @@ class RecordingFileStore:
 
         midi_name = None
         midi_temp = str(midi_path) + ".tmp"
-        if midi_exporter is not None and midi_exporter(normalized, midi_temp):
+        if midi_exporter is not None:
             try:
-                os.replace(midi_temp, midi_path)
-                midi_name = midi_path.name
-            except OSError as exc:
-                logger.warning("Could not finalize MIDI sidecar: %s", exc)
+                exported = bool(midi_exporter(normalized, midi_temp))
+                if exported:
+                    os.replace(midi_temp, midi_path)
+                    midi_name = midi_path.name
+            except Exception:
+                # MIDI is an optional sidecar: an exporter crash must not
+                # abandon an otherwise valid JSON recording as an orphan.
+                logger.exception("Could not export MIDI sidecar for %s", final_name)
         self._remove_temp_file(midi_temp)
 
         entry = {
