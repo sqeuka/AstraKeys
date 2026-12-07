@@ -114,6 +114,8 @@ def test_build_main_window_constructs_all_sections_and_major_controls():
 
     assert host.main_stack.count() == 4
     assert host.main_stack.currentIndex() == 0
+    assert set(host.theme_menu_actions) == {"original", "graphite", "light"}
+    assert host.theme_menu_actions["original"].isChecked()
     assert set(host.navigation_buttons) == {"converter", "autoplayer", "trainer", "editor"}
     assert host.navigation_buttons["autoplayer"].isChecked()
     assert host.playlist_tabs.count() == 2
