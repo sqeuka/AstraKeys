@@ -1657,13 +1657,28 @@ class RobloxPianoBot(QtCore.QObject):
     def recording_song_name(self):
         return self.recording_session.song_name
 
+    @property
+    def recording_limit_reached(self):
+        return self.recording_session.limit_reached
+
     def start_recording(self):
         if not self.recording_session.start(self.song_name):
             return
         self._gui_update()
 
     def _append_recording_event(self, key, action, ctrl=False):
-        return self.recording_session.append(key, action, ctrl=ctrl)
+        was_limited = self.recording_session.limit_reached
+        accepted = self.recording_session.append(key, action, ctrl=ctrl)
+        if (
+            not accepted
+            and not was_limited
+            and self.recording_session.limit_reached
+        ):
+            # This callback is a queued Qt signal in the GUI composition root,
+            # so the first rejected event can update the status from the
+            # keyboard-listener thread without flooding the event queue.
+            self._gui_update()
+        return accepted
 
     def stop_recording(self, custom_name=None):
         capture = self.recording_session.stop()
@@ -3023,10 +3038,15 @@ class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
         return self.playlist_controller._rebuild_playlist_from_list()
     def refresh(self):
         song_is_timed = bool(self.bot.song) and self.bot.song.startswith(TIMED_MARKER)
-        if self.bot.is_recording: st = tr('status.recording')
+        if self.bot.is_recording and self.bot.recording_limit_reached:
+            st = tr("recording.limit_reached")
+        elif self.bot.is_recording:
+            st = tr('status.recording')
         elif self.bot.is_playback and self.bot._preview_active: st = tr('status.preview')
         elif self.bot.is_playback: st = tr('status.playback')
         elif self.bot.playing: st = tr('status.playing')
+        elif self.bot.recording_limit_reached:
+            st = tr("recording.limit_reached")
         else: st = tr('status.idle')
         if self.bot.playback_paused: st += " ⏸"
         if self.bot.freeze_note: st += " · " + tr("player.frozen")
