@@ -104,14 +104,19 @@ class UpdateDownloadWorker(QtCore.QObject):
                 raise RuntimeError("__cancelled__")
 
             self.progress.emit(96)
-            checksum_response = requests.get(
+            if not wait_for_update_resume(self.pause_event, self.cancel_event):
+                raise RuntimeError("__cancelled__")
+            with requests.get(
                 variant["checksum_url"],
-                timeout=20,
+                timeout=(5, 15),
                 headers={"User-Agent": "AstraKeys-updater"},
-            )
-            checksum_response.raise_for_status()
+            ) as checksum_response:
+                checksum_response.raise_for_status()
+                checksum_text = checksum_response.text
+            if not wait_for_update_resume(self.pause_event, self.cancel_event):
+                raise RuntimeError("__cancelled__")
             expected_digest = parse_checksum_file(
-                checksum_response.text,
+                checksum_text,
                 filename,
             )
             actual_digest = sha256_file(
