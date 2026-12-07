@@ -1,9 +1,9 @@
 from __future__ import annotations
 
+import threading
+
 import pytest
 import requests
-import threading
-import pytest
 
 from astrakeys_core.update_manager import (
     asset_names,
