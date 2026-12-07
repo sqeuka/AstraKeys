@@ -111,6 +111,21 @@ def test_midi_service_closes_previous_port_when_switching():
     assert first.messages[-1].type == "note_off"
 
 
+def test_zero_velocity_note_on_is_treated_as_note_off():
+    mido = FakeMido()
+    service = MidiOutputService(mido_module=mido)
+    assert service.open_port("Virtual Piano") == (True, None)
+
+    service.note_on(60)
+    service.note_on(60, velocity=0)
+
+    assert [(item.type, item.note, item.velocity) for item in service.port.messages] == [
+        ("note_on", 60, 100),
+        ("note_off", 60, 0),
+    ]
+    assert service._note_counts == {}
+
+
 def test_midi_service_ignores_unmatched_releases_and_out_of_range_notes():
     mido = FakeMido()
     service = MidiOutputService(mido_module=mido)
