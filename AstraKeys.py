@@ -694,10 +694,17 @@ class RobloxPianoBot(QtCore.QObject):
         self.load_app_settings()
         self.current_transpose = self.initial_transpose
 
-        logger.info(f"Bot initialized. auto_play_no_pedal={self.auto_play_no_pedal}")
-        # ApplicationRuntime owns long-running workers and transient playback tasks.
+        # Keep each native/runtime initialization step visible in the log. A
+        # frozen GUI has no console, so the last completed stage is essential
+        # when Windows terminates startup before the main window appears.
+        logger.info("Initializing Windows key-state backend")
         self.key_state_backend = WindowsKeyStateBackend()
+        logger.info("Initializing application runtime")
         self.application_runtime = ApplicationRuntime(self)
+        logger.info(
+            "Bot initialized. auto_play_no_pedal=%s",
+            self.auto_play_no_pedal,
+        )
 
     @property
     def playing(self):
@@ -3409,29 +3416,51 @@ def main(argv=None):
 
     # Пустой плейлист по умолчанию — никаких демок, Play на пустой песне ничего не делает.
     default_playlist = []
+    startup_stage = "load user preferences"
 
     try:
-        _t = get_settings_store(SETTINGS_FILE).load().get('theme', 'gold')
-        if _t in THEMES:
-            set_current_theme_key(_t)
+        try:
+            _t = get_settings_store(SETTINGS_FILE).load().get('theme', 'gold')
+            if _t in THEMES:
+                set_current_theme_key(_t)
+        except Exception:
+            logger.exception("Could not load the saved application theme")
+
+        startup_stage = "construct bot"
+        logger.info("Startup stage: %s", startup_stage)
+        bot = RobloxPianoBot(default_playlist)
+
+        startup_stage = "create Qt application"
+        logger.info("Startup stage: %s", startup_stage)
+        qt_arguments = [sys.argv[0], *arguments]
+        app = QtWidgets.QApplication(qt_arguments)
+
+        startup_stage = "apply Qt application theme"
+        logger.info("Startup stage: %s", startup_stage)
+        app.setStyle("Fusion")
+        app.setFont(QtGui.QFont("Segoe UI", 9))
+        apply_theme(app)
+
+        startup_stage = "construct main window"
+        logger.info("Startup stage: %s", startup_stage)
+        gui = BotGUI(bot)
+
+        startup_stage = "connect application shutdown"
+        runtime = bot.application_runtime
+        app.aboutToQuit.connect(runtime.stop)
+
+        startup_stage = "start application runtime"
+        logger.info("Startup stage: %s", startup_stage)
+        runtime.start()
+
+        startup_stage = "show main window"
+        logger.info("Startup stage: %s", startup_stage)
+        gui.show()
+        logger.info("Application started")
+        return app.exec()
     except Exception:
-        pass
-
-    bot = RobloxPianoBot(default_playlist)
-
-    qt_arguments = [sys.argv[0], *arguments]
-    app = QtWidgets.QApplication(qt_arguments)
-    app.setStyle("Fusion")
-    app.setFont(QtGui.QFont("Segoe UI", 9))
-    apply_theme(app)
-
-    gui = BotGUI(bot)
-    runtime = bot.application_runtime
-    app.aboutToQuit.connect(runtime.stop)
-    runtime.start()
-    gui.show()
-    logger.info("Application started")
-    return app.exec()
+        logger.exception("Application startup failed during stage: %s", startup_stage)
+        return 1
 
 
 if __name__ == "__main__":
