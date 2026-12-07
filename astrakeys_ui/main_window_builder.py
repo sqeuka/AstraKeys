@@ -28,10 +28,10 @@ def build_main_window(
 
     titlebar = QtWidgets.QFrame()
     titlebar.setObjectName("titlebar")
-    titlebar.setFixedHeight(42)
+    titlebar.setFixedHeight(52)
     title_layout = QtWidgets.QHBoxLayout(titlebar)
-    title_layout.setContentsMargins(12, 0, 10, 0)
-    title_layout.setSpacing(6)
+    title_layout.setContentsMargins(18, 0, 16, 0)
+    title_layout.setSpacing(10)
 
     title = QtWidgets.QLabel("AstraKeys")
     title.setObjectName("app_title")
@@ -107,9 +107,10 @@ def build_main_window(
     root.addWidget(accent)
 
     navigation = QtWidgets.QFrame()
+    navigation.setObjectName("navigation_bar")
     navigation_layout = QtWidgets.QHBoxLayout(navigation)
-    navigation_layout.setContentsMargins(8, 6, 8, 6)
-    navigation_layout.setSpacing(5)
+    navigation_layout.setContentsMargins(14, 10, 14, 10)
+    navigation_layout.setSpacing(8)
 
     self.main_stack = QtWidgets.QStackedWidget()
     self.navigation_buttons = {}
@@ -117,8 +118,8 @@ def build_main_window(
     def add_navigation_button(section: str, key: str):
         button = self._tr_btn(key)
         button.setCheckable(True)
-        button.setMinimumHeight(30)
-        button.setMaximumHeight(34)
+        button.setMinimumHeight(38)
+        button.setMaximumHeight(42)
         button.clicked.connect(
             lambda _checked=False, target=section: self.set_main_section(target)
         )
@@ -144,26 +145,27 @@ def build_main_window(
     # ── Autoplayer ──────────────────────────────────────────────────
     autoplay_page = QtWidgets.QWidget()
     autoplay_layout = QtWidgets.QVBoxLayout(autoplay_page)
-    autoplay_layout.setContentsMargins(8, 2, 8, 6)
-    autoplay_layout.setSpacing(6)
+    autoplay_layout.setContentsMargins(14, 12, 14, 12)
+    autoplay_layout.setSpacing(10)
 
     self.main_splitter = QtWidgets.QSplitter(
-        QtCore.Qt.Orientation.Vertical, autoplay_page
+        QtCore.Qt.Orientation.Horizontal, autoplay_page
     )
-    self.main_splitter.setHandleWidth(5)
+    self.main_splitter.setHandleWidth(8)
     self.main_splitter.setChildrenCollapsible(False)
 
     left_panel = QtWidgets.QWidget()
-    left_panel.setMinimumWidth(0)
+    left_panel.setObjectName("surface_panel")
+    left_panel.setMinimumWidth(300)
     left = QtWidgets.QVBoxLayout(left_panel)
-    left.setContentsMargins(0, 0, 0, 0)
-    left.setSpacing(4)
+    left.setContentsMargins(12, 12, 8, 12)
+    left.setSpacing(8)
 
     self.playlist_tabs = QtWidgets.QTabWidget()
 
     local_page = QtWidgets.QWidget()
     local_layout = QtWidgets.QVBoxLayout(local_page)
-    local_layout.setContentsMargins(6, 6, 6, 6)
+    local_layout.setContentsMargins(6, 8, 6, 6)
     local_layout.setSpacing(5)
 
     self.playlist_section_label = self._lbl(
@@ -245,7 +247,7 @@ def build_main_window(
 
     shared_page = QtWidgets.QWidget()
     shared_layout = QtWidgets.QVBoxLayout(shared_page)
-    shared_layout.setContentsMargins(6, 6, 6, 6)
+    shared_layout.setContentsMargins(6, 8, 6, 6)
     shared_layout.setSpacing(6)
     shared_intro = self._lbl(
         "playlist.shared_intro",
@@ -328,11 +330,12 @@ def build_main_window(
     right_panel = QtWidgets.QScrollArea()
     right_panel.setWidgetResizable(True)
     right_panel.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
-    right_panel.setMinimumWidth(0)
+    right_panel.setObjectName("surface_panel")
+    right_panel.setMinimumWidth(360)
     right_content = QtWidgets.QWidget()
     right = QtWidgets.QVBoxLayout(right_content)
-    right.setContentsMargins(0, 2, 0, 2)
-    right.setSpacing(5)
+    right.setContentsMargins(14, 12, 14, 12)
+    right.setSpacing(10)
     self._lbl("player.section", right, obj_name="section_label")
 
     self.song_input = QtWidgets.QTextEdit()
@@ -490,7 +493,7 @@ def build_main_window(
     self.main_splitter.addWidget(right_panel)
     self.main_splitter.setStretchFactor(0, 4)
     self.main_splitter.setStretchFactor(1, 5)
-    self.main_splitter.setSizes([270, 320])
+    self.main_splitter.setSizes([420, 520])
     autoplay_layout.addWidget(self.main_splitter, 1)
     self.main_stack.addWidget(autoplay_page)
 
@@ -578,10 +581,11 @@ def build_main_window(
     self.hint.hide()
 
     statusbar = QtWidgets.QFrame()
-    statusbar.setFixedHeight(25)
+    statusbar.setObjectName("statusbar")
+    statusbar.setFixedHeight(32)
     status_layout = QtWidgets.QHBoxLayout(statusbar)
-    status_layout.setContentsMargins(10, 0, 10, 0)
-    status_layout.setSpacing(10)
+    status_layout.setContentsMargins(16, 0, 16, 0)
+    status_layout.setSpacing(14)
     self.status_label = QtWidgets.QLabel(translate("status.idle"))
     self.status_label.setObjectName("status_accent")
     status_layout.addWidget(self.status_label, 1)
