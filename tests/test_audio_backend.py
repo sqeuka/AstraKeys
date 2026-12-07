@@ -143,6 +143,21 @@ def test_audio_player_ignores_out_of_range_midi_pitches():
     assert player._voices == {}
 
 
+def test_zero_velocity_note_on_releases_existing_audio_voice():
+    sounddevice = FakeSoundDevice()
+    player = AudioNotePlayer(
+        sounddevice_module=sounddevice,
+        numpy_module=FakeNumpy(),
+    )
+
+    player.note_on(60)
+    player.note_on(60, velocity=0)
+
+    assert len(sounddevice.streams) == 1
+    assert player._voice_press_counts == {}
+    assert player._voices[60]["release_frame"] == player._frame
+
+
 def test_audio_player_uses_safe_defaults_for_non_finite_volume():
     player = AudioNotePlayer(
         volume=float("nan"),
