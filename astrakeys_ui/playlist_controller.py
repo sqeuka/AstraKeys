@@ -416,10 +416,27 @@ class PlaylistController(QtCore.QObject):
     def save_playlist(self):
         host = self.host
         try:
-            host._save_playlist_silent()
-            QtWidgets.QMessageBox.information(host, self.translate('ui.done'), self.playlist_file)
-        except Exception as e:  # noqa: BLE001 - show unexpected UI persistence errors to the user
-            QtWidgets.QMessageBox.critical(host, self.translate('ui.error'), str(e))
+            saved = bool(host._save_playlist_silent())
+        except Exception as exc:  # noqa: BLE001 - report unexpected persistence errors
+            QtWidgets.QMessageBox.critical(
+                host, self.translate("ui.error"), str(exc)
+            )
+            return False
+
+        if not saved:
+            QtWidgets.QMessageBox.warning(
+                host,
+                self.translate("ui.error"),
+                self.translate("playlist.save_failed"),
+            )
+            return False
+
+        QtWidgets.QMessageBox.information(
+            host,
+            self.translate("ui.done"),
+            self.playlist_file,
+        )
+        return True
 
 
     def _on_song_selected(self, row):
