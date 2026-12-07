@@ -10,12 +10,12 @@ from astrakeys_app.keyboard_input import KeyboardInputRouter
 class FakeKeyboardBackend:
     def __init__(self):
         self.key = SimpleNamespace(
-            ctrl_l=object(),
-            ctrl_r=object(),
-            alt_l=object(),
-            alt_r=object(),
-            shift_l=object(),
-            shift_r=object(),
+            ctrl_l=SimpleNamespace(name="ctrl_l"),
+            ctrl_r=SimpleNamespace(name="ctrl_r"),
+            alt_l=SimpleNamespace(name="alt_l"),
+            alt_r=SimpleNamespace(name="alt_r"),
+            shift_l=SimpleNamespace(name="shift_l"),
+            shift_r=SimpleNamespace(name="shift_r"),
         )
         self.on_press = None
         self.on_release = None
@@ -105,6 +105,23 @@ def test_hotkey_release_does_not_leak_into_manual_note_recording():
     backend.on_press(key_event(char="q"))
     backend.on_release(key_event(char="q"))
     backend.on_release(backend.key.ctrl_l)
+
+    assert actions == ["record"]
+    assert pedals == []
+    assert notes == []
+
+
+def test_left_and_right_modifier_keys_keep_the_combo_active_until_both_release():
+    backend, actions, pedals, notes = make_router(
+        hotkeys={"record": "ctrl+q"}
+    )
+
+    backend.on_press(backend.key.ctrl_l)
+    backend.on_press(backend.key.ctrl_r)
+    backend.on_release(backend.key.ctrl_l)
+    backend.on_press(key_event(char="q"))
+    backend.on_release(key_event(char="q"))
+    backend.on_release(backend.key.ctrl_r)
 
     assert actions == ["record"]
     assert pedals == []
