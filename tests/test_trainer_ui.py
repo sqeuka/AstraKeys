@@ -40,12 +40,12 @@ class _TrainingEventRelay(QtCore.QObject):
 class _FakeKeyboardBackend:
     def __init__(self):
         self.key = SimpleNamespace(
-            ctrl_l=object(),
-            ctrl_r=object(),
-            alt_l=object(),
-            alt_r=object(),
-            shift_l=object(),
-            shift_r=object(),
+            ctrl_l=SimpleNamespace(name="ctrl_l"),
+            ctrl_r=SimpleNamespace(name="ctrl_r"),
+            alt_l=SimpleNamespace(name="alt_l"),
+            alt_r=SimpleNamespace(name="alt_r"),
+            shift_l=SimpleNamespace(name="shift_l"),
+            shift_r=SimpleNamespace(name="shift_r"),
         )
         self.on_press = None
         self.on_release = None
