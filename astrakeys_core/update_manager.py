@@ -393,7 +393,7 @@ def fetch_release_catalog(
         budget = float(total_timeout)
     except (TypeError, ValueError, OverflowError) as exc:
         raise ValueError("The release catalogue budget must be positive and finite.") from exc
-    if not (budget > 0 and budget < float("inf")):
+    if not (math.isfinite(budget) and budget > 0):
         raise ValueError("The release catalogue budget must be positive and finite.")
     deadline = time.monotonic() + budget
 
