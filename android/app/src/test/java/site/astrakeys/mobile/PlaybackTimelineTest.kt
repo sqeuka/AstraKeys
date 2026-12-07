@@ -136,6 +136,31 @@ class PlaybackTimelineTest {
     }
 
     @Test
+    fun reservesAStrokeForPedalOnlyWhenPedalIsEnabled() {
+        assertEquals(20, PlaybackTimeline.noteStrokeCapacity(20, pedalEnabled = false))
+        assertEquals(19, PlaybackTimeline.noteStrokeCapacity(20, pedalEnabled = true))
+        assertEquals(1, PlaybackTimeline.noteStrokeCapacity(0, pedalEnabled = true))
+    }
+
+    @Test
+    fun reportsNotesOutsideThePlaybackWindowAsOmitted() {
+        val plan = PlaybackTimeline.build(
+            listOf(
+                NoteEvent(startMs = 0, durationMs = 100, pitch = 60),
+                NoteEvent(
+                    startMs = MAX_PLAYBACK_DURATION_MS,
+                    durationMs = 100,
+                    pitch = 64
+                )
+            ),
+            speed = 1f
+        )
+
+        assertEquals(1, plan.segments.sumOf { it.strokes.count { stroke -> !stroke.isContinuation } })
+        assertEquals(1, plan.omittedNotes)
+    }
+
+    @Test
     fun capsExtremeNoteDurationsWithoutOverflowingTheTimeline() {
         val plan = PlaybackTimeline.build(
             listOf(NoteEvent(startMs = 0, durationMs = Long.MAX_VALUE, pitch = 60)),
