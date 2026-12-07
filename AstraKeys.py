@@ -96,6 +96,7 @@ from astrakeys_core.playback import (
     should_show_bpm_controls,
 )
 from astrakeys_core.audio import synthesize_audio_block
+from astrakeys_core.vp_sheets import VP_SHEETS_URL
 from astrakeys_platform.audio import AUDIO_AVAILABLE as HAS_AUDIO, AudioNotePlayer
 from astrakeys_core.converter import convert_notes
 from astrakeys_core.playlist_library import (
