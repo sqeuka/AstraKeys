@@ -32,10 +32,12 @@ def _request_timeouts(
     else:
         connect_timeout = read_timeout = float(timeout)
     if (
-        connect_timeout <= 0
+        not math.isfinite(connect_timeout)
+        or not math.isfinite(read_timeout)
+        or connect_timeout <= 0
         or read_timeout <= 0
     ):
-        raise ValueError("HTTP timeout values must be positive.")
+        raise ValueError("HTTP timeout values must be positive and finite.")
 
     remaining = deadline - time.monotonic()
     if remaining <= 0:
