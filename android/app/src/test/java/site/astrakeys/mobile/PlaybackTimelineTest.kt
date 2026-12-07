@@ -136,6 +136,28 @@ class PlaybackTimelineTest {
     }
 
     @Test
+    fun reportsEveryNoteAsOmittedWhenNoEventFitsThePlaybackWindow() {
+        val plan = PlaybackTimeline.build(
+            listOf(
+                NoteEvent(
+                    startMs = MAX_PLAYBACK_DURATION_MS,
+                    durationMs = 100,
+                    pitch = 60
+                ),
+                NoteEvent(
+                    startMs = MAX_PLAYBACK_DURATION_MS + 1_000,
+                    durationMs = 100,
+                    pitch = 64
+                )
+            ),
+            speed = 1f
+        )
+
+        assertTrue(plan.segments.isEmpty())
+        assertEquals(2, plan.omittedNotes)
+    }
+
+    @Test
     fun reservesAStrokeForPedalOnlyWhenPedalIsEnabled() {
         assertEquals(20, PlaybackTimeline.noteStrokeCapacity(20, pedalEnabled = false))
         assertEquals(19, PlaybackTimeline.noteStrokeCapacity(20, pedalEnabled = true))
