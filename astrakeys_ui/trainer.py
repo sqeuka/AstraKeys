@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import logging
+
 from PyQt6 import QtCore, QtWidgets
 
 from astrakeys_core.trainer import TrainerSession, extract_practice_notes
+
+logger = logging.getLogger("AstraKeys.trainer")
 
 
 class TrainerPanel(QtWidgets.QWidget):
@@ -204,7 +208,11 @@ class TrainerPanel(QtWidgets.QWidget):
         stop_transport = getattr(self.bot, "stop_transport", None)
         if not callable(stop_transport):
             return False
-        stop_transport()
+        try:
+            stop_transport()
+        except Exception:
+            logger.exception("Could not stop playback before trainer input")
+            return False
         return not (
             bool(getattr(self.bot, "playing", False))
             or bool(getattr(self.bot, "is_playback", False))
