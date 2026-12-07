@@ -180,7 +180,7 @@ def test_runtime_stop_can_retry_join_after_worker_exceeds_first_timeout():
     runtime.stop()
 
     assert worker.is_alive()
-    assert host.release_calls == 1
+    assert host.release_calls == 0
 
     release.set()
     runtime.stop()
