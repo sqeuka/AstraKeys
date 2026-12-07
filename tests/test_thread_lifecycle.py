@@ -54,6 +54,20 @@ def test_close_gate_defers_widget_close_until_all_workers_finish():
     application.processEvents()
 
 
+def test_main_window_shutdown_closes_modal_converter_dialog():
+    from types import SimpleNamespace
+
+    from AstraKeys import BotGUI
+
+    calls = []
+    dialog = SimpleNamespace(close=lambda: calls.append("closed"))
+    host = SimpleNamespace(_converter_dialog=dialog)
+
+    BotGUI._close_converter_dialog_for_shutdown(host)
+
+    assert calls == ["closed"]
+
+
 def test_main_window_shutdown_inventory_includes_converter_thread():
     from types import SimpleNamespace
 
