@@ -87,7 +87,6 @@ def test_catalog_workers_stop_without_network_requests_when_cancelled(monkeypatc
 
 
 def test_bulk_import_worker_does_not_publish_partial_results_after_cancel(monkeypatch):
-    progress_calls = []
     calls = []
 
     def fake_load(sources, *, progress, cancel_event):
