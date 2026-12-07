@@ -1,7 +1,10 @@
 from __future__ import annotations
 
-from PyQt6 import QtWidgets
+from types import SimpleNamespace
 
+from PyQt6 import QtCore, QtWidgets
+
+from astrakeys_app.keyboard_input import KeyboardInputRouter
 from astrakeys_ui.trainer import TrainerPanel
 
 
@@ -22,6 +25,39 @@ class FakeBot:
         ]
         self.playing = False
         self.is_playback = False
+        self.stop_transport_calls = 0
+
+    def stop_transport(self):
+        self.stop_transport_calls += 1
+        self.playing = False
+        self.is_playback = False
+
+
+class _TrainingEventRelay(QtCore.QObject):
+    note_event = QtCore.pyqtSignal(str, str, float)
+
+
+class _FakeKeyboardBackend:
+    def __init__(self):
+        self.key = SimpleNamespace(
+            ctrl_l=object(),
+            ctrl_r=object(),
+            alt_l=object(),
+            alt_r=object(),
+            shift_l=object(),
+            shift_r=object(),
+        )
+        self.on_press = None
+        self.on_release = None
+
+    @property
+    def listener_available(self):
+        return True
+
+    def listen(self, *, on_press, on_release):
+        self.on_press = on_press
+        self.on_release = on_release
+        return True
 
 
 def _panel(bot=None):
@@ -81,6 +117,53 @@ def test_trainer_scores_notes_wrong_inputs_and_finishes_the_selected_fragment():
     assert panel.start_btn.text() == "trainer.start"
     assert panel.feedback_label.text() == "trainer.completed"
     assert panel.progress.value() == 100
+
+    _dispose(panel)
+
+
+def test_trainer_stops_autoplay_before_accepting_practice_input():
+    bot = FakeBot()
+    bot.playing = True
+    panel = _panel(bot)
+
+    panel.toggle_training()
+
+    assert bot.stop_transport_calls == 1
+    assert bot.playing is False
+    assert panel._active is True
+    assert panel.target_label.text() == "q"
+
+    _dispose(panel)
+
+
+def test_keyboard_router_events_reach_trainer_through_queued_qt_signal():
+    panel = _panel()
+    panel.toggle_training()
+
+    relay = _TrainingEventRelay()
+    relay.note_event.connect(
+        panel.handle_keyboard_event,
+        QtCore.Qt.ConnectionType.QueuedConnection,
+    )
+    backend = _FakeKeyboardBackend()
+    router = KeyboardInputRouter(
+        backend=backend,
+        get_hotkeys=lambda: {},
+        get_pedal_keys=lambda: (),
+        on_hotkey=lambda _action: None,
+        on_pedal_state=lambda _down: None,
+        on_note_event=lambda key, action: relay.note_event.emit(
+            key, action, 12.5
+        ),
+    )
+    assert router.run() is True
+
+    backend.on_press(SimpleNamespace(char="q", name=None, vk=None))
+    _app().processEvents()
+
+    assert panel._session.correct == 1
+    assert panel.target_label.text() == "we"
+    assert panel.feedback_label.text() == "trainer.correct"
 
     _dispose(panel)
 
