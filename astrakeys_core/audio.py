@@ -52,7 +52,13 @@ def synthesize_audio_block(voices, current_frame, frames, sample_rate, volume, n
         )
         mix += wave * (0.22 * voice["velocity"] * envelope)
 
-    mix *= max(0.0, min(1.0, float(volume)))
+    try:
+        normalized_volume = float(volume)
+    except (TypeError, ValueError, OverflowError):
+        normalized_volume = 0.0
+    if not np.isfinite(normalized_volume):
+        normalized_volume = 0.0
+    mix *= max(0.0, min(1.0, normalized_volume))
     mix = np.tanh(mix * 0.8) * 0.9
     stereo = np.empty((frames, 2), dtype=np.float32)
     stereo[:, 0] = mix
