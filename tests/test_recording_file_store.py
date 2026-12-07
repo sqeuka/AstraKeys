@@ -51,6 +51,22 @@ def test_file_store_saves_midi_sidecar_through_injected_exporter(tmp_path):
     assert (directory / entry["midi_file"]).read_bytes() == b"midi"
 
 
+def test_file_store_keeps_json_recording_when_midi_exporter_raises(tmp_path):
+    store, index, directory = _make_store(tmp_path)
+
+    def broken_export(_events, _path):
+        raise RuntimeError("MIDI backend failed")
+
+    saved_name = store.save("Song", _events(), midi_exporter=broken_export)
+
+    assert saved_name == "Song"
+    assert len(index.entries) == 1
+    entry = index.entries[0]
+    assert entry["midi_file"] is None
+    assert (directory / entry["json_file"]).is_file()
+    assert not list(directory.glob("*.tmp"))
+
+
 def test_file_store_updates_recording_and_midi_sidecar_transaction(tmp_path):
     store, index, directory = _make_store(tmp_path)
 
