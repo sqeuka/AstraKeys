@@ -117,6 +117,8 @@ def test_zero_velocity_note_on_is_treated_as_note_off():
     assert service.open_port("Virtual Piano") == (True, None)
 
     service.note_on(60)
+    service.note_on(60, velocity=-1)
+    assert service._note_counts == {60: 1}
     service.note_on(60, velocity=0)
 
     assert [(item.type, item.note, item.velocity) for item in service.port.messages] == [
