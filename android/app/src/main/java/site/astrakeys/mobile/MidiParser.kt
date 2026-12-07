@@ -7,7 +7,7 @@ import kotlin.math.max
 
 /**
  * Small Standard MIDI File reader. It supports format 0/1, PPQ timing,
- * tempo changes, running status, note-on/off and sustain CC64.
+ * tempo changes, running status, note-on/off, sustain and channel-mode controls.
  * SMPTE division and exotic system-exclusive playback are intentionally out
  * of scope for the first Android companion build.
  */
@@ -113,8 +113,11 @@ object MidiParser {
                                 tick, trackIndex, order++, if (second == 0) 0 else 1,
                                 channel, first, second
                             )
-                            0xB0 -> if (first == 64) {
-                                raw += RawEvent(tick, trackIndex, order++, 2, channel, first, second)
+                            0xB0 -> when (first) {
+                                64 -> raw += RawEvent(tick, trackIndex, order++, 2, channel, first, second)
+                                120 -> raw += RawEvent(tick, trackIndex, order++, 4, channel, first, second)
+                                123 -> raw += RawEvent(tick, trackIndex, order++, 5, channel, first, second)
+                                121 -> raw += RawEvent(tick, trackIndex, order++, 6, channel, first, second)
                             }
                         }
                     }
@@ -176,6 +179,35 @@ object MidiParser {
                         sustainDown -= event.channel
                         sustained.remove(event.channel)?.forEach { finish(it, now) }
                     }
+                }
+                4 -> {
+                    // All Sound Off bypasses sustain and closes every voice now.
+                    val channelKeys = active.keys.filter { it.first == event.channel }
+                    channelKeys.forEach { key ->
+                        active.remove(key)?.forEach { finish(it, now) }
+                    }
+                    sustained.remove(event.channel)?.forEach { finish(it, now) }
+                }
+                5 -> {
+                    // All Notes Off behaves like individual note-off events:
+                    // held sustain continues to extend the voices.
+                    val channelKeys = active.keys.filter { it.first == event.channel }
+                    channelKeys.forEach { key ->
+                        val queue = active.remove(key) ?: return@forEach
+                        while (queue.isNotEmpty()) {
+                            val note = queue.removeFirst()
+                            if (event.channel in sustainDown) {
+                                sustained.getOrPut(event.channel) { mutableListOf() }.add(note)
+                            } else {
+                                finish(note, now)
+                            }
+                        }
+                    }
+                }
+                6 -> {
+                    // Reset All Controllers resets sustain and closes sustained voices.
+                    sustainDown -= event.channel
+                    sustained.remove(event.channel)?.forEach { finish(it, now) }
                 }
             }
         }
