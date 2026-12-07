@@ -54,6 +54,33 @@ def test_close_gate_defers_widget_close_until_all_workers_finish():
     application.processEvents()
 
 
+def test_main_window_shutdown_inventory_includes_converter_thread():
+    from types import SimpleNamespace
+
+    from AstraKeys import BotGUI
+
+    application = _app()
+    owner = QtWidgets.QWidget()
+    converter_thread = _ShortWorkerThread()
+    converter_thread.start()
+    host = SimpleNamespace(
+        _shared_catalog_thread=None,
+        playlist_controller=None,
+        _release_lookup_thread=None,
+        _update_download_thread=None,
+        _converter_dialog=SimpleNamespace(_thread=converter_thread),
+    )
+
+    threads = BotGUI._application_background_threads(host)
+
+    assert converter_thread in threads
+    converter_thread.quit()
+    assert converter_thread.wait(1000)
+    owner.close()
+    owner.deleteLater()
+    application.processEvents()
+
+
 def test_close_gate_does_not_intercept_when_no_worker_is_running():
     _app()
     owner = QtWidgets.QWidget()
