@@ -103,13 +103,13 @@ import kotlinx.coroutines.withContext
 import java.util.Locale
 import kotlin.math.roundToInt
 
-private val Night = Color(0xFF0B0D18)
-private val Panel = Color(0xFF171B2D)
-private val PanelRaised = Color(0xFF202641)
-private val Violet = Color(0xFF9A8CFF)
-private val Cyan = Color(0xFF75D7E8)
-private val Muted = Color(0xFF9BA4BC)
-private val SoftWhite = Color(0xFFF4F3FF)
+private val Night = Color(0xFF0B1118)
+private val Panel = Color(0xFF131E29)
+private val PanelRaised = Color(0xFF1B2936)
+private val Accent = Color(0xFFD9B66F)
+private val Teal = Color(0xFF78B8AE)
+private val Muted = Color(0xFFA2AFBA)
+private val SoftWhite = Color(0xFFF0F4F6)
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: android.os.Bundle?) {
@@ -443,8 +443,8 @@ private fun AstraKeysAndroidApp(vm: AndroidAppViewModel, onImport: () -> Unit) {
 
     MaterialTheme(
         colorScheme = darkColorScheme(
-            primary = Violet,
-            secondary = Cyan,
+            primary = Accent,
+            secondary = Teal,
             background = Night,
             surface = Panel,
             onBackground = SoftWhite,
@@ -457,7 +457,7 @@ private fun AstraKeysAndroidApp(vm: AndroidAppViewModel, onImport: () -> Unit) {
                     .fillMaxSize()
                     .background(
                         Brush.verticalGradient(
-                            listOf(Color(0xFF15192B), Night, Color(0xFF0A1020))
+                            listOf(Color(0xFF101923), Night, Color(0xFF080D14))
                         )
                     )
             ) {
@@ -486,7 +486,7 @@ private fun AstraKeysAndroidApp(vm: AndroidAppViewModel, onImport: () -> Unit) {
                     }
                 }
                 NavigationBar(
-                    containerColor = Color(0xFF111526),
+                    containerColor = Color(0xFF101923),
                     windowInsets = WindowInsets.navigationBars
                 ) {
                     NavigationBarItem(
@@ -495,9 +495,9 @@ private fun AstraKeysAndroidApp(vm: AndroidAppViewModel, onImport: () -> Unit) {
                         icon = { Icon(Icons.Filled.LibraryMusic, null) },
                         label = { Text("Плеер") },
                         colors = androidx.compose.material3.NavigationBarItemDefaults.colors(
-                            selectedIconColor = Cyan,
+                            selectedIconColor = Teal,
                             selectedTextColor = SoftWhite,
-                            indicatorColor = Violet.copy(alpha = 0.18f),
+                            indicatorColor = Accent.copy(alpha = 0.18f),
                             unselectedIconColor = Muted,
                             unselectedTextColor = Muted
                         )
@@ -508,9 +508,9 @@ private fun AstraKeysAndroidApp(vm: AndroidAppViewModel, onImport: () -> Unit) {
                         icon = { Icon(Icons.Filled.Tune, null) },
                         label = { Text("Клавиши") },
                         colors = androidx.compose.material3.NavigationBarItemDefaults.colors(
-                            selectedIconColor = Cyan,
+                            selectedIconColor = Teal,
                             selectedTextColor = SoftWhite,
-                            indicatorColor = Violet.copy(alpha = 0.18f),
+                            indicatorColor = Accent.copy(alpha = 0.18f),
                             unselectedIconColor = Muted,
                             unselectedTextColor = Muted
                         )
@@ -521,9 +521,9 @@ private fun AstraKeysAndroidApp(vm: AndroidAppViewModel, onImport: () -> Unit) {
                         icon = { Icon(Icons.Filled.Settings, null) },
                         label = { Text("Настройки") },
                         colors = androidx.compose.material3.NavigationBarItemDefaults.colors(
-                            selectedIconColor = Cyan,
+                            selectedIconColor = Teal,
                             selectedTextColor = SoftWhite,
-                            indicatorColor = Violet.copy(alpha = 0.18f),
+                            indicatorColor = Accent.copy(alpha = 0.18f),
                             unselectedIconColor = Muted,
                             unselectedTextColor = Muted
                         )
@@ -546,7 +546,7 @@ private fun Header() {
             modifier = Modifier
                 .size(42.dp)
                 .clip(RoundedCornerShape(14.dp))
-                .background(Brush.linearGradient(listOf(Violet, Color(0xFF5C7BEF)))),
+                .background(Brush.linearGradient(listOf(Accent, Color(0xFFB28C49)))),
             contentAlignment = Alignment.Center
         ) {
             Icon(Icons.Filled.MusicNote, null, tint = Color.White, modifier = Modifier.size(25.dp))
@@ -560,10 +560,10 @@ private fun Header() {
         Box(
             modifier = Modifier
                 .clip(CircleShape)
-                .background(Color(0xFF243148))
+                .background(Color(0xFF1C3037))
                 .padding(horizontal = 11.dp, vertical = 7.dp)
         ) {
-            Text("BETA", color = Cyan, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp)
+            Text("BETA", color = Teal, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp)
         }
     }
 }
@@ -583,13 +583,13 @@ private fun PlayerScreen(vm: AndroidAppViewModel, onImport: () -> Unit) {
             modifier = Modifier
                 .fillMaxWidth()
                 .animateContentSize(animationSpec = tween(180))
-                .border(1.dp, Violet.copy(alpha = 0.22f), RoundedCornerShape(26.dp)),
+                .border(1.dp, Accent.copy(alpha = 0.22f), RoundedCornerShape(26.dp)),
             colors = CardDefaults.cardColors(containerColor = Panel)
         ) {
             Column(modifier = Modifier.padding(20.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("СЕЙЧАС ИГРАЕТ", color = Cyan, fontSize = 10.sp, letterSpacing = 1.6.sp, fontWeight = FontWeight.Bold)
+                        Text("СЕЙЧАС ИГРАЕТ", color = Teal, fontSize = 10.sp, letterSpacing = 1.6.sp, fontWeight = FontWeight.Bold)
                         Spacer(Modifier.height(6.dp))
                         Text(
                             vm.selectedTrack?.title ?: "Твой плейлист пуст",
@@ -610,7 +610,7 @@ private fun PlayerScreen(vm: AndroidAppViewModel, onImport: () -> Unit) {
                         modifier = Modifier
                             .size(54.dp)
                             .clip(RoundedCornerShape(18.dp))
-                            .background(Brush.linearGradient(listOf(Color(0xFF6D69D8), Color(0xFF378BAA)))),
+                            .background(Brush.linearGradient(listOf(Color(0xFFD9B66F), Color(0xFF78B8AE)))),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(Icons.Filled.MusicNote, null, tint = Color.White, modifier = Modifier.size(28.dp))
@@ -622,7 +622,7 @@ private fun PlayerScreen(vm: AndroidAppViewModel, onImport: () -> Unit) {
                         onClick = { if (vm.isPlaying) vm.stopPlayback() else vm.startPlayback(context) },
                         modifier = Modifier.weight(1f).height(50.dp),
                         shape = RoundedCornerShape(16.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = Violet, contentColor = Color.White)
+                        colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Color.White)
                     ) {
                         Icon(if (vm.isPlaying) Icons.Filled.Stop else Icons.Filled.PlayArrow, null)
                         Spacer(Modifier.width(7.dp))
@@ -656,19 +656,19 @@ private fun PlayerScreen(vm: AndroidAppViewModel, onImport: () -> Unit) {
                     )
                 }
                 if (!vm.pedalMode) {
-                    Divider(color = Color(0xFF2C344B))
+                    Divider(color = Color(0xFF2A3A48))
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("Скорость", color = SoftWhite, fontWeight = FontWeight.Medium)
                         Spacer(Modifier.weight(1f))
-                        Text(String.format(Locale.US, "%.2fx", vm.speed), color = Cyan, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                        Text(String.format(Locale.US, "%.2fx", vm.speed), color = Teal, fontSize = 20.sp, fontWeight = FontWeight.Bold)
                     }
                     Slider(
                         value = vm.speed,
                         onValueChange = { vm.setSpeed(context, it) },
                         valueRange = 0.1f..5f,
                         colors = androidx.compose.material3.SliderDefaults.colors(
-                            thumbColor = Cyan,
-                            activeTrackColor = Violet,
+                            thumbColor = Teal,
+                            activeTrackColor = Accent,
                             inactiveTrackColor = PanelRaised
                         )
                     )
@@ -688,7 +688,7 @@ private fun PlayerScreen(vm: AndroidAppViewModel, onImport: () -> Unit) {
                         modifier = Modifier.fillMaxWidth().height(46.dp),
                         shape = RoundedCornerShape(14.dp),
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = if (vm.pedalPressed) Color(0xFF327C88) else PanelRaised
+                            containerColor = if (vm.pedalPressed) Color(0xFF397E77) else PanelRaised
                         )
                     ) {
                         Text(if (vm.pedalPressed) "Педаль нажата" else "Педаль", color = Color.White, fontWeight = FontWeight.Bold)
@@ -711,7 +711,7 @@ private fun PlayerScreen(vm: AndroidAppViewModel, onImport: () -> Unit) {
 
         if (vm.isImporting) {
             Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(16.dp)) {
-                Text(vm.importStatus, color = Cyan, modifier = Modifier.padding(14.dp), fontSize = 13.sp)
+                Text(vm.importStatus, color = Teal, modifier = Modifier.padding(14.dp), fontSize = 13.sp)
             }
         } else if (vm.importStatus.isNotBlank()) {
             Text(vm.importStatus, color = Muted, fontSize = 11.sp)
@@ -719,7 +719,7 @@ private fun PlayerScreen(vm: AndroidAppViewModel, onImport: () -> Unit) {
 
         if (vm.playlist.isEmpty()) {
             Card(
-                colors = CardDefaults.cardColors(containerColor = Color(0xFF141A2A)),
+                colors = CardDefaults.cardColors(containerColor = Color(0xFF101923)),
                 shape = RoundedCornerShape(20.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
@@ -727,7 +727,7 @@ private fun PlayerScreen(vm: AndroidAppViewModel, onImport: () -> Unit) {
                     Modifier.fillMaxWidth().padding(24.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    Icon(Icons.Filled.LibraryMusic, null, tint = Violet, modifier = Modifier.size(34.dp))
+                    Icon(Icons.Filled.LibraryMusic, null, tint = Accent, modifier = Modifier.size(34.dp))
                     Spacer(Modifier.height(10.dp))
                     Text("Здесь появятся твои песни", color = SoftWhite, fontWeight = FontWeight.SemiBold)
                     Text("Добавь .mid, .midi, .mp3 или .wav — импорт начнётся автоматически.", color = Muted, fontSize = 12.sp)
@@ -757,12 +757,12 @@ private fun PlaylistRow(
     onDelete: () -> Unit
 ) {
     val rowBackground by animateColorAsState(
-        targetValue = if (selected) Color(0xFF292746) else Panel,
+        targetValue = if (selected) Color(0xFF1D2936) else Panel,
         animationSpec = tween(180),
         label = "playlist-row-background"
     )
     val rowBorder by animateColorAsState(
-        targetValue = if (selected) Violet.copy(alpha = 0.68f) else Color.Transparent,
+        targetValue = if (selected) Accent.copy(alpha = 0.68f) else Color.Transparent,
         animationSpec = tween(180),
         label = "playlist-row-border"
     )
@@ -781,7 +781,7 @@ private fun PlaylistRow(
             Modifier.size(38.dp).clip(RoundedCornerShape(12.dp)).background(PanelRaised),
             contentAlignment = Alignment.Center
         ) {
-            Icon(Icons.Filled.MusicNote, null, tint = if (selected) Cyan else Muted)
+            Icon(Icons.Filled.MusicNote, null, tint = if (selected) Teal else Muted)
         }
         Spacer(Modifier.width(11.dp))
         Column(Modifier.weight(1f)) {
@@ -815,13 +815,13 @@ private fun LayoutScreen(vm: AndroidAppViewModel) {
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
-                Text("Выбрана клавиша: ${pitchName(vm.selectedPitch)}", color = Cyan, fontWeight = FontWeight.Bold)
+                Text("Выбрана клавиша: ${pitchName(vm.selectedPitch)}", color = Teal, fontWeight = FontWeight.Bold)
                 Slider(
                     value = vm.selectedPitch.toFloat(),
                     onValueChange = { vm.selectPitch(it.roundToInt()) },
                     valueRange = 36f..96f,
                     steps = 59,
-                    colors = androidx.compose.material3.SliderDefaults.colors(thumbColor = Cyan, activeTrackColor = Violet)
+                    colors = androidx.compose.material3.SliderDefaults.colors(thumbColor = Teal, activeTrackColor = Accent)
                 )
                 val point = vm.layout.positions[vm.selectedPitch] ?: KeyPosition(0.5f, 0.8f)
                 Text("Калибровка внутри редактора", color = SoftWhite, fontWeight = FontWeight.SemiBold)
@@ -831,7 +831,7 @@ private fun LayoutScreen(vm: AndroidAppViewModel) {
                     onClick = { vm.startAreaMapping(context) },
                     modifier = Modifier.fillMaxWidth().height(48.dp),
                     shape = RoundedCornerShape(15.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = Violet)
+                    colors = ButtonDefaults.buttonColors(containerColor = Accent)
                 ) {
                     Text("Выделить область пианино", color = Color.White, fontWeight = FontWeight.Bold)
                 }
@@ -867,8 +867,8 @@ private fun PositionBoard(point: KeyPosition, onMove: (KeyPosition) -> Unit) {
     BoxWithConstraints(
         modifier = Modifier.fillMaxWidth().height(190.dp)
             .clip(RoundedCornerShape(16.dp))
-            .background(Color(0xFF101629))
-            .border(1.dp, Color(0xFF37405D), RoundedCornerShape(16.dp))
+            .background(Color(0xFF0E1822))
+            .border(1.dp, Color(0xFF2A3A48), RoundedCornerShape(16.dp))
     ) {
         val widthPx = constraints.maxWidth.toFloat().coerceAtLeast(1f)
         val heightPx = constraints.maxHeight.toFloat().coerceAtLeast(1f)
@@ -888,12 +888,12 @@ private fun PositionBoard(point: KeyPosition, onMove: (KeyPosition) -> Unit) {
             val verticalLines = 12
             for (i in 0..verticalLines) {
                 val x = size.width * i / verticalLines
-                drawLine(Color(0xFF29314A), Offset(x, 0f), Offset(x, size.height), 1.dp.toPx())
+                drawLine(Color(0xFF263846), Offset(x, 0f), Offset(x, size.height), 1.dp.toPx())
             }
-            drawLine(Color(0xFF29314A), Offset(0f, size.height * 0.5f), Offset(size.width, size.height * 0.5f), 1.dp.toPx())
+            drawLine(Color(0xFF263846), Offset(0f, size.height * 0.5f), Offset(size.width, size.height * 0.5f), 1.dp.toPx())
             val center = Offset(point.x * widthPx, point.y * heightPx)
-            drawCircle(Violet.copy(alpha = 0.22f), radius = 23.dp.toPx(), center = center)
-            drawCircle(Cyan, radius = 8.dp.toPx(), center = center)
+            drawCircle(Accent.copy(alpha = 0.22f), radius = 23.dp.toPx(), center = center)
+            drawCircle(Teal, radius = 8.dp.toPx(), center = center)
             drawCircle(Color.White, radius = 3.dp.toPx(), center = center)
         }
         Text("Перетащи точку", color = Muted, fontSize = 10.sp, modifier = Modifier.align(Alignment.TopStart).padding(10.dp))
@@ -921,7 +921,7 @@ private fun SettingsScreen(vm: AndroidAppViewModel) {
                 )
                 Text(
                     if (serviceConnected) "Служба AstraKeys подключена" else "Служба AstraKeys пока не подключена",
-                    color = if (serviceConnected) Cyan else Muted,
+                    color = if (serviceConnected) Teal else Muted,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.SemiBold
                 )
@@ -929,7 +929,7 @@ private fun SettingsScreen(vm: AndroidAppViewModel) {
                     onClick = { showAccessibilityDisclosure = true },
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(14.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = Violet)
+                    colors = ButtonDefaults.buttonColors(containerColor = Accent)
                 ) {
                     Text("Настроить управление", color = Color.White)
                 }
@@ -967,14 +967,14 @@ private fun SettingsScreen(vm: AndroidAppViewModel) {
             Column(Modifier.padding(17.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Импорт и распознавание", color = SoftWhite, fontWeight = FontWeight.Bold)
                 Text("MIDI/KAR разбираются локально с сохранением темпа, длительностей и CC64. MP3/WAV автоматически декодируются на устройстве и анализируются офлайн. Для аудио это предварительный спектральный результат, не студийная транскрипция.", color = Muted, fontSize = 12.sp)
-                Text("Файлы не отправляются на сервер.", color = Cyan, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                Text("Файлы не отправляются на сервер.", color = Teal, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
             }
         }
         Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(22.dp)) {
             Column(Modifier.padding(17.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("AstraKeys Mobile", color = SoftWhite, fontWeight = FontWeight.Bold)
                 Text("Android prototype · 0.1.0", color = Muted, fontSize = 12.sp)
-                Text("Бесплатно. Без аккаунта, подписки и платного API.", color = Cyan, fontSize = 12.sp)
+                Text("Бесплатно. Без аккаунта, подписки и платного API.", color = Teal, fontSize = 12.sp)
             }
         }
     }
