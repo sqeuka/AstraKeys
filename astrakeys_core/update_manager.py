@@ -16,7 +16,35 @@ SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 FLAVORS = ("full", "lite")
 MAX_UPDATE_ASSET_BYTES = 512 * 1024 * 1024
 MAX_ATOM_RELEASES = 20
+RELEASE_CATALOG_BUDGET_SECONDS = 45.0
 ATOM_NAMESPACE = {"atom": "http://www.w3.org/2005/Atom"}
+
+
+def _request_timeouts(
+    timeout: tuple[float, float] | float,
+    deadline: float,
+) -> tuple[float, float]:
+    """Clamp each HTTP connect/read phase to the remaining catalogue budget."""
+    if isinstance(timeout, tuple):
+        if len(timeout) != 2:
+            raise ValueError("HTTP timeout must contain connect and read values.")
+        connect_timeout, read_timeout = (float(value) for value in timeout)
+    else:
+        connect_timeout = read_timeout = float(timeout)
+    if (
+        connect_timeout <= 0
+        or read_timeout <= 0
+    ):
+        raise ValueError("HTTP timeout values must be positive.")
+
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise requests.Timeout("The release catalogue time budget has expired.")
+    phase_budget = remaining / 2.0
+    return (
+        min(connect_timeout, phase_budget),
+        min(read_timeout, phase_budget),
+    )
 
 
 def version_tuple(version: str) -> tuple[int, int, int]:
@@ -256,13 +284,15 @@ def parse_release_atom_feed(
 def _fetch_atom_release_catalog(
     owner: str,
     repo: str,
-    timeout: tuple[float, float],
+    timeout: tuple[float, float] | float,
+    *,
+    deadline: float,
 ) -> list[dict[str, Any]]:
     """Read public release tags from Atom, then verify executable checksums."""
     base_url = f"https://github.com/{owner}/{repo}"
     atom_response = requests.get(
         f"{base_url}/releases.atom",
-        timeout=timeout,
+        timeout=_request_timeouts(timeout, deadline),
         headers={
             "Accept": "application/atom+xml, application/xml;q=0.9",
             "User-Agent": "AstraKeys-updater",
@@ -275,16 +305,20 @@ def _fetch_atom_release_catalog(
     verified_releases: list[dict[str, Any]] = []
 
     for release in atom_releases[:MAX_ATOM_RELEASES]:
+        if time.monotonic() >= deadline:
+            break
         tag = release["tag_name"]
         assets: list[dict[str, Any]] = []
         for flavor in FLAVORS:
+            if time.monotonic() >= deadline:
+                break
             names = asset_names(flavor)
             executable_url = f"{base_url}/releases/download/{tag}/{names['executable']}"
             checksum_url = f"{base_url}/releases/download/{tag}/{names['checksum']}"
             try:
                 checksum_response = requests.get(
                     checksum_url,
-                    timeout=timeout,
+                    timeout=_request_timeouts(timeout, deadline),
                     headers={"User-Agent": "AstraKeys-updater"},
                 )
                 checksum_response.raise_for_status()
@@ -342,9 +376,10 @@ _RELEASE_CATALOG_CACHE: dict[
 def fetch_release_catalog(
     owner: str = "sqeuka",
     repo: str = "AstraKeys",
-    timeout: tuple[float, float] = (5.0, 15.0),
+    timeout: tuple[float, float] | float = (5.0, 15.0),
     *,
     force_refresh: bool = False,
+    total_timeout: float = RELEASE_CATALOG_BUDGET_SECONDS,
 ) -> list[dict[str, Any]]:
     """Fetch updates without normally querying the rate-limited GitHub REST API.
 
@@ -352,6 +387,14 @@ def fetch_release_catalog(
     REST API request quota. Each offered EXE is paired with its published
     SHA-256 sidecar. A short in-memory cache avoids repeated catalogue loads.
     """
+    try:
+        budget = float(total_timeout)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError("The release catalogue budget must be positive and finite.") from exc
+    if not (budget > 0 and budget < float("inf")):
+        raise ValueError("The release catalogue budget must be positive and finite.")
+    deadline = time.monotonic() + budget
+
     cache_key = (str(owner), str(repo))
     now = time.monotonic()
     cached = _RELEASE_CATALOG_CACHE.get(cache_key)
@@ -364,7 +407,12 @@ def fetch_release_catalog(
 
     atom_error: Exception | None = None
     try:
-        catalog = _fetch_atom_release_catalog(owner, repo, timeout)
+        catalog = _fetch_atom_release_catalog(
+            owner,
+            repo,
+            timeout,
+            deadline=deadline,
+        )
         _RELEASE_CATALOG_CACHE[cache_key] = (time.monotonic(), catalog)
         return _copy_release_catalog(catalog)
     except Exception as exc:  # noqa: BLE001 - attempt the REST fallback below
@@ -373,9 +421,10 @@ def fetch_release_catalog(
     # Last-resort compatibility path for networks that block the Atom feed.
     api_url = f"https://api.github.com/repos/{owner}/{repo}/releases?per_page=20"
     try:
+        response_timeout = _request_timeouts(timeout, deadline)
         response = requests.get(
             api_url,
-            timeout=timeout,
+            timeout=response_timeout,
             headers={
                 "Accept": "application/vnd.github+json",
                 "User-Agent": "AstraKeys-updater",
