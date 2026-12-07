@@ -10,6 +10,7 @@ class FakeKernel32:
         self.created = []
         self.waits = []
         self.closed = []
+        self.close_failures = 0
 
     def CreateWaitableTimerExW(self, name, timer_name, flags, access):
         self.created.append((name, timer_name, flags, access))
@@ -27,6 +28,9 @@ class FakeKernel32:
         return 0
 
     def CloseHandle(self, handle):
+        if self.close_failures:
+            self.close_failures -= 1
+            return False
         self.closed.append(handle)
         return True
 
@@ -87,6 +91,25 @@ def test_windows_waiter_falls_back_to_standard_waitable_timer():
     assert api.standard_created == [(None, False, None)]
     assert api.waits[0][0] == 456
     assert api.closed == [456]
+
+
+def test_close_can_retry_after_windows_rejects_the_first_handle_close():
+    api = FakeKernel32()
+    api.close_failures = 1
+    waiter = PrecisionWaiter(platform_name="Windows", kernel32=api)
+
+    try:
+        waiter.close()
+    except OSError:
+        pass
+    else:
+        raise AssertionError("failed CloseHandle must be reported")
+
+    assert waiter.waitable_timer_available
+    waiter.close()
+
+    assert waiter.waitable_timer_available is False
+    assert api.closed == [123]
 
 
 def test_wait_until_uses_short_slices_and_reaches_deadline(monkeypatch):
