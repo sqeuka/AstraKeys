@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import pytest
 import requests
+import threading
+import pytest
 
 from astrakeys_core.update_manager import (
     asset_names,
@@ -257,6 +259,37 @@ def test_release_catalog_rejects_invalid_total_budgets(budget):
 
     with pytest.raises(ValueError, match="budget"):
         update_manager.fetch_release_catalog(total_timeout=budget)
+
+
+def test_release_catalog_stops_before_rest_fallback_when_cancelled(monkeypatch):
+    from astrakeys_core import update_manager
+
+    cancel_event = threading.Event()
+    calls = []
+
+    def cancelled_atom(_owner, _repo, _timeout, *, deadline, cancel_event=None):
+        assert cancel_event is not None
+        cancel_event.set()
+        raise RuntimeError("__cancelled__")
+
+    monkeypatch.setattr(
+        update_manager,
+        "_fetch_atom_release_catalog",
+        cancelled_atom,
+    )
+    monkeypatch.setattr(
+        update_manager.requests,
+        "get",
+        lambda *args, **kwargs: calls.append(args) or None,
+    )
+
+    with pytest.raises(RuntimeError, match="__cancelled__"):
+        update_manager.fetch_release_catalog(
+            force_refresh=True,
+            cancel_event=cancel_event,
+        )
+
+    assert calls == []
 
 
 def test_fetch_release_catalog_caches_the_verified_atom_result(monkeypatch):
