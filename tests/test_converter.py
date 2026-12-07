@@ -584,3 +584,29 @@ def test_timed_note_parser_decodes_grid_indices_and_legacy_milliseconds():
     assert grid_events[1]["time"] == pytest.approx(0.25)
     assert ms_events[0]["time"] == pytest.approx(0.125)
     assert ms_events[1]["time"] == pytest.approx(0.25)
+
+def test_converter_dialog_checks_qthread_running_state_not_reference_presence():
+    from types import SimpleNamespace
+
+    from astrakeys_converter import ConverterDialog
+
+    stopped = SimpleNamespace(isRunning=lambda: False)
+    running = SimpleNamespace(isRunning=lambda: True)
+    deleted = SimpleNamespace(
+        isRunning=lambda: (_ for _ in ()).throw(RuntimeError("deleted"))
+    )
+
+    assert ConverterDialog._conversion_thread_is_running(
+        SimpleNamespace(_thread=None)
+    ) is False
+    assert ConverterDialog._conversion_thread_is_running(
+        SimpleNamespace(_thread=stopped)
+    ) is False
+    assert ConverterDialog._conversion_thread_is_running(
+        SimpleNamespace(_thread=running)
+    ) is True
+    assert ConverterDialog._conversion_thread_is_running(
+        SimpleNamespace(_thread=deleted)
+    ) is False
+
+
