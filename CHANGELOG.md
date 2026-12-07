@@ -1,7 +1,8 @@
 # Changelog
 
 
-## Unreleased
+
+## 1.5.5
 
 - Normalize bulk-import deduplication across letter case and whitespace; display result summaries and file errors with real line breaks.
 - Harden user palette registration: reject malformed color values and prevent custom themes from overwriting built-in palettes.
@@ -22,6 +23,7 @@
 - Localize bulk-import results and file-error summaries in Russian and English.
 - Extract the palette catalog and stylesheet engine into a Qt-independent module, validate custom theme registration and color handling, and consolidate duplicate menu styles.
 
+- Include the native Android companion as one APK alongside the Windows Full and Lite builds in this release.
 ## 1.5.4
 
 - Include the native Android companion as one APK alongside the Windows Full and Lite builds in this release.

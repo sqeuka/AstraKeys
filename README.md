@@ -30,7 +30,7 @@
 
 <sub>
 <!-- ASTRAKEYS:VERSION:START -->
-<img src="https://img.shields.io/badge/version-v1.5.4-d4af37?style=flat-square&labelColor=0a0a0a" alt="Version v1.5.4">
+<img src="https://img.shields.io/badge/version-v1.5.5-d4af37?style=flat-square&labelColor=0a0a0a" alt="Version v1.5.5">
 <!-- ASTRAKEYS:VERSION:END -->
 <img src="https://img.shields.io/badge/Windows_10/11-0078D6?style=flat-square&logo=windows11&logoColor=white&labelColor=0a0a0a" alt="Windows 10/11">
 <img src="https://img.shields.io/badge/Python_3.10+-3776AB?style=flat-square&logo=python&logoColor=white&labelColor=0a0a0a" alt="Python 3.10+">
@@ -72,9 +72,9 @@
 ## 🆕 What's new
 
 <!-- ASTRAKEYS:CHANGELOG:START -->
-<p><strong>Current version: <code>v1.5.4</code></strong> · <a href="CHANGELOG.md">Full changelog</a></p>
+<p><strong>Current version: <code>v1.5.5</code></strong> · <a href="CHANGELOG.md">Full changelog</a></p>
 
-### 🚧 Unreleased
+### v1.5.5
 
 - Normalize bulk-import deduplication across letter case and whitespace; display result summaries and file errors with real line breaks.
 - Harden user palette registration: reject malformed color values and prevent custom themes from overwriting built-in palettes.
@@ -94,8 +94,6 @@
 - Simplify the title bar with palette and overflow menus, combine player metadata into one compact status strip, and replace blinking recording animation with a stable recording indicator.
 - Localize bulk-import results and file-error summaries in Russian and English.
 - Extract the palette catalog and stylesheet engine into a Qt-independent module, validate custom theme registration and color handling, and consolidate duplicate menu styles.
-
-### v1.5.4
 
 - Include the native Android companion as one APK alongside the Windows Full and Lite builds in this release.
 <!-- ASTRAKEYS:CHANGELOG:END -->
