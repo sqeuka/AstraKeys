@@ -630,6 +630,7 @@ class RobloxPianoBot(QtCore.QObject):
         self.game_mistakes_enabled = False
         self.game_mistake_percent = 0
         self._mistake_key_map = {}
+        self._mistake_key_press_counts = {}
         self._mistake_key_ref_counts = {}
         self._mistake_stale_releases = {}
         self._mistake_lock = threading.RLock()
@@ -979,14 +980,27 @@ class RobloxPianoBot(QtCore.QObject):
             return
 
         with self._mistake_lock:
-            if key in self._mistake_key_map:
+            targets = self._mistake_key_map.get(key)
+            if targets is not None:
+                # The same source key may be pressed again before its previous
+                # key-up (e.g. overlapping MIDI voices). Keep a per-source
+                # reference count and balance every matching output reference.
+                self._mistake_key_press_counts[key] = (
+                    self._mistake_key_press_counts.get(key, 1) + 1
+                )
+                for target in targets:
+                    self._mistake_key_ref_counts[target] = (
+                        self._mistake_key_ref_counts.get(target, 0) + 1
+                    )
                 return
+
             targets = choose_keyboard_mistake_keys(
                 key,
                 self.game_mistake_percent,
                 enabled=self.game_mistakes_enabled,
             )
             self._mistake_key_map[key] = targets
+            self._mistake_key_press_counts[key] = 1
             for target in targets:
                 references = self._mistake_key_ref_counts.get(target, 0)
                 self._mistake_key_ref_counts[target] = references + 1
@@ -1284,14 +1298,24 @@ class RobloxPianoBot(QtCore.QObject):
                 else:
                     self._mistake_stale_releases[key] = stale_releases - 1
                 return
-            targets = self._mistake_key_map.pop(key, (key,))
+            targets = self._mistake_key_map.get(key)
+            if targets is None:
+                return
+
+            source_references = self._mistake_key_press_counts.get(key, 1)
+            if source_references > 1:
+                self._mistake_key_press_counts[key] = source_references - 1
+            else:
+                self._mistake_key_map.pop(key, None)
+                self._mistake_key_press_counts.pop(key, None)
+
             for target in targets:
                 references = self._mistake_key_ref_counts.get(target, 0)
                 if references > 1:
                     self._mistake_key_ref_counts[target] = references - 1
-                    continue
-                self._mistake_key_ref_counts.pop(target, None)
-                self._release_key_direct(target)
+                elif references == 1:
+                    self._mistake_key_ref_counts.pop(target, None)
+                    self._release_key_direct(target)
 
     def _release_key_direct(self, key):
         """Release one actual key after the mistake router has resolved it."""
@@ -1344,6 +1368,7 @@ class RobloxPianoBot(QtCore.QObject):
                 pass
         with self._mistake_lock:
             self._mistake_key_map.clear()
+            self._mistake_key_press_counts.clear()
             self._mistake_key_ref_counts.clear()
             self._mistake_stale_releases.clear()
         with self.lock:
@@ -1474,10 +1499,12 @@ class RobloxPianoBot(QtCore.QObject):
         self._ctrl_active = False
         with self._mistake_lock:
             for source_key in self._mistake_key_map:
+                outstanding = self._mistake_key_press_counts.get(source_key, 1)
                 self._mistake_stale_releases[source_key] = (
-                    self._mistake_stale_releases.get(source_key, 0) + 1
+                    self._mistake_stale_releases.get(source_key, 0) + outstanding
                 )
             self._mistake_key_map.clear()
+            self._mistake_key_press_counts.clear()
             self._mistake_key_ref_counts.clear()
         with self.lock:
             for k in list(self.active_keys.keys()):
