@@ -168,7 +168,7 @@ def test_keyboard_router_events_reach_trainer_through_queued_qt_signal():
     _dispose(panel)
 
 
-def test_trainer_ignores_releases_inactive_input_and_input_during_autoplay():
+def test_trainer_stops_listening_when_autoplay_or_midi_starts():
     bot = FakeBot()
     panel = _panel(bot)
 
@@ -182,15 +182,40 @@ def test_trainer_ignores_releases_inactive_input_and_input_during_autoplay():
     bot.playing = True
     panel.handle_keyboard_event("q", "press", 1.2)
     assert panel._session.correct == 0
+    assert panel._active is False
+    assert panel.feedback_label.text() == "trainer.stop_playback_first"
 
     bot.playing = False
+    panel.toggle_training()
     bot.is_playback = True
     panel.handle_keyboard_event("q", "press", 1.3)
     assert panel._session.correct == 0
+    assert panel._active is False
+    assert panel.feedback_label.text() == "trainer.stop_playback_first"
 
     bot.is_playback = False
+    panel.toggle_training()
     panel.handle_keyboard_event("q", "press", 1.4)
     assert panel._session.correct == 1
+
+    _dispose(panel)
+
+
+def test_restart_training_stops_autoplay_before_reactivating():
+    bot = FakeBot()
+    panel = _panel(bot)
+    panel.toggle_training()
+    panel.handle_keyboard_event("q", "press", 1.0)
+    panel.stop_training()
+
+    bot.playing = True
+    panel.restart_training()
+
+    assert bot.stop_transport_calls == 1
+    assert bot.playing is False
+    assert panel._active is True
+    assert panel._session.index == 0
+    assert panel.feedback_label.text() == "trainer.listening"
 
     _dispose(panel)
 
