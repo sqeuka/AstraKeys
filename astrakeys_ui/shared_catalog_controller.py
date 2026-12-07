@@ -129,6 +129,9 @@ class SharedCatalogController(QtCore.QObject):
     @QtCore.pyqtSlot(object, object)
     def _on_online_catalog_loaded(self, songs, error):
         host = self.host
+        if str(error) == "__cancelled__":
+            host.refresh_shared_btn.setEnabled(True)
+            return
         if not error:
             host.online_shared_catalog = [
                 (str(name).strip() or "Song", host.bot.sanitize_song(content))
