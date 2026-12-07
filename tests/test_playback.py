@@ -356,6 +356,8 @@ def test_shared_timeline_returns_empty_for_out_of_range_start_or_empty_events():
         ([{"time": float("nan"), "key": "q", "action": "press"}], {}),
         ([{"time": -0.1, "key": "q", "action": "press"}], {}),
         ([{"time": 0.0, "key": "", "action": "press"}], {}),
+        ([{"time": 0.0, "key": "q r", "action": "press"}], {}),
+        ([{"time": 0.0, "key": "💥", "action": "press"}], {}),
         ([{"time": 0.0, "key": "q", "action": "note_on"}], {}),
         ([{"time": 0.0, "key": "q", "action": "press"}], {"speed": 0}),
         ([{"time": 0.0, "key": "q", "action": "press"}], {"limit_seconds": -1}),
