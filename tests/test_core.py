@@ -268,6 +268,27 @@ def test_audio_synthesizer_marks_finished_release_voices():
     assert removed == [60]
 
 
+def test_bot_notifies_gui_once_when_recording_capture_limit_is_reached():
+    import AstraKeys
+    from astrakeys_core.recording_session import RecordingSession
+
+    bot = AstraKeys.RobloxPianoBot.__new__(AstraKeys.RobloxPianoBot)
+    session = RecordingSession(clock=lambda: 1.0)
+    session.MAX_EVENTS = 1
+    bot.recording_session = session
+    bot.song_name = "Limited capture"
+    updates = []
+    bot.gui_update_callback = lambda: updates.append(True)
+
+    assert bot.start_recording() is None
+    assert bot._append_recording_event("q", "press") is True
+    assert bot._append_recording_event("q", "release") is False
+    assert bot.recording_limit_reached is True
+    assert bot._append_recording_event("w", "press") is False
+
+    assert len(updates) == 2  # Start and the first rejected edge only.
+
+
 def test_application_module_imports_without_starting_gui():
     import AstraKeys
 
