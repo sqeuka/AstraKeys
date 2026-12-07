@@ -3216,15 +3216,23 @@ class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
             getattr(self, "_release_lookup_thread", None),
             getattr(self, "_update_download_thread", None),
         )
-        return tuple(thread for thread in candidates if thread is not None)
+        return tuple(
+            thread
+            for thread in candidates
+            if isinstance(thread, QtCore.QThread)
+        )
+
+    @staticmethod
+    def _qt_thread_is_running(thread):
+        try:
+            return bool(thread.isRunning())
+        except RuntimeError:
+            # A QThread wrapper can be deleted by Qt between queued callbacks.
+            return False
 
     def closeEvent(self, event):
         threads = self._application_background_threads()
-        if any(
-            thread.isRunning()
-            for thread in threads
-            if isinstance(thread, QtCore.QThread)
-        ):
+        if any(self._qt_thread_is_running(thread) for thread in threads):
             # A paused download must be resumed before cancellation can be
             # observed. Other bounded workers finish naturally; the window
             # remains alive until their queued completion handlers are safe.
