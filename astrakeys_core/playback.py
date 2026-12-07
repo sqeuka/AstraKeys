@@ -8,6 +8,8 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from typing import TypeVar
 
+from .notes import is_valid_key
+
 T = TypeVar("T")
 
 
@@ -247,8 +249,13 @@ def build_timed_playback_schedule(
             raise ValueError("Playback event action must be 'press' or 'release'.")
 
         key = event.get("key")
-        if not isinstance(key, str) or not key.strip():
-            raise ValueError("Playback event key must be a non-empty string.")
+        if (
+            not isinstance(key, str)
+            or not key
+            or len(key) > 64
+            or not all(is_valid_key(char) for char in key)
+        ):
+            raise ValueError("Playback event key must be a valid piano key or chord.")
 
         if playback_limit and event_time / playback_speed > playback_limit:
             continue
