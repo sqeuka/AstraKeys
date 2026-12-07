@@ -94,6 +94,54 @@ def test_merge_bundled_songs_preserves_user_playlist_and_deduplicates():
     assert second_added == 0
 
 
+def test_zip_import_keeps_at_most_one_archive_open(tmp_path, monkeypatch):
+    archives = []
+    for index in range(3):
+        path = tmp_path / f"collection-{index}.zip"
+        with zipfile.ZipFile(path, "w") as bundle:
+            bundle.writestr(f"Song-{index}-A.txt", "q w e")
+            bundle.writestr(f"Song-{index}-B.txt", "a s d")
+        archives.append(path)
+
+    original_zip_file = zipfile.ZipFile
+    active_archives = set()
+    peak_open_archives = 0
+
+    class TrackedZipFile(original_zip_file):
+        def __init__(self, *args, **kwargs):
+            nonlocal peak_open_archives
+            super().__init__(*args, **kwargs)
+            active_archives.add(id(self))
+            peak_open_archives = max(peak_open_archives, len(active_archives))
+
+        def close(self):
+            active_archives.discard(id(self))
+            super().close()
+
+    monkeypatch.setattr(playlist_library.zipfile, "ZipFile", TrackedZipFile)
+
+    songs, errors = load_playlist_sources(archives)
+
+    assert len(songs) == 6
+    assert errors == []
+    assert peak_open_archives == 1
+    assert active_archives == set()
+
+
+def test_directory_discovery_stops_at_the_source_file_limit(tmp_path, monkeypatch):
+    folder = tmp_path / "large"
+    folder.mkdir()
+    for index in range(3):
+        (folder / f"{index}.txt").write_text("q w e", encoding="utf-8")
+
+    monkeypatch.setattr(playlist_library, "MAX_IMPORT_SONGS", 2)
+    songs, errors = load_playlist_sources([folder])
+
+    assert songs == []
+    assert len(errors) == 1
+    assert "больше 2 файлов" in errors[0]
+
+
 def test_zip_import_reports_corrupt_archive(tmp_path):
     archive = tmp_path / "broken.zip"
     archive.write_text("not a zip", encoding="utf-8")
