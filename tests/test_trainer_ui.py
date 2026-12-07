@@ -148,7 +148,7 @@ def test_keyboard_router_events_reach_trainer_through_queued_qt_signal():
     backend = _FakeKeyboardBackend()
     router = KeyboardInputRouter(
         backend=backend,
-        get_hotkeys=lambda: {},
+        get_hotkeys=dict,
         get_pedal_keys=lambda: (),
         on_hotkey=lambda _action: None,
         on_pedal_state=lambda _down: None,
