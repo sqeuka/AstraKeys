@@ -128,6 +128,7 @@ from astrakeys_platform.windows import WindowsKeyStateBackend, WindowsWindowBack
 from astrakeys_platform.windowing import create_window_backend
 from astrakeys_ui.hotkey_settings import HotkeySettingsDialog as _HotkeySettingsDialog
 from astrakeys_ui.play_history import PlayHistoryDialog as _PlayHistoryDialog
+from astrakeys_ui.custom_theme import CustomThemeDialog as _CustomThemeDialog
 from astrakeys_ui.pedal_settings import PedalSettingsDialog as _PedalSettingsDialog
 from astrakeys_ui.song_profile import SongProfileDialog as _SongProfileDialog
 from astrakeys_ui.song_notes_editor import SongNotesEditorDialog as _SongNotesEditorDialog
