@@ -3300,19 +3300,25 @@ def _run_packaged_self_test(report_path=None, *, include_gui=False):
         app = None
         gui = None
         runtime = None
+        gui_stage = "construct bot"
+        gui_error = None
         try:
             bot = RobloxPianoBot([])
+            gui_stage = "create Qt application"
             app = QtWidgets.QApplication([sys.argv[0], "--self-test-gui"])
             app.setStyle("Fusion")
             app.setFont(QtGui.QFont("Segoe UI", 9))
             apply_theme(app)
 
+            gui_stage = "construct main window"
             gui = BotGUI(bot)
             gui_checks["main_window_constructed"] = True
 
+            gui_stage = "start application runtime"
             runtime = bot.application_runtime
             app.aboutToQuit.connect(runtime.stop)
             runtime.start()
+            gui_stage = "show main window"
             gui.show()
             app.processEvents()
             gui_checks["main_window_visible"] = bool(
@@ -3321,11 +3327,17 @@ def _run_packaged_self_test(report_path=None, *, include_gui=False):
 
             # Exercise the real Qt event loop briefly. This also allows the
             # startup timers (fade-in, titlebar setup, draft restore) to run.
+            gui_stage = "run Qt event loop"
             QtCore.QTimer.singleShot(500, app.quit)
             exit_code = app.exec()
             gui_checks["gui_event_loop"] = exit_code == 0
-        except Exception:
-            logger.exception("Packaged GUI startup self-test failed")
+        except Exception as exc:
+            gui_error = {
+                "stage": gui_stage,
+                "type": type(exc).__name__,
+                "message": str(exc),
+            }
+            logger.exception("Packaged GUI startup self-test failed at %s", gui_stage)
         finally:
             if runtime is not None:
                 try:
@@ -3345,6 +3357,8 @@ def _run_packaged_self_test(report_path=None, *, include_gui=False):
 
         checks.update(gui_checks)
         report["gui_startup"] = all(gui_checks.values())
+        if gui_error is not None:
+            report["gui_error"] = gui_error
         report["ok"] = all(checks.values())
 
     if report_path:
