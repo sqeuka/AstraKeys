@@ -141,6 +141,38 @@ def test_file_store_rolls_back_json_midi_and_index_if_index_save_fails(tmp_path)
     assert entry == original_entry
 
 
+def test_file_store_removes_orphaned_files_when_index_save_returns_false(tmp_path):
+    store, index, directory = _make_store(tmp_path)
+    index.save = lambda: False
+
+    def export(_events, path):
+        with open(path, "wb") as output:
+            output.write(b"midi")
+        return True
+
+    assert store.save("Unindexed", _events(), midi_exporter=export) is None
+    assert index.entries == []
+    assert list(directory.iterdir()) == []
+
+
+def test_file_store_removes_orphaned_files_when_index_save_raises(tmp_path):
+    store, index, directory = _make_store(tmp_path)
+
+    def fail_save():
+        raise OSError("disk became read-only")
+
+    index.save = fail_save
+
+    def export(_events, path):
+        with open(path, "wb") as output:
+            output.write(b"midi")
+        return True
+
+    assert store.save("Unindexed", _events(), midi_exporter=export) is None
+    assert index.entries == []
+    assert list(directory.iterdir()) == []
+
+
 def test_file_store_rejects_unsafe_and_missing_recording_names(tmp_path):
     store, _index, _directory = _make_store(tmp_path)
 
