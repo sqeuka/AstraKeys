@@ -136,6 +136,26 @@ def test_trainer_stops_autoplay_before_accepting_practice_input():
     _dispose(panel)
 
 
+def test_trainer_reports_transport_stop_failure_without_starting():
+    bot = FakeBot()
+    bot.playing = True
+
+    def fail_to_stop():
+        bot.stop_transport_calls += 1
+        raise RuntimeError("device is busy")
+
+    bot.stop_transport = fail_to_stop
+    panel = _panel(bot)
+
+    panel.toggle_training()
+
+    assert panel._active is False
+    assert panel.start_btn.text() == "trainer.start"
+    assert panel.feedback_label.text() == "trainer.stop_playback_first"
+
+    _dispose(panel)
+
+
 def test_keyboard_router_events_reach_trainer_through_queued_qt_signal():
     panel = _panel()
     panel.toggle_training()
