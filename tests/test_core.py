@@ -225,6 +225,31 @@ def test_audio_synthesizer_returns_finite_stereo_samples():
     assert removed == []
 
 
+def test_audio_synthesizer_mutes_invalid_non_finite_volume():
+    import numpy as np
+
+    voices = {
+        69: {
+            "freq": 440.0,
+            "start_frame": 0,
+            "release_frame": None,
+            "velocity": 0.8,
+        }
+    }
+    block, removed = synthesize_audio_block(
+        voices,
+        current_frame=0,
+        frames=128,
+        sample_rate=44100,
+        volume=float("nan"),
+        np=np,
+    )
+
+    assert np.isfinite(block).all()
+    assert np.count_nonzero(block) == 0
+    assert removed == []
+
+
 def test_audio_synthesizer_marks_finished_release_voices():
     import numpy as np
 
