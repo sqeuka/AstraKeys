@@ -42,6 +42,7 @@ class ApplicationRuntime:
         self.join_timeout = timeout
         self._stop_event = Event()
         self._lock = Lock()
+        self._stop_lock = Lock()
         self._workers: dict[str, Thread] = {}
         self._started = False
         self._stopped = False
@@ -183,6 +184,11 @@ class ApplicationRuntime:
             stop_listener()
 
     def stop(self) -> None:
+        """Serialize shutdown so cleanup callbacks cannot race one another."""
+        with self._stop_lock:
+            self._stop_locked()
+
+    def _stop_locked(self) -> None:
         """Signal shutdown, retry failed cleanup steps, and join all workers."""
         with self._lock:
             self._stopped = True
