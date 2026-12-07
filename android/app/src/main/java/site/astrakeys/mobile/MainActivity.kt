@@ -441,8 +441,9 @@ class AndroidAppViewModel : ViewModel() {
                             context.contentResolver.getType(uri)?.contains("midi", true) == true
                         val events = if (isMidi) {
                             MidiParser.parse(
-                                context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
-                                    ?: error("Не удалось прочитать файл.")
+                                context.contentResolver.openInputStream(uri)?.use {
+                                    MidiParser.readLimited(it)
+                                } ?: error("Не удалось прочитать файл.")
                             )
                         } else {
                             AudioTranscriber.transcribe(context, uri)
