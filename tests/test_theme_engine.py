@@ -29,10 +29,10 @@ def test_builtin_palettes_have_a_complete_stylesheet_contract():
         "success", "selection", "scrollbar", "scrollbar_hover",
     }
 
-    assert set(THEMES) >= {
-        "gold", "sand", "blue", "purple", "green", "pink", "red",
-        "cyan", "orange", "mono",
-    }
+    from astrakeys_ui.theme_engine import _BUILTIN_THEME_KEYS
+
+    assert _BUILTIN_THEME_KEYS == {"original", "graphite", "light"}
+    assert set(THEMES) == {"original", "graphite", "light"}
     for theme in THEMES.values():
         assert required.issubset(theme)
         stylesheet = build_qss(theme)
@@ -40,21 +40,46 @@ def test_builtin_palettes_have_a_complete_stylesheet_contract():
         assert theme["accent"] in stylesheet
 
 
-def test_default_gold_palette_uses_the_shared_graphite_champagne_tokens():
-    theme = THEMES["gold"]
+def test_three_builtin_palettes_match_the_requested_color_directions():
+    original = THEMES["original"]
+    assert original["bg"] == "#000000"
+    assert original["accent"] == "#d4af37"
+    assert original["is_dark"] is True
 
-    assert theme["bg"] == "#0b1118"
-    assert theme["panel"] == "#131e29"
-    assert theme["panel_alt"] == "#1b2936"
-    assert theme["input"] == "#0e1822"
-    assert theme["text"] == "#f0f4f6"
-    assert theme["accent"] == "#d9b66f"
-    assert theme["accent_hover"] == "#e8ca8a"
-    assert theme["success"] == "#78b8ae"
-    stylesheet = build_qss(theme)
-    assert theme["accent"] in stylesheet
-    assert theme["success"] in stylesheet
+    graphite = THEMES["graphite"]
+    assert graphite["bg"] == "#17191c"
+    assert graphite["accent"] == "#c49a6c"
+    assert graphite["is_dark"] is True
 
+    light = THEMES["light"]
+    assert light["bg"] == "#f5f2ea"
+    assert light["accent"] == "#4f8d7e"
+    assert light["is_dark"] is False
+    for theme in (original, graphite, light):
+        stylesheet = build_qss(theme)
+        assert theme["accent"] in stylesheet
+        assert "QWidget {" in stylesheet
+
+
+@pytest.mark.parametrize(
+    ("legacy_key", "expected"),
+    [
+        ("gold", "original"),
+        ("mono", "original"),
+        ("sand", "light"),
+        ("blue", "graphite"),
+        ("purple", "graphite"),
+        ("custom", "graphite"),
+    ],
+)
+def test_legacy_saved_palette_names_migrate_to_one_of_three_themes(legacy_key, expected):
+    previous = get_current_theme_key()
+    try:
+        assert set_current_theme_key(legacy_key) == expected
+        assert get_current_theme_key() == expected
+        assert get_theme() is THEMES[expected]
+    finally:
+        set_current_theme_key(previous)
 
 def test_theme_selection_rejects_unknown_keys_and_restores_previous_theme():
     previous = get_current_theme_key()
@@ -62,9 +87,9 @@ def test_theme_selection_rejects_unknown_keys_and_restores_previous_theme():
         set_current_theme_key("missing-theme")
 
     try:
-        assert set_current_theme_key("blue") == "blue"
-        assert get_current_theme_key() == "blue"
-        assert get_theme() is THEMES["blue"]
+        assert set_current_theme_key("graphite") == "graphite"
+        assert get_current_theme_key() == "graphite"
+        assert get_theme() is THEMES["graphite"]
     finally:
         set_current_theme_key(previous)
 
@@ -150,16 +175,16 @@ def test_theme_engine_imports_without_qt_or_application_composition():
 
 
 def test_custom_theme_registration_cannot_overwrite_builtin_palettes():
-    original = dict(THEMES["gold"])
+    original = dict(THEMES["original"])
     replacement = _mk_theme(
-        "gold", "theme.gold", True,
+        "original", "theme.original", True,
         "#000000", "#111111", "#222222", "#333333", "#444444",
         "#ffffff", "#bbbbbb", "#888888",
         "#ff00ff", "#ff55ff", "#cc00cc", "#000000", "#555555",
     )
     with pytest.raises(ValueError, match="built-in"):
         register_theme(replacement)
-    assert THEMES["gold"] == original
+    assert THEMES["original"] == original
 
 
 @pytest.mark.parametrize(
