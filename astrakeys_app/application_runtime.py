@@ -45,6 +45,8 @@ class ApplicationRuntime:
         self._workers: dict[str, Thread] = {}
         self._started = False
         self._stopped = False
+        self._shutdown_steps_completed: set[str] = set()
+        self._shutdown_steps_in_progress: set[str] = set()
         self._resources_closed = False
         self._resources_closing = False
 
@@ -151,41 +153,52 @@ class ApplicationRuntime:
 
         return True
 
-    def stop(self) -> None:
-        """Signal shutdown and make a best effort to join every managed worker."""
+    def _run_shutdown_step(self, name: str, callback) -> bool:
+        """Run an idempotent shutdown action and allow failed actions to retry."""
         with self._lock:
-            first_stop = not self._stopped
-            self._stopped = True
-
-        if first_stop:
-            self._stop_event.set()
-
-            # Make cooperative playback waits observe cancellation before
-            # asking the OS listener to stop.
-            for operation, callback in (
-                ("pause song playback", lambda: setattr(self.host, "playing", False)),
-                ("disable freeze mode", lambda: setattr(self.host, "freeze_note", False)),
-                ("release pedal state", lambda: self.host._set_pedal_state(False)),
-                ("stop timed playback", self.host.stop_playback),
+            if (
+                name in self._shutdown_steps_completed
+                or name in self._shutdown_steps_in_progress
             ):
-                try:
-                    callback()
-                except Exception:
-                    logger.exception(
-                        "Could not %s during application shutdown", operation
-                    )
+                return name in self._shutdown_steps_completed
+            self._shutdown_steps_in_progress.add(name)
 
-            stop_listener = getattr(
-                self.host.keyboard_backend, "stop_listening", None
-            )
-            if callable(stop_listener):
-                try:
-                    stop_listener()
-                except Exception:
-                    logger.exception("Could not stop the global keyboard listener")
+        succeeded = False
+        try:
+            callback()
+            succeeded = True
+        except Exception:
+            logger.exception("Could not complete shutdown step: %s", name)
+        finally:
+            with self._lock:
+                self._shutdown_steps_in_progress.discard(name)
+                if succeeded:
+                    self._shutdown_steps_completed.add(name)
+        return succeeded
 
-        # A second stop() call can retry joins for workers that outlived the
-        # first timeout. Shutdown callbacks and key release remain one-shot.
+    def _stop_keyboard_listener(self) -> None:
+        backend = getattr(self.host, "keyboard_backend", None)
+        stop_listener = getattr(backend, "stop_listening", None)
+        if callable(stop_listener):
+            stop_listener()
+
+    def stop(self) -> None:
+        """Signal shutdown, retry failed cleanup steps, and join all workers."""
+        with self._lock:
+            self._stopped = True
+        self._stop_event.set()
+
+        # Each successful action is performed once. A failed operation stays
+        # eligible for the next stop() call instead of being silently forgotten.
+        for operation, callback in (
+            ("pause song playback", lambda: setattr(self.host, "playing", False)),
+            ("disable freeze mode", lambda: setattr(self.host, "freeze_note", False)),
+            ("release pedal state", lambda: self.host._set_pedal_state(False)),
+            ("stop timed playback", self.host.stop_playback),
+            ("stop keyboard listener", self._stop_keyboard_listener),
+        ):
+            self._run_shutdown_step(operation, callback)
+
         current = current_thread()
         with self._lock:
             workers = list(self._workers.values())
@@ -195,8 +208,6 @@ class ApplicationRuntime:
             try:
                 worker.join(self.join_timeout)
             except RuntimeError:
-                # A worker may have been registered immediately before start()
-                # failed. Joining a thread that never started is not valid.
                 logger.debug("Skipped join for unstarted worker %s", worker.name)
             if worker.is_alive():
                 logger.warning(
@@ -205,13 +216,7 @@ class ApplicationRuntime:
                     self.join_timeout,
                 )
 
-        if first_stop:
-            try:
-                self.host.release_all()
-            except Exception:
-                logger.exception(
-                    "Could not release all keys during application shutdown"
-                )
+        self._run_shutdown_step("release all keys", self.host.release_all)
 
         # A native timer or other platform resource must not be closed while a
         # managed playback worker can still be using it. stop() is retryable,
