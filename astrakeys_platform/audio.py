@@ -115,7 +115,13 @@ class AudioNotePlayer:
             velocity_value = float(velocity)
         except (TypeError, ValueError, OverflowError):
             return
-        if not math.isfinite(velocity_value) or not self._ensure_stream():
+        if not math.isfinite(velocity_value):
+            return
+        if velocity_value <= 0:
+            # Match MIDI semantics: note_on with velocity zero is note_off.
+            self.note_off(note_number)
+            return
+        if not self._ensure_stream():
             return
 
         frequency = 440.0 * (2.0 ** ((note_number - 69) / 12.0))
