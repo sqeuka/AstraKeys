@@ -55,52 +55,44 @@ def _mk_theme(key, name_key, is_dark, bg, bg_alt, panel, panel_alt, inp,
 
 
 THEMES = {
-    "gold": _mk_theme("gold", "theme.gold", True,
-        "#0b1118", "#101923", "#131e29", "#1b2936", "#0e1822",
-        "#f0f4f6", "#a2afba", "#71818f",
-        "#d9b66f", "#e8ca8a", "#b28c49", "#17140e", "#2a3a48",
-        danger="#d87373", danger_hover="#e48b8b", success="#78b8ae"),
-    "sand": _mk_theme("sand", "theme.sand", False,
-        "#f5efe1", "#ece4d0", "#ffffff", "#faf6ec", "#ffffff",
-        "#2b2418", "#7c7160", "#ab9f88",
-        "#a67c00", "#c99612", "#8a6508", "#ffffff", "#e6dcc3"),
-    "blue": _mk_theme("blue", "theme.blue", True,
-        "#08121e", "#0b1824", "#0f1e2e", "#142838", "#101f2d",
-        "#e8f2ff", "#7a90a8", "#4a5d72",
-        "#4ea3ff", "#82c0ff", "#2d7ed4", "#001018", "#1a2e44"),
-    "purple": _mk_theme("purple", "theme.purple", True,
-        "#100a1e", "#160f28", "#1d1433", "#241a40", "#1a1230",
-        "#f0e8ff", "#9488b0", "#5e5578",
-        "#a060ff", "#c896ff", "#7d3fd8", "#0a0618", "#2a1f4a"),
-    "green": _mk_theme("green", "theme.green", True,
-        "#081410", "#0c1c16", "#10281e", "#163428", "#122c22",
-        "#e8fff0", "#80a890", "#4a6a58",
-        "#4dcc80", "#80e8a0", "#2da060", "#041810", "#1c3e30"),
-    "pink": _mk_theme("pink", "theme.pink", True,
-        "#1a0812", "#240c1a", "#2e1022", "#3a162c", "#2a0e20",
-        "#ffe8f2", "#b088a0", "#755868",
-        "#ff5ca8", "#ff8cc4", "#d43a82", "#180610", "#3e1a2e"),
-    "red": _mk_theme("red", "theme.red", True,
-        "#1a0808", "#240c0c", "#2e1010", "#3a1616", "#2a0e0e",
-        "#ffe8e8", "#b08888", "#755858",
-        "#ff5050", "#ff8080", "#d43030", "#180404", "#3e1a1a"),
-    "cyan": _mk_theme("cyan", "theme.cyan", True,
-        "#081618", "#0c1c20", "#10282e", "#163438", "#122c30",
-        "#e8feff", "#80a8b0", "#4a6870",
-        "#3cd0e0", "#70e8f0", "#20a0b0", "#041418", "#1c3a3e"),
-    "orange": _mk_theme("orange", "theme.orange", True,
-        "#1a1008", "#24160c", "#2e1c10", "#3a2416", "#2a1a0e",
-        "#ffeee0", "#b09880", "#756858",
-        "#ff8c30", "#ffb060", "#d46a10", "#180c04", "#3e2818"),
-    "mono": _mk_theme("mono", "theme.mono", True,
-        "#0a0a0a", "#101010", "#161616", "#1e1e1e", "#181818",
-        "#f0f0f0", "#909090", "#606060",
-        "#d0d0d0", "#ffffff", "#a8a8a8", "#0a0a0a", "#282828"),
+    # Original AstraKeys identity: true black with classic gold.
+    "original": _mk_theme("original", "theme.original", True,
+        "#000000", "#080808", "#101010", "#181611", "#090909",
+        "#f5f1e8", "#b8ae95", "#756c57",
+        "#d4af37", "#f0cc5c", "#a9841e", "#0a0802", "#282314",
+        danger="#d96b6b", danger_hover="#ea8585", success="#79b8a2"),
+    # Graphite with warm wood / camel accents.
+    "graphite": _mk_theme("graphite", "theme.graphite", True,
+        "#17191c", "#1e2125", "#25292d", "#2d3236", "#1d2226",
+        "#f3eee7", "#b8ada1", "#82766a",
+        "#c49a6c", "#d6b08a", "#a77d53", "#20170f", "#3a3c3d",
+        danger="#d97872", danger_hover="#e58b84", success="#82b6a1"),
+    # Warm milk / ivory surfaces with a restrained mint accent.
+    "light": _mk_theme("light", "theme.light", False,
+        "#f5f2ea", "#eeeae0", "#fffdf7", "#f2f1e9", "#fffefa",
+        "#29383a", "#657678", "#899694",
+        "#4f8d7e", "#68a595", "#3b7468", "#ffffff", "#d8e0db",
+        danger="#c65f60", danger_hover="#d87575", success="#4f927e"),
 }
 
 _BUILTIN_THEME_KEYS = frozenset(THEMES)
 
-_current_theme_key = "gold"
+_current_theme_key = "original"
+
+# Migrate saved values from releases that exposed experimental palettes.
+_LEGACY_THEME_ALIASES = {
+    "gold": "original",
+    "mono": "original",
+    "sand": "light",
+    "blue": "graphite",
+    "purple": "graphite",
+    "green": "graphite",
+    "pink": "graphite",
+    "red": "graphite",
+    "cyan": "graphite",
+    "orange": "graphite",
+    "custom": "graphite",
+}
 
 
 def get_current_theme_key():
@@ -111,7 +103,10 @@ def get_current_theme_key():
 def set_current_theme_key(theme_key):
     """Select a registered palette, rejecting stale or unknown settings."""
     global _current_theme_key
-    if not isinstance(theme_key, str) or theme_key not in THEMES:
+    if not isinstance(theme_key, str):
+        raise ValueError(f"unknown AstraKeys theme: {theme_key!r}")
+    theme_key = _LEGACY_THEME_ALIASES.get(theme_key, theme_key)
+    if theme_key not in THEMES:
         raise ValueError(f"unknown AstraKeys theme: {theme_key!r}")
     _current_theme_key = theme_key
     return _current_theme_key
@@ -178,7 +173,7 @@ def register_theme(theme):
 
 
 def get_theme():
-    return THEMES.get(_current_theme_key, THEMES["gold"])
+    return THEMES.get(_current_theme_key, THEMES["original"])
 
 
 _REQUIRED_THEME_FIELDS = frozenset({
