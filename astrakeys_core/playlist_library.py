@@ -8,6 +8,7 @@ import json
 import tempfile
 import zipfile
 from collections.abc import Callable, Iterable
+from heapq import nsmallest
 from pathlib import Path, PurePosixPath
 
 from .converter import ConversionOptions, convert_midi_file
@@ -101,14 +102,20 @@ def load_playlist_sources(
     for source in sources:
         path = Path(source)
         if path.is_dir():
-            for item in sorted(
-                (candidate for candidate in path.rglob("*") if candidate.is_file()),
+            remaining = MAX_IMPORT_SONGS - len(files)
+            directory_files = nsmallest(
+                remaining + 1,
+                (
+                    candidate
+                    for candidate in path.rglob("*")
+                    if candidate.is_file() and not candidate.is_symlink()
+                ),
                 key=lambda candidate: str(candidate).casefold(),
-            ):
-                if len(files) >= MAX_IMPORT_SONGS:
-                    source_limit_exceeded = True
-                    break
-                files.append(item)
+            )
+            if len(directory_files) > remaining:
+                source_limit_exceeded = True
+                break
+            files.extend(directory_files)
         else:
             if len(files) >= MAX_IMPORT_SONGS:
                 source_limit_exceeded = True
@@ -126,6 +133,7 @@ def load_playlist_sources(
     errors: list[str] = []
     jobs: list[tuple[Path, str | None, str, str, int]] = []
     total_bytes = 0
+    scan_archive: zipfile.ZipFile | None = None
 
     try:
         for path in files:
@@ -145,6 +153,7 @@ def load_playlist_sources(
 
                 try:
                     archive = zipfile.ZipFile(path, "r")
+                    scan_archive = archive
                 except (OSError, zipfile.BadZipFile) as exc:
                     errors.append(f"{path.name}: не удалось открыть ZIP ({exc})")
                     continue
@@ -225,6 +234,7 @@ def load_playlist_sources(
                     total_bytes += info.file_size
                     jobs.append((path, info.filename, title, member_suffix, info.file_size))
                 archive.close()
+                scan_archive = None
                 continue
 
             if suffix not in (MIDI_EXTENSIONS | {".txt", ".json"}):
@@ -296,7 +306,8 @@ def load_playlist_sources(
 
         return songs, errors
     finally:
-        pass
+        if scan_archive is not None:
+            scan_archive.close()
 
 
 def load_bundled_playlist(path: str | Path) -> tuple[list[tuple[str, str]], str]:
