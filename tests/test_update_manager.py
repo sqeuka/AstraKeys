@@ -208,7 +208,8 @@ def test_release_catalog_uses_a_total_budget_and_skips_rest_after_expiry(monkeyp
     clock = [10.0]
     calls = []
 
-    def exhausted_atom(_owner, _repo, _timeout, *, deadline):
+    def exhausted_atom(_owner, _repo, _timeout, *, deadline, cancel_event=None):
+        assert cancel_event is None
         assert deadline == 11.0
         clock[0] = 11.1
         raise requests.Timeout("catalogue budget exhausted")
