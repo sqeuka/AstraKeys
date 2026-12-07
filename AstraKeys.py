@@ -96,6 +96,7 @@ from astrakeys_core.playback import (
     should_show_bpm_controls,
 )
 from astrakeys_core.audio import synthesize_audio_block
+from astrakeys_core.vp_sheets import VP_SHEETS_URL
 from astrakeys_platform.audio import AUDIO_AVAILABLE as HAS_AUDIO, AudioNotePlayer
 from astrakeys_core.converter import convert_notes
 from astrakeys_core.playlist_library import (
@@ -694,10 +695,17 @@ class RobloxPianoBot(QtCore.QObject):
         self.load_app_settings()
         self.current_transpose = self.initial_transpose
 
-        logger.info(f"Bot initialized. auto_play_no_pedal={self.auto_play_no_pedal}")
-        # ApplicationRuntime owns long-running workers and transient playback tasks.
+        # Keep each native/runtime initialization step visible in the log. A
+        # frozen GUI has no console, so the last completed stage is essential
+        # when Windows terminates startup before the main window appears.
+        logger.info("Initializing Windows key-state backend")
         self.key_state_backend = WindowsKeyStateBackend()
+        logger.info("Initializing application runtime")
         self.application_runtime = ApplicationRuntime(self)
+        logger.info(
+            "Bot initialized. auto_play_no_pedal=%s",
+            self.auto_play_no_pedal,
+        )
 
     @property
     def playing(self):
@@ -3231,7 +3239,7 @@ class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
 
 
 
-def _run_packaged_self_test(report_path=None):
+def _run_packaged_self_test(report_path=None, *, include_gui=False):
     """Check that the frozen application contains the runtime modules it needs."""
     keyboard_backend = PynputKeyboardBackend()
     checks = {
@@ -3288,6 +3296,79 @@ def _run_packaged_self_test(report_path=None):
         },
     }
 
+    # The legacy package self-test validates imports and bundled capabilities,
+    # but does not construct the real desktop window. Release builds opt into
+    # this integration check so startup regressions cannot pass unnoticed.
+    if include_gui:
+        gui_checks = {
+            "main_window_constructed": False,
+            "main_window_visible": False,
+            "gui_event_loop": False,
+        }
+        app = None
+        gui = None
+        runtime = None
+        gui_stage = "construct bot"
+        gui_error = None
+        try:
+            bot = RobloxPianoBot([])
+            gui_stage = "create Qt application"
+            app = QtWidgets.QApplication([sys.argv[0], "--self-test-gui"])
+            app.setStyle("Fusion")
+            app.setFont(QtGui.QFont("Segoe UI", 9))
+            apply_theme(app)
+
+            gui_stage = "construct main window"
+            gui = BotGUI(bot)
+            gui_checks["main_window_constructed"] = True
+
+            gui_stage = "start application runtime"
+            runtime = bot.application_runtime
+            app.aboutToQuit.connect(runtime.stop)
+            runtime.start()
+            gui_stage = "show main window"
+            gui.show()
+            app.processEvents()
+            gui_checks["main_window_visible"] = bool(
+                gui.isVisible() and gui.windowHandle() is not None
+            )
+
+            # Exercise the real Qt event loop briefly. This also allows the
+            # startup timers (fade-in, titlebar setup, draft restore) to run.
+            gui_stage = "run Qt event loop"
+            QtCore.QTimer.singleShot(500, app.quit)
+            exit_code = app.exec()
+            gui_checks["gui_event_loop"] = exit_code == 0
+        except Exception as exc:
+            gui_error = {
+                "stage": gui_stage,
+                "type": type(exc).__name__,
+                "message": str(exc),
+            }
+            logger.exception("Packaged GUI startup self-test failed at %s", gui_stage)
+        finally:
+            if runtime is not None:
+                try:
+                    runtime.stop()
+                except Exception:
+                    logger.exception("Could not stop runtime after GUI self-test")
+            if gui is not None:
+                try:
+                    gui.close()
+                except Exception:
+                    logger.exception("Could not close GUI after startup self-test")
+            if app is not None:
+                try:
+                    app.quit()
+                except Exception:
+                    pass
+
+        checks.update(gui_checks)
+        report["gui_startup"] = all(gui_checks.values())
+        if gui_error is not None:
+            report["gui_error"] = gui_error
+        report["ok"] = all(checks.values())
+
     if report_path:
         try:
             absolute_path = os.path.abspath(report_path)
@@ -3322,40 +3403,65 @@ def main(argv=None):
 
     _initialize_application_environment()
 
-    if "--self-test" in arguments:
+    if "--self-test" in arguments or "--self-test-gui" in arguments:
         report_path = None
         if "--self-test-report" in arguments:
             report_index = arguments.index("--self-test-report")
             if report_index + 1 >= len(arguments):
                 raise SystemExit("--self-test-report requires a file path")
             report_path = arguments[report_index + 1]
-        return _run_packaged_self_test(report_path)
+        return _run_packaged_self_test(
+            report_path,
+            include_gui="--self-test-gui" in arguments,
+        )
 
     # Пустой плейлист по умолчанию — никаких демок, Play на пустой песне ничего не делает.
     default_playlist = []
+    startup_stage = "load user preferences"
 
     try:
-        _t = get_settings_store(SETTINGS_FILE).load().get('theme', 'gold')
-        if _t in THEMES:
-            set_current_theme_key(_t)
+        try:
+            _t = get_settings_store(SETTINGS_FILE).load().get('theme', 'gold')
+            if _t in THEMES:
+                set_current_theme_key(_t)
+        except Exception:
+            logger.exception("Could not load the saved application theme")
+
+        startup_stage = "construct bot"
+        logger.info("Startup stage: %s", startup_stage)
+        bot = RobloxPianoBot(default_playlist)
+
+        startup_stage = "create Qt application"
+        logger.info("Startup stage: %s", startup_stage)
+        qt_arguments = [sys.argv[0], *arguments]
+        app = QtWidgets.QApplication(qt_arguments)
+
+        startup_stage = "apply Qt application theme"
+        logger.info("Startup stage: %s", startup_stage)
+        app.setStyle("Fusion")
+        app.setFont(QtGui.QFont("Segoe UI", 9))
+        apply_theme(app)
+
+        startup_stage = "construct main window"
+        logger.info("Startup stage: %s", startup_stage)
+        gui = BotGUI(bot)
+
+        startup_stage = "connect application shutdown"
+        runtime = bot.application_runtime
+        app.aboutToQuit.connect(runtime.stop)
+
+        startup_stage = "start application runtime"
+        logger.info("Startup stage: %s", startup_stage)
+        runtime.start()
+
+        startup_stage = "show main window"
+        logger.info("Startup stage: %s", startup_stage)
+        gui.show()
+        logger.info("Application started")
+        return app.exec()
     except Exception:
-        pass
-
-    bot = RobloxPianoBot(default_playlist)
-
-    qt_arguments = [sys.argv[0], *arguments]
-    app = QtWidgets.QApplication(qt_arguments)
-    app.setStyle("Fusion")
-    app.setFont(QtGui.QFont("Segoe UI", 9))
-    apply_theme(app)
-
-    gui = BotGUI(bot)
-    runtime = bot.application_runtime
-    app.aboutToQuit.connect(runtime.stop)
-    runtime.start()
-    gui.show()
-    logger.info("Application started")
-    return app.exec()
+        logger.exception("Application startup failed during stage: %s", startup_stage)
+        return 1
 
 
 if __name__ == "__main__":

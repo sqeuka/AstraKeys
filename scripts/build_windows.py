@@ -230,7 +230,7 @@ def _smoke_test(exe_file: Path, flavor: str, build_dir: Path) -> dict:
     result = subprocess.run(
         [
             str(exe_file),
-            "--self-test",
+            "--self-test-gui",
             "--self-test-report",
             str(report_file),
         ],
