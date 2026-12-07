@@ -104,7 +104,7 @@ def set_current_theme_key(theme_key):
     """Select a registered palette, rejecting stale or unknown settings."""
     global _current_theme_key
     if not isinstance(theme_key, str):
-        raise ValueError(f"unknown AstraKeys theme: {theme_key!r}")
+        raise TypeError("theme key must be a string")
     theme_key = _LEGACY_THEME_ALIASES.get(theme_key, theme_key)
     if theme_key not in THEMES:
         raise ValueError(f"unknown AstraKeys theme: {theme_key!r}")
