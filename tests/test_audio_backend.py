@@ -109,6 +109,40 @@ def test_audio_player_tracks_note_lifecycle_and_closes_stream():
     assert player._stream is None
 
 
+def test_audio_player_releases_a_shared_pitch_only_after_every_key_up():
+    sounddevice = FakeSoundDevice()
+    player = AudioNotePlayer(
+        sounddevice_module=sounddevice,
+        numpy_module=FakeNumpy(),
+    )
+
+    player.note_on(60)
+    player.note_on(60)
+    assert player._voice_press_counts[60] == 2
+
+    player.note_off(60)
+    assert player._voice_press_counts[60] == 1
+    assert player._voices[60]["release_frame"] is None
+
+    player.note_off(60)
+    assert 60 not in player._voice_press_counts
+    assert player._voices[60]["release_frame"] == player._frame
+
+
+def test_audio_player_ignores_out_of_range_midi_pitches():
+    sounddevice = FakeSoundDevice()
+    player = AudioNotePlayer(
+        sounddevice_module=sounddevice,
+        numpy_module=FakeNumpy(),
+    )
+
+    player.note_on(-1)
+    player.note_on(128)
+
+    assert sounddevice.streams == []
+    assert player._voices == {}
+
+
 def test_audio_player_limits_polyphony_to_oldest_voice():
     sounddevice = FakeSoundDevice()
     player = AudioNotePlayer(
