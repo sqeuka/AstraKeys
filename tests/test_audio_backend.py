@@ -143,6 +143,35 @@ def test_audio_player_ignores_out_of_range_midi_pitches():
     assert player._voices == {}
 
 
+def test_audio_player_uses_safe_defaults_for_non_finite_volume():
+    player = AudioNotePlayer(
+        volume=float("nan"),
+        sounddevice_module=FakeSoundDevice(),
+        numpy_module=FakeNumpy(),
+    )
+
+    assert player.volume == 0.7
+    player.set_volume(float("inf"))
+    assert player.volume == 0.7
+    player.set_volume(0.4)
+    player.set_volume(float("nan"))
+    assert player.volume == 0.4
+
+
+def test_audio_player_rejects_non_finite_note_velocity():
+    sounddevice = FakeSoundDevice()
+    player = AudioNotePlayer(
+        sounddevice_module=sounddevice,
+        numpy_module=FakeNumpy(),
+    )
+
+    player.note_on(60, velocity=float("nan"))
+    player.note_on(60, velocity=float("inf"))
+
+    assert sounddevice.streams == []
+    assert player._voices == {}
+
+
 def test_audio_player_limits_polyphony_to_oldest_voice():
     sounddevice = FakeSoundDevice()
     player = AudioNotePlayer(
