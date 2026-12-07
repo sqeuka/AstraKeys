@@ -43,6 +43,31 @@ def test_audio_player_is_gracefully_disabled_without_optional_dependencies():
     player.close()
 
 
+def test_audio_player_closes_stream_when_startup_fails():
+    sounddevice = FakeSoundDevice()
+    player = AudioNotePlayer(
+        sounddevice_module=sounddevice,
+        numpy_module=FakeNumpy(),
+    )
+
+    def fail_start():
+        raise RuntimeError("audio device became unavailable")
+
+    original_output_stream = sounddevice.OutputStream
+
+    def failing_output_stream(**kwargs):
+        stream = original_output_stream(**kwargs)
+        stream.start = fail_start
+        return stream
+
+    sounddevice.OutputStream = failing_output_stream
+
+    assert player._ensure_stream() is False
+    stream = sounddevice.streams[0]
+    assert stream.closed
+    assert player._stream is None
+
+
 def test_audio_player_opens_only_one_stream():
     sounddevice = FakeSoundDevice()
     player = AudioNotePlayer(
