@@ -1028,6 +1028,40 @@ private fun SettingsScreen(vm: AndroidAppViewModel) {
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         Text("Настройки", color = palette.text, fontSize = 23.sp, fontWeight = FontWeight.Bold)
+        Card(
+            colors = CardDefaults.cardColors(containerColor = palette.surface),
+            shape = RoundedCornerShape(22.dp)
+        ) {
+            Column(Modifier.padding(17.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("Палитра", color = palette.text, fontWeight = FontWeight.Bold)
+                Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                    listOf(
+                        "original" to "Оригинал",
+                        "graphite" to "Графит",
+                        "light" to "Светлая"
+                    ).forEach { (key, title) ->
+                        val selected = vm.paletteKey == key
+                        OutlinedButton(
+                            onClick = { vm.setPalette(context, key) },
+                            modifier = Modifier.weight(1f).heightIn(min = 44.dp),
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, if (selected) palette.accent else palette.border),
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                containerColor = if (selected) palette.accent.copy(alpha = 0.16f) else palette.surface
+                            )
+                        ) {
+                            Text(
+                                title,
+                                color = if (selected) palette.accent else palette.muted,
+                                fontSize = 11.sp,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+            }
+        }
         Card(colors = CardDefaults.cardColors(containerColor = palette.surface), shape = RoundedCornerShape(22.dp)) {
             Column(Modifier.padding(17.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text("Управление поверх игры", color = palette.text, fontWeight = FontWeight.Bold)
