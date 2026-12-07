@@ -59,6 +59,9 @@ class SharedCatalogWorker(QtCore.QObject):
 
     @QtCore.pyqtSlot()
     def run(self):
+        if self.cancel_event.is_set():
+            self.completed.emit([], "__cancelled__")
+            return
         try:
             songs = load_shared_catalog(cancel_event=self.cancel_event)
             error = "__cancelled__" if self.cancel_event.is_set() else ""
@@ -84,6 +87,9 @@ class ReleaseCatalogWorker(QtCore.QObject):
 
     @QtCore.pyqtSlot()
     def run(self):
+        if self.cancel_event.is_set():
+            self.completed.emit([], "__cancelled__")
+            return
         try:
             releases = fetch_release_catalog(cancel_event=self.cancel_event)
             error = "__cancelled__" if self.cancel_event.is_set() else ""
