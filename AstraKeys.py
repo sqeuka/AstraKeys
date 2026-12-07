@@ -2398,6 +2398,9 @@ class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
         if section != "trainer" and hasattr(self, "trainer_panel"):
             self.trainer_panel.deactivate()
         elif section == "trainer" and hasattr(self, "trainer_panel"):
+            # The trainer needs clean physical input; autoplay output must not
+            # be mistaken for the learner's own key presses.
+            self.bot.stop_transport()
             self.trainer_panel.refresh_songs()
         target_index = indexes[section]
         if self.main_stack.currentIndex() != target_index:
