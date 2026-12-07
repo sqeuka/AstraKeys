@@ -579,7 +579,6 @@ private fun PlayerScreen(vm: AndroidAppViewModel, onImport: () -> Unit) {
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         Card(
-            modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(26.dp),
             modifier = Modifier
                 .fillMaxWidth()
