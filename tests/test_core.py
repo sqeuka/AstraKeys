@@ -184,6 +184,25 @@ def test_midi_export_closes_unreleased_notes():
     assert notes == [(54, 0.0, 0.25, 100)]
 
 
+@pytest.mark.parametrize("event_time", [float("nan"), float("inf"), -float("inf")])
+def test_midi_export_ignores_non_finite_event_times(event_time):
+    notes = recording_events_to_midi_notes([
+        {"time": event_time, "key": "q", "action": "press"},
+        {"time": 0.5, "key": "q", "action": "release"},
+    ])
+
+    assert notes == []
+
+
+@pytest.mark.parametrize("duration", [float("nan"), float("inf"), -float("inf")])
+def test_legacy_midi_export_uses_safe_duration_for_non_finite_values(duration):
+    notes = recording_events_to_midi_notes([
+        {"time": 1.0, "key": "q", "action": "release", "duration": duration},
+    ])
+
+    assert notes == [(53, 0.0, 0.2, 100)]
+
+
 def test_audio_synthesizer_returns_finite_stereo_samples():
     import numpy as np
 
