@@ -6,9 +6,9 @@ from PyQt6 import QtCore, QtWidgets
 
 from .composition_editor import CompositionEditorWidget
 from .settings_panels import build_midi_tab, build_settings_tab
+from .theme_engine import get_current_theme_key
 from .trainer import TrainerPanel
 from .widgets import HoverButton
-from .theme_engine import get_current_theme_key
 
 
 def build_main_window(
