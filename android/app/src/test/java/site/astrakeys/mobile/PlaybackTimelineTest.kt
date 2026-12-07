@@ -87,6 +87,32 @@ class PlaybackTimelineTest {
     }
 
     @Test
+    fun plansLargeSequentialTracksWithoutDroppingOrDuplicatingNotes() {
+        val events = (0 until 40_000).map { index ->
+            NoteEvent(
+                startMs = index * 10L,
+                durationMs = 5L,
+                pitch = 36 + (index % 60)
+            )
+        }
+
+        val plan = PlaybackTimeline.build(
+            events = events,
+            speed = 1f,
+            maxGestureDurationMs = 400L,
+            maxStrokes = 10
+        )
+
+        val freshNotes = plan.segments.sumOf { segment ->
+            segment.strokes.count { stroke -> !stroke.isContinuation }
+        }
+        assertEquals(events.size, freshNotes + plan.omittedNotes)
+        assertEquals(0, plan.omittedNotes)
+        assertTrue(plan.segments.size >= 900)
+        assertTrue(plan.segments.all { it.strokes.size <= 10 })
+    }
+
+    @Test
     fun usesNormalSpeedWhenTheRequestedSpeedIsNotFinite() {
         val plan = PlaybackTimeline.build(
             listOf(NoteEvent(startMs = 25, durationMs = 125, pitch = 60)),
