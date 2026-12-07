@@ -47,6 +47,7 @@ class AudioNotePlayer:
         self.volume = max(0.0, min(1.0, float(volume)))
         self._voices_lock = threading.Lock()
         self._voices: dict[int, dict[str, Any]] = {}
+        self._voice_press_counts: dict[int, int] = {}
         self._frame = 0
         self._stream = None
         self._stream_lock = threading.Lock()
@@ -96,24 +97,36 @@ class AudioNotePlayer:
             note_number = int(note)
         except (TypeError, ValueError, OverflowError):
             return
-        if not self._ensure_stream():
+        if not 0 <= note_number <= 127 or not self._ensure_stream():
             return
 
         frequency = 440.0 * (2.0 ** ((note_number - 69) / 12.0))
         normalized_velocity = max(0.0, min(127.0, float(velocity))) / 127.0
         with self._voices_lock:
+            current_voice = self._voices.get(note_number)
+            if current_voice is not None and current_voice["release_frame"] is None:
+                # The same MIDI pitch can be held by multiple source keys or
+                # overlapping tracks. Do not restart or release its voice until
+                # every matching key-up has arrived.
+                self._voice_press_counts[note_number] = (
+                    self._voice_press_counts.get(note_number, 1) + 1
+                )
+                return
+
             if len(self._voices) >= self.MAX_VOICES and note_number not in self._voices:
                 oldest = min(
                     self._voices.items(),
                     key=lambda item: item[1]["start_frame"],
                 )[0]
                 self._voices.pop(oldest, None)
+                self._voice_press_counts.pop(oldest, None)
             self._voices[note_number] = {
                 "freq": frequency,
                 "start_frame": self._frame,
                 "release_frame": None,
                 "velocity": normalized_velocity,
             }
+            self._voice_press_counts[note_number] = 1
 
     def note_off(self, note: int | None) -> None:
         if not self.ok or note is None:
@@ -124,13 +137,19 @@ class AudioNotePlayer:
             return
         with self._voices_lock:
             voice = self._voices.get(note_number)
-            if voice and voice["release_frame"] is None:
+            press_count = self._voice_press_counts.get(note_number, 0)
+            if voice and voice["release_frame"] is None and press_count > 0:
+                if press_count > 1:
+                    self._voice_press_counts[note_number] = press_count - 1
+                    return
+                self._voice_press_counts.pop(note_number, None)
                 voice["release_frame"] = self._frame
 
     def all_notes_off(self) -> None:
         if not self.ok:
             return
         with self._voices_lock:
+            self._voice_press_counts.clear()
             for voice in self._voices.values():
                 if voice["release_frame"] is None:
                     voice["release_frame"] = self._frame
@@ -170,6 +189,7 @@ class AudioNotePlayer:
             with self._voices_lock:
                 for note in remove_notes:
                     self._voices.pop(note, None)
+                    self._voice_press_counts.pop(note, None)
                 self._frame += frames
 
             if stereo is None:
