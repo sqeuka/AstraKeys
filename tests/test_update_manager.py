@@ -227,6 +227,17 @@ def test_release_catalog_uses_a_total_budget_and_skips_rest_after_expiry(monkeyp
     assert calls == []
 
 
+@pytest.mark.parametrize(
+    "timeout",
+    [(float("nan"), 1.0), (1.0, float("inf")), float("nan")],
+)
+def test_http_request_timeout_rejects_non_finite_phase_values(timeout):
+    from astrakeys_core import update_manager
+
+    with pytest.raises(ValueError, match="positive and finite"):
+        update_manager._request_timeouts(timeout, deadline=100.0)
+
+
 def test_http_request_timeout_is_clamped_to_remaining_catalogue_budget(monkeypatch):
     from astrakeys_core import update_manager
 
