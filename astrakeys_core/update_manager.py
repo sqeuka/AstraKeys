@@ -24,8 +24,11 @@ ATOM_NAMESPACE = {"atom": "http://www.w3.org/2005/Atom"}
 def _request_timeouts(
     timeout: tuple[float, float] | float,
     deadline: float,
+    cancel_event=None,
 ) -> tuple[float, float]:
     """Clamp each HTTP connect/read phase to the remaining catalogue budget."""
+    if cancel_event is not None and cancel_event.is_set():
+        raise RuntimeError("__cancelled__")
     if isinstance(timeout, tuple):
         if len(timeout) != 2:
             raise ValueError("HTTP timeout must contain connect and read values.")
@@ -290,29 +293,36 @@ def _fetch_atom_release_catalog(
     timeout: tuple[float, float] | float,
     *,
     deadline: float,
+    cancel_event=None,
 ) -> list[dict[str, Any]]:
     """Read public release tags from Atom, then verify executable checksums."""
     base_url = f"https://github.com/{owner}/{repo}"
     atom_response = requests.get(
         f"{base_url}/releases.atom",
-        timeout=_request_timeouts(timeout, deadline),
+        timeout=_request_timeouts(timeout, deadline, cancel_event),
         headers={
             "Accept": "application/atom+xml, application/xml;q=0.9",
             "User-Agent": "AstraKeys-updater",
         },
     )
     atom_response.raise_for_status()
+    if cancel_event is not None and cancel_event.is_set():
+        raise RuntimeError("__cancelled__")
     atom_releases = parse_release_atom_feed(
         atom_response.content, owner=owner, repo=repo
     )
     verified_releases: list[dict[str, Any]] = []
 
     for release in atom_releases[:MAX_ATOM_RELEASES]:
+        if cancel_event is not None and cancel_event.is_set():
+            raise RuntimeError("__cancelled__")
         if time.monotonic() >= deadline:
             break
         tag = release["tag_name"]
         assets: list[dict[str, Any]] = []
         for flavor in FLAVORS:
+            if cancel_event is not None and cancel_event.is_set():
+                raise RuntimeError("__cancelled__")
             if time.monotonic() >= deadline:
                 break
             names = asset_names(flavor)
@@ -321,7 +331,7 @@ def _fetch_atom_release_catalog(
             try:
                 checksum_response = requests.get(
                     checksum_url,
-                    timeout=_request_timeouts(timeout, deadline),
+                    timeout=_request_timeouts(timeout, deadline, cancel_event),
                     headers={"User-Agent": "AstraKeys-updater"},
                 )
                 checksum_response.raise_for_status()
@@ -329,6 +339,8 @@ def _fetch_atom_release_catalog(
                     checksum_response.text, names["executable"]
                 )
             except (requests.RequestException, ValueError):
+                if cancel_event is not None and cancel_event.is_set():
+                    raise RuntimeError("__cancelled__")
                 continue
 
             assets.extend([
@@ -383,6 +395,7 @@ def fetch_release_catalog(
     *,
     force_refresh: bool = False,
     total_timeout: float = RELEASE_CATALOG_BUDGET_SECONDS,
+    cancel_event=None,
 ) -> list[dict[str, Any]]:
     """Fetch updates without normally querying the rate-limited GitHub REST API.
 
@@ -396,6 +409,8 @@ def fetch_release_catalog(
         raise ValueError("The release catalogue budget must be positive and finite.") from exc
     if not (math.isfinite(budget) and budget > 0):
         raise ValueError("The release catalogue budget must be positive and finite.")
+    if cancel_event is not None and cancel_event.is_set():
+        raise RuntimeError("__cancelled__")
     deadline = time.monotonic() + budget
 
     cache_key = (str(owner), str(repo))
@@ -406,6 +421,8 @@ def fetch_release_catalog(
         and cached is not None
         and now - cached[0] < RELEASE_CATALOG_CACHE_SECONDS
     ):
+        if cancel_event is not None and cancel_event.is_set():
+            raise RuntimeError("__cancelled__")
         return _copy_release_catalog(cached[1])
 
     atom_error: Exception | None = None
@@ -415,16 +432,19 @@ def fetch_release_catalog(
             repo,
             timeout,
             deadline=deadline,
+            cancel_event=cancel_event,
         )
         _RELEASE_CATALOG_CACHE[cache_key] = (time.monotonic(), catalog)
         return _copy_release_catalog(catalog)
     except Exception as exc:  # noqa: BLE001 - attempt the REST fallback below
+        if cancel_event is not None and cancel_event.is_set():
+            raise RuntimeError("__cancelled__") from exc
         atom_error = exc
 
     # Last-resort compatibility path for networks that block the Atom feed.
     api_url = f"https://api.github.com/repos/{owner}/{repo}/releases?per_page=20"
     try:
-        response_timeout = _request_timeouts(timeout, deadline)
+        response_timeout = _request_timeouts(timeout, deadline, cancel_event)
         response = requests.get(
             api_url,
             timeout=response_timeout,
@@ -435,11 +455,15 @@ def fetch_release_catalog(
         )
         response.raise_for_status()
         catalog = parse_release_catalog(response.json(), owner=owner, repo=repo)
+        if cancel_event is not None and cancel_event.is_set():
+            raise RuntimeError("__cancelled__")
         if not catalog:
             raise RuntimeError("GitHub returned no compatible AstraKeys releases.")
         _RELEASE_CATALOG_CACHE[cache_key] = (time.monotonic(), catalog)
         return _copy_release_catalog(catalog)
     except (requests.RequestException, TypeError, ValueError, RuntimeError) as api_error:
+        if cancel_event is not None and cancel_event.is_set():
+            raise RuntimeError("__cancelled__") from api_error
         raise RuntimeError(
             "Could not load AstraKeys updates. The public Releases feed failed "
             f"({atom_error}); the REST API fallback failed ({api_error}). "
