@@ -179,6 +179,26 @@ def test_runtime_stop_can_retry_join_after_worker_exceeds_first_timeout():
     assert host.release_calls == 1
 
 
+def test_runtime_retries_resource_cleanup_after_a_close_failure():
+    class IntermittentCloseHost(FakeRuntimeHost):
+        def close_runtime_resources(self):
+            self.resource_close_calls += 1
+            if self.resource_close_calls == 1:
+                raise RuntimeError("temporary device shutdown failure")
+
+    host = IntermittentCloseHost()
+    runtime = ApplicationRuntime(host)
+
+    runtime.stop()
+    assert host.resource_close_calls == 1
+
+    runtime.stop()
+    assert host.resource_close_calls == 2
+
+    runtime.stop()
+    assert host.resource_close_calls == 2
+
+
 def test_runtime_closes_host_resources_only_after_all_workers_exit():
     host = FakeRuntimeHost()
     runtime = ApplicationRuntime(host, join_timeout=0.01)
