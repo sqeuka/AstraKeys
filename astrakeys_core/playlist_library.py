@@ -231,6 +231,16 @@ def load_playlist_sources(
                             f"{MAX_IMPORT_ENTRY_BYTES // (1024 * 1024)} МБ."
                         )
                         continue
+                    if len(jobs) >= MAX_IMPORT_SONGS:
+                        return [], errors + [
+                            f"В коллекции больше {MAX_IMPORT_SONGS:,} файлов; "
+                            "разделите её на части."
+                        ]
+                    if total_bytes + info.file_size > MAX_IMPORT_TOTAL_BYTES:
+                        return [], errors + [
+                            "Общий размер коллекции превышает допустимый лимит "
+                            f"{MAX_IMPORT_TOTAL_BYTES // (1024 * 1024)} МБ."
+                        ]
                     total_bytes += info.file_size
                     jobs.append((path, info.filename, title, member_suffix, info.file_size))
                 archive.close()
@@ -251,6 +261,16 @@ def load_playlist_sources(
                     f"{MAX_IMPORT_ENTRY_BYTES // (1024 * 1024)} МБ."
                 )
                 continue
+            if len(jobs) >= MAX_IMPORT_SONGS:
+                return [], errors + [
+                    f"В коллекции больше {MAX_IMPORT_SONGS:,} файлов; "
+                    "разделите её на части."
+                ]
+            if total_bytes + size > MAX_IMPORT_TOTAL_BYTES:
+                return [], errors + [
+                    "Общий размер коллекции превышает допустимый лимит "
+                    f"{MAX_IMPORT_TOTAL_BYTES // (1024 * 1024)} МБ."
+                ]
             total_bytes += size
             jobs.append((path, None, path.stem.strip() or path.name, suffix, size))
 
