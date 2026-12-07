@@ -155,6 +155,32 @@ def test_recording_session_bounds_capture_duration_to_one_day():
     assert capture.end_time == session.MAX_DURATION_SECONDS
 
 
+def test_stop_duration_never_precedes_the_last_captured_event():
+    clock = FakeClock(10.0)
+    session = RecordingSession(clock=clock)
+    assert session.start("Song")
+
+    clock.advance(1.25)
+    assert session.append("q", "press")
+    clock.value = 10.5
+
+    capture = session.stop()
+
+    assert capture is not None
+    assert capture.events[0]["time"] == 1.25
+    assert capture.end_time == 1.25
+
+
+def test_duration_limit_sets_the_capture_limit_flag():
+    clock = FakeClock()
+    session = RecordingSession(clock=clock)
+    assert session.start("Song")
+    clock.advance(session.MAX_DURATION_SECONDS + 1)
+
+    assert not session.append("q", "press")
+    assert session.limit_reached
+
+
 def test_elapsed_time_never_goes_negative_when_clock_moves_backwards():
     clock = FakeClock(5.0)
     session = RecordingSession(clock=clock)
