@@ -383,7 +383,7 @@ class SongPlaybackService:
                     host.progress = int(host.note_index * 100 / len(host.song))
                 host._gui_update()
 
-            except Exception:  # noqa: BLE001 - an output error makes this track unsafe to continue
+            except Exception:
                 logger.exception("Text playback stopped after an input/output failure")
                 # Do not retry the same note forever: a persistent keyboard or
                 # MIDI backend error would otherwise keep the UI in Playing
