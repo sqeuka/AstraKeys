@@ -607,6 +607,12 @@ def build_qss(t):
         font-weight: 700;
         background: transparent;
     }}
+    QLabel[role="success"] {{
+        color: {t['success']};
+        font-size: 9pt;
+        font-weight: 650;
+        background: transparent;
+    }}
     QLabel#status_pos {{
         color: {t['text_dim']};
         font-size: 8pt;
