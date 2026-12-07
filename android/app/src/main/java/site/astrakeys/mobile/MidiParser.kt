@@ -1,6 +1,7 @@
 package site.astrakeys.mobile
 
 import java.io.ByteArrayOutputStream
+import java.io.InputStream
 import java.util.ArrayDeque
 import kotlin.math.max
 
@@ -11,6 +12,27 @@ import kotlin.math.max
  * of scope for the first Android companion build.
  */
 object MidiParser {
+    const val MAX_MIDI_FILE_BYTES = 32 * 1024 * 1024
+    private const val MAX_MIDI_EVENTS = 500_000
+
+    fun readLimited(input: InputStream, maxBytes: Int = MAX_MIDI_FILE_BYTES): ByteArray {
+        require(maxBytes > 0) { "Лимит размера MIDI-файла должен быть больше нуля." }
+        val output = ByteArrayOutputStream()
+        val buffer = ByteArray(8 * 1024)
+        var total = 0
+        while (true) {
+            val count = input.read(buffer)
+            if (count < 0) break
+            if (count == 0) continue
+            require(count <= maxBytes - total) {
+                "MIDI-файл превышает лимит размера."
+            }
+            output.write(buffer, 0, count)
+            total += count
+        }
+        return output.toByteArray()
+    }
+
     private data class RawEvent(
         val tick: Long,
         val track: Int,
@@ -24,6 +46,9 @@ object MidiParser {
     private data class ActiveNote(val startMs: Long, val velocity: Int, val pitch: Int)
 
     fun parse(data: ByteArray): List<NoteEvent> {
+        require(data.size <= MAX_MIDI_FILE_BYTES) {
+            "MIDI-файл превышает лимит размера."
+        }
         val reader = Reader(data)
         require(reader.readAscii(4) == "MThd") { "Это не Standard MIDI файл." }
         val headerLength = reader.readInt32()
@@ -93,6 +118,9 @@ object MidiParser {
                             }
                         }
                     }
+                }
+                require(raw.size <= MAX_MIDI_EVENTS) {
+                    "В MIDI-файле слишком много событий."
                 }
             }
         }
