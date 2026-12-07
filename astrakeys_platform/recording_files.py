@@ -81,13 +81,26 @@ class RecordingFileStore:
             "favorite": False,
             "duration": round(max(event["time"] for event in normalized), 2),
         }
-        self.index_store.entries.append(entry)
-        if not self.index_store.save():
-            self.index_store.entries.pop()
-            for path in (json_path, midi_path):
+        appended_entry = False
+        try:
+            self.index_store.entries.append(entry)
+            appended_entry = True
+            if not self.index_store.save():
+                raise OSError("Could not save the recordings index.")
+            return final_name
+        except Exception:
+            logger.exception("Could not commit recording index entry for %s", final_name)
+            if appended_entry:
+                entries = self.index_store.entries
+                if entries and entries[-1] is entry:
+                    entries.pop()
+                else:
+                    entries[:] = [item for item in entries if item is not entry]
+            # JSON and MIDI files are one logical recording. Never leave an
+            # orphaned file behind when its index entry could not be committed.
+            for path in (json_path, midi_path, midi_temp):
                 self._remove_temp_file(path)
             return None
-        return final_name
 
     def update(
         self,
