@@ -23,7 +23,19 @@ object MidiParser {
         while (true) {
             val count = input.read(buffer)
             if (count < 0) break
-            if (count == 0) continue
+            if (count == 0) {
+                // Some custom/content-provider streams may return zero instead
+                // of making progress. Fall back to a single-byte read so the
+                // importer cannot spin forever on a stalled provider.
+                val single = input.read()
+                if (single < 0) break
+                require(total < maxBytes) {
+                    "MIDI-файл превышает лимит размера."
+                }
+                output.write(single)
+                total += 1
+                continue
+            }
             require(count <= maxBytes - total) {
                 "MIDI-файл превышает лимит размера."
             }
