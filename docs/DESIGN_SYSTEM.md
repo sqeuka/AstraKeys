@@ -1,38 +1,71 @@
 # AstraKeys UI design system
 
-The desktop and Android interfaces share one palette and the same semantic color rules. Each platform renders them with its native toolkit (PyQt6/QSS and Jetpack Compose).
+AstraKeys exposes exactly three built-in palettes. Desktop uses PyQt6/QSS; Android uses Jetpack Compose and native Compose animations.
 
-## Core palette
+## 1. Original — pure black + gold
 
-| Role | Hex | Use |
-|---|---:|---|
-| Night canvas | #0B1118 | Main app background |
-| Canvas lift | #101923 | Header, navigation and quiet sections |
-| Surface | #131E29 | Cards and primary panels |
-| Raised surface | #1B2936 | Secondary controls and hover surfaces |
-| Input | #0E1822 | Text inputs and editor surfaces |
-| Primary text | #F0F4F6 | Titles and important content |
-| Secondary text | #A2AFBA | Descriptions and metadata |
-| Muted text | #71818F | Hints and low-priority labels |
-| Champagne | #D9B66F | Primary action, selected state and key focus |
-| Champagne hover | #E8CA8A | Hover/focus highlight |
-| Champagne pressed | #B28C49 | Pressed state and gradient depth |
-| Teal | #78B8AE | Connected/ready/positive states and secondary emphasis |
-| Danger | #D87373 | Destructive actions and recording/error status |
-| Border | #2A3A48 | Quiet separators and panel outlines |
+| Token | Hex |
+|---|---:|
+| Background | #000000 |
+| Raised canvas | #080808 |
+| Surface | #101010 |
+| Raised surface | #181611 |
+| Input | #090909 |
+| Main text | #F5F1E8 |
+| Muted text | #B8AE95 |
+| Gold accent | #D4AF37 |
+| Gold hover | #F0CC5C |
+| Gold pressed | #A9841E |
 
-## Rules
+Classic AstraKeys identity: pure black canvas and gold for primary actions, selected states and important emphasis.
 
-- Use the deep blue-charcoal canvas instead of absolute black. Surfaces differ by value, not by competing saturated hues.
-- Champagne is a deliberate accent, not a background fill for every panel. Reserve it for the most important action, selected navigation, focused controls and playback emphasis.
-- Teal communicates a distinct semantic state: connected, ready, enabled or successfully completed. Do not mix it randomly with champagne for decoration.
-- Keep primary text close to neutral white and metadata blue-grey. Avoid low-contrast grey-on-grey text.
-- Prefer one quiet border per panel. Avoid nested outlines, bright gradients, heavy shadows and repeated badges.
-- Use consistent spacing (multiples of 4 px/dp), 10–14 px/dp control radii and 16–26 px/dp hero/card radii.
-- Keep motion short and functional: roughly 160–200 ms with ease-out curves. Respect reduced-motion expectations where a platform exposes them.
+## 2. Graphite — graphite + warm wood / camel
 
-## Platform mapping
+| Token | Hex |
+|---|---:|
+| Background | #17191C |
+| Raised canvas | #1E2125 |
+| Surface | #25292D |
+| Raised surface | #2D3236 |
+| Input | #1D2226 |
+| Main text | #F3EEE7 |
+| Muted text | #B8ADA1 |
+| Camel accent | #C49A6C |
+| Camel hover | #D6B08A |
+| Camel pressed | #A77D53 |
 
-- Desktop: astrakeys_ui/theme_engine.py is the palette source for the default gold theme. QSS states are semantic and toolkit-native.
-- Android: MainActivity.kt maps the same tokens to Compose colors and native Compose Animation APIs.
-- The gold theme is the default AstraKeys identity; other user-selectable palettes remain available.
+A calm, warm dark palette. Avoid cold purple/blue accents; warm camel is the only brand accent.
+
+## 3. Light — milk / warm beige + soft mint
+
+| Token | Hex |
+|---|---:|
+| Background | #F5F2EA |
+| Raised canvas | #EEEAE0 |
+| Surface | #FFFDF7 |
+| Raised surface | #F2F1E9 |
+| Input | #FFFEFA |
+| Main text | #29383A |
+| Muted text | #657678 |
+| Mint accent | #4F8D7E |
+| Mint hover | #68A595 |
+| Mint pressed | #3B7468 |
+
+Warm ivory surfaces with a muted mint accent, dark readable text and quiet borders.
+
+## Shared rules
+
+- The theme menu must expose only Original, Graphite and Light.
+- Gold, camel and mint belong to their own palette; do not combine all three in one screen.
+- Use semantic success/danger colors only for status and feedback, not decoration.
+- Keep primary text strong, metadata legible and borders quiet.
+- Avoid excessive gradients, nested borders and noisy badges.
+- Prefer consistent 4 px spacing increments, 10–14 px control radii and 16–26 px major card radii.
+- Keep transitions short (about 160–200 ms) and functional.
+
+## Compatibility
+
+Legacy saved theme names are mapped automatically:
+- gold / mono -> Original
+- sand -> Light
+- blue / purple / green / pink / red / cyan / orange / custom -> Graphite
