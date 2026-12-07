@@ -3283,6 +3283,15 @@ class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
             # A QThread wrapper can be deleted by Qt between queued callbacks.
             return False
 
+    def _close_converter_dialog_for_shutdown(self):
+        dialog = getattr(self, "_converter_dialog", None)
+        if dialog is None:
+            return
+        try:
+            dialog.close()
+        except RuntimeError:
+            logger.debug("Converter dialog was already destroyed", exc_info=True)
+
     def closeEvent(self, event):
         threads = self._application_background_threads()
         if any(self._qt_thread_is_running(thread) for thread in threads):
@@ -3309,6 +3318,11 @@ class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
                 return
 
             self.setEnabled(True)
+
+        # The converter is a modal child window. Close it explicitly so
+        # QApplication is not kept alive by a still-visible dialog after the
+        # main window has completed shutdown.
+        self._close_converter_dialog_for_shutdown()
 
         try:
             self.bot.note_input_callback = None
