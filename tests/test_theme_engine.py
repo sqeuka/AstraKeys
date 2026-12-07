@@ -40,6 +40,22 @@ def test_builtin_palettes_have_a_complete_stylesheet_contract():
         assert theme["accent"] in stylesheet
 
 
+def test_default_gold_palette_uses_the_shared_graphite_champagne_tokens():
+    theme = THEMES["gold"]
+
+    assert theme["bg"] == "#0b1118"
+    assert theme["panel"] == "#131e29"
+    assert theme["panel_alt"] == "#1b2936"
+    assert theme["input"] == "#0e1822"
+    assert theme["text"] == "#f0f4f6"
+    assert theme["accent"] == "#d9b66f"
+    assert theme["accent_hover"] == "#e8ca8a"
+    assert theme["success"] == "#78b8ae"
+    stylesheet = build_qss(theme)
+    assert theme["accent"] in stylesheet
+    assert theme["success"] in theme["overlay_highlight"] or theme["success"] in stylesheet
+
+
 def test_theme_selection_rejects_unknown_keys_and_restores_previous_theme():
     previous = get_current_theme_key()
     with pytest.raises(ValueError):
