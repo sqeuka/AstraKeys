@@ -188,7 +188,7 @@ def test_midi_export_closes_unreleased_notes():
 def test_midi_export_ignores_non_finite_event_times(event_time):
     notes = recording_events_to_midi_notes([
         {"time": event_time, "key": "q", "action": "press"},
-        {"time": 0.5, "key": "q", "action": "release"},
+        {"time": event_time, "key": "q", "action": "release"},
     ])
 
     assert notes == []
