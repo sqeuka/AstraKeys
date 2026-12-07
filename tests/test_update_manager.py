@@ -201,6 +201,52 @@ def test_fetch_release_catalog_prefers_atom_and_never_uses_rate_limited_api(monk
     assert not any("api.github.com" in url for url in calls)
 
 
+def test_release_catalog_uses_a_total_budget_and_skips_rest_after_expiry(monkeypatch):
+    from astrakeys_core import update_manager
+
+    update_manager._RELEASE_CATALOG_CACHE.clear()
+    clock = [10.0]
+    calls = []
+
+    def exhausted_atom(_owner, _repo, _timeout, *, deadline):
+        assert deadline == 11.0
+        clock[0] = 11.1
+        raise requests.Timeout("catalogue budget exhausted")
+
+    def unexpected_http(url, **_kwargs):
+        calls.append(url)
+        raise AssertionError("REST fallback must not start after the total budget")
+
+    monkeypatch.setattr(update_manager.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(update_manager, "_fetch_atom_release_catalog", exhausted_atom)
+    monkeypatch.setattr(update_manager.requests, "get", unexpected_http)
+
+    with pytest.raises(RuntimeError, match="time budget"):
+        update_manager.fetch_release_catalog(total_timeout=1.0)
+
+    assert calls == []
+
+
+def test_http_request_timeout_is_clamped_to_remaining_catalogue_budget(monkeypatch):
+    from astrakeys_core import update_manager
+
+    monkeypatch.setattr(update_manager.time, "monotonic", lambda: 5.0)
+
+    assert update_manager._request_timeouts((5.0, 15.0), deadline=5.8) == pytest.approx(
+        (0.4, 0.4)
+    )
+    with pytest.raises(requests.Timeout):
+        update_manager._request_timeouts((5.0, 15.0), deadline=5.0)
+
+
+@pytest.mark.parametrize("budget", [0, -1, float("inf"), float("nan")])
+def test_release_catalog_rejects_invalid_total_budgets(budget):
+    from astrakeys_core import update_manager
+
+    with pytest.raises(ValueError, match="budget"):
+        update_manager.fetch_release_catalog(total_timeout=budget)
+
+
 def test_fetch_release_catalog_caches_the_verified_atom_result(monkeypatch):
     from astrakeys_core import update_manager
 
