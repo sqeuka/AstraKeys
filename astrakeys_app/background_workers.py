@@ -50,24 +50,51 @@ class BulkPlaylistImportWorker(QtCore.QObject):
 class SharedCatalogWorker(QtCore.QObject):
     completed = QtCore.pyqtSignal(object, object)
 
+    def __init__(self):
+        super().__init__()
+        self.cancel_event = threading.Event()
+
+    def cancel(self) -> None:
+        self.cancel_event.set()
+
     @QtCore.pyqtSlot()
     def run(self):
         try:
-            songs = load_shared_catalog()
-            self.completed.emit(songs, "")
+            songs = load_shared_catalog(cancel_event=self.cancel_event)
+            error = "__cancelled__" if self.cancel_event.is_set() else ""
+            self.completed.emit(songs if not error else [], error)
         except Exception as exc:  # noqa: BLE001 - report network errors to the GUI
-            self.completed.emit([], str(exc))
+            error = (
+                "__cancelled__"
+                if self.cancel_event.is_set() or str(exc) == "__cancelled__"
+                else str(exc)
+            )
+            self.completed.emit([], error)
 
 
 class ReleaseCatalogWorker(QtCore.QObject):
     completed = QtCore.pyqtSignal(object, str)
 
+    def __init__(self):
+        super().__init__()
+        self.cancel_event = threading.Event()
+
+    def cancel(self) -> None:
+        self.cancel_event.set()
+
     @QtCore.pyqtSlot()
     def run(self):
         try:
-            self.completed.emit(fetch_release_catalog(), "")
+            releases = fetch_release_catalog(cancel_event=self.cancel_event)
+            error = "__cancelled__" if self.cancel_event.is_set() else ""
+            self.completed.emit(releases if not error else [], error)
         except Exception as exc:  # noqa: BLE001 - return network/API errors to the UI
-            self.completed.emit([], str(exc))
+            error = (
+                "__cancelled__"
+                if self.cancel_event.is_set() or str(exc) == "__cancelled__"
+                else str(exc)
+            )
+            self.completed.emit([], error)
 
 
 class UpdateDownloadWorker(QtCore.QObject):
