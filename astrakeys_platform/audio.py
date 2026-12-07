@@ -59,18 +59,30 @@ class AudioNotePlayer:
         with self._stream_lock:
             if self._stream is not None:
                 return True
+            stream = None
             try:
-                self._stream = self._sounddevice.OutputStream(
+                stream = self._sounddevice.OutputStream(
                     samplerate=self.sample_rate,
                     channels=2,
                     dtype="float32",
                     blocksize=self.BLOCK_SIZE,
                     callback=self._callback,
                 )
-                self._stream.start()
+                stream.start()
+                self._stream = stream
                 return True
             except Exception:
                 logger.exception("Audio stream initialization failed")
+                if stream is not None:
+                    try:
+                        stream.stop()
+                    except Exception:
+                        logger.debug("Failed audio stream stop after startup error", exc_info=True)
+                    try:
+                        stream.close()
+                    except Exception:
+                        logger.debug("Failed audio stream close after startup error", exc_info=True)
+                self._stream = None
                 self.ok = False
                 return False
 
