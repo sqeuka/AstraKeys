@@ -507,7 +507,10 @@ class PianoAccessService : AccessibilityService() {
             }
 
             val platformStrokeLimit = GestureDescription.getMaxStrokeCount()
-            val noteStrokeLimit = (platformStrokeLimit - if (pedalPoint != null) 1 else 0).coerceAtLeast(1)
+            val noteStrokeLimit = PlaybackTimeline.noteStrokeCapacity(
+                platformStrokeLimit,
+                pedalEnabled = pedalMode
+            )
             val plan = PlaybackTimeline.build(
                 events = noteEvents,
                 speed = speed,
