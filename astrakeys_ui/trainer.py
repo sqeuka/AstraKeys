@@ -242,8 +242,17 @@ class TrainerPanel(QtWidgets.QWidget):
         if self._active:
             self.stop_training()
 
+    def _show_playback_conflict(self):
+        """Stop claiming to listen when another playback engine owns input."""
+        self._active = False
+        self.start_btn.setText(self._tr("trainer.start"))
+        self.feedback_label.setText(self._tr("trainer.stop_playback_first"))
+
     def restart_training(self):
         if self._session is None:
+            return
+        if not self._stop_competing_playback():
+            self._show_playback_conflict()
             return
         self._session.restart()
         self._active = True
@@ -258,6 +267,7 @@ class TrainerPanel(QtWidgets.QWidget):
         if not self._active or action != "press" or self._session is None:
             return
         if self.bot.playing or self.bot.is_playback:
+            self._show_playback_conflict()
             return
         result = self._session.press(key, timestamp=timestamp)
         if result == "partial":
