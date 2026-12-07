@@ -639,9 +639,11 @@ threading.Timer, so persistence callbacks stay on the GUI thread.
 
 
 Shutdown remains idempotent while allowing repeated join attempts after a worker
-exceeds the first timeout. The runtime logs workers that remain alive, and
-one-time shutdown callbacks and key release are not repeated on subsequent
-cleanup attempts.
+exceeds the first timeout. The runtime logs workers that remain alive.
+Successfully completed shutdown callbacks are not repeated; callbacks that
+raise remain retryable. Concurrent stop requests are serialized, held keys are
+released only after managed workers have stopped, and a failed native timer
+close retains its handle for another cleanup attempt.
 
 
 macOS bundle naming: Nuitka app-mode derives the .app directory from the input
@@ -748,3 +750,28 @@ PR #38 остаётся отдельной веткой до завершени�
 
 Добавлены тесты палитр, пользовательской регистрации, цветового парсера,
 интерполяции, генерации QSS и импорта без PyQt.
+
+
+## Дополнение: устойчивость ввода, аудио и завершения — 7 декабря 2026
+
+В PR #42 добавлены регрессионные защиты на физические границы приложения:
+
+- KeyboardInputRouter игнорирует системный autorepeat как повторное нажатие и
+  различает левый/правый Ctrl, Alt и Shift, пока обе физические клавиши удерживаются.
+- Тренажёр прекращает показывать состояние прослушивания, когда во время занятия
+  запускается автопроигрывание или MIDI; остановка транспорта перед стартом и
+  перезапуском тренировки проверяется отдельно.
+- ApplicationRuntime сериализует одновременные shutdown-вызовы и повторяет
+  операции освобождения клавиш, остановки listener и закрытия native timer,
+  если предыдущая попытка завершилась исключением. Финальный release клавиш
+  выполняется после остановки управляемых worker-потоков.
+- PrecisionWaiter отклоняет нечисловые/бесконечные интервалы, учитывает отмену
+  точно на границе дедлайна и сохраняет handle, если ОС не закрыла его.
+- Аудиоплеер балансирует перекрывающиеся нажатия одной MIDI-высоты и закрывает
+  частично созданный stream при ошибке его запуска.
+- Android MIDI import читает поток с лимитом 32 МБ; парсер ограничивает число
+  сохранённых событий, чтобы ошибочный файл не мог неограниченно наращивать память.
+
+Эти проверки защищают обработку событий, форматы и lifecycle-контракты. Они не
+заменяют ручную проверку реальных MIDI/audio-устройств, игровых окон и
+платформенных разрешений.
