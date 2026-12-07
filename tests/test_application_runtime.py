@@ -8,8 +8,14 @@ class FakeKeyboardBackend:
 
     def __init__(self):
         self.listener_stopped = Event()
+        self.stop_failures = 0
+        self.stop_calls = 0
 
     def stop_listening(self):
+        self.stop_calls += 1
+        if self.stop_failures:
+            self.stop_failures -= 1
+            raise RuntimeError("listener shutdown temporarily failed")
         self.listener_stopped.set()
         return True
 
@@ -29,6 +35,7 @@ class FakeRuntimeHost:
         self.freeze_note = True
         self.stop_playback_calls = 0
         self.release_calls = 0
+        self.release_failures = 0
         self.pedal_states = []
         self.resource_close_calls = 0
 
@@ -55,6 +62,9 @@ class FakeRuntimeHost:
 
     def release_all(self):
         self.release_calls += 1
+        if self.release_failures:
+            self.release_failures -= 1
+            raise RuntimeError("key release temporarily failed")
 
 
 def test_application_runtime_owns_worker_start_and_shutdown():
@@ -197,6 +207,40 @@ def test_runtime_retries_resource_cleanup_after_a_close_failure():
 
     runtime.stop()
     assert host.resource_close_calls == 2
+
+
+def test_runtime_retries_key_release_after_a_temporary_failure():
+    host = FakeRuntimeHost()
+    host.release_failures = 1
+    runtime = ApplicationRuntime(host)
+
+    runtime.stop()
+    assert host.release_calls == 1
+
+    runtime.stop()
+    assert host.release_calls == 2
+
+    runtime.stop()
+    assert host.release_calls == 2
+
+
+def test_runtime_retries_stopping_keyboard_listener_after_a_temporary_failure():
+    host = FakeRuntimeHost()
+    host.keyboard_backend.stop_failures = 1
+    runtime = ApplicationRuntime(host, join_timeout=0.01)
+
+    assert runtime.start() is True
+    assert host.listener_started.wait(1)
+    runtime.stop()
+
+    assert host.keyboard_backend.stop_calls == 1
+    assert not host.keyboard_backend.listener_stopped.is_set()
+
+    runtime.stop()
+
+    assert host.keyboard_backend.stop_calls == 2
+    assert host.keyboard_backend.listener_stopped.is_set()
+    assert all(not worker.is_alive() for worker in runtime.workers.values())
 
 
 def test_runtime_closes_host_resources_only_after_all_workers_exit():
