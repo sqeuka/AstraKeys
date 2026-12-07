@@ -221,6 +221,6 @@ def test_add_song_initializes_first_playlist_entry_and_clears_draft(monkeypatch)
 
     assert bot.playlist == [("New song", "q w e")]
     assert (bot.song_name, bot.song, bot.note_index, bot.progress) == ("New song", "q w e", 0, 0)
-    assert calls == ["reset", "profile", "timer_stop", "refresh", "save"]
+    assert calls == ["save", "reset", "profile", "timer_stop", "refresh"]
     assert drafts == [""]
     assert host.song_input.toPlainText() == ""
