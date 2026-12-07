@@ -89,6 +89,7 @@ def load_playlist_sources(
     *,
     options: ConversionOptions | None = None,
     progress: Callable[[int, int, str], None] | None = None,
+    cancel_event=None,
 ) -> tuple[list[tuple[str, str]], list[str]]:
     """Load TXT/JSON/MIDI songs and ZIP collections without extracting archives.
 
@@ -97,21 +98,36 @@ def load_playlist_sources(
     """
     conversion_options = options or ConversionOptions()
     conversion_options.validate()
+
+    def cancelled() -> bool:
+        return cancel_event is not None and cancel_event.is_set()
+
+    if cancelled():
+        return [], []
+
     files: list[Path] = []
     source_limit_exceeded = False
     for source in sources:
+        if cancelled():
+            return [], []
         path = Path(source)
         if path.is_dir():
             remaining = MAX_IMPORT_SONGS - len(files)
+
+            def directory_candidates():
+                for candidate in path.rglob("*"):
+                    if cancelled():
+                        return
+                    if candidate.is_file() and not candidate.is_symlink():
+                        yield candidate
+
             directory_files = nsmallest(
                 remaining + 1,
-                (
-                    candidate
-                    for candidate in path.rglob("*")
-                    if candidate.is_file() and not candidate.is_symlink()
-                ),
+                directory_candidates(),
                 key=lambda candidate: str(candidate).casefold(),
             )
+            if cancelled():
+                return [], []
             if len(directory_files) > remaining:
                 source_limit_exceeded = True
                 break
@@ -139,6 +155,8 @@ def load_playlist_sources(
 
     try:
         for path in files:
+            if cancelled():
+                return [], []
             suffix = path.suffix.casefold()
             if suffix == ".zip":
                 try:
@@ -161,6 +179,8 @@ def load_playlist_sources(
                     continue
 
                 try:
+                    if cancelled():
+                        return [], []
                     infos = archive.infolist()
                 except (OSError, zipfile.BadZipFile) as exc:
                     errors.append(f"{path.name}: повреждён список файлов ZIP ({exc})")
@@ -178,6 +198,8 @@ def load_playlist_sources(
                 seen_member_names = set()
                 invalid_archive_reason = None
                 for info in infos:
+                    if cancelled():
+                        return [], []
                     if info.is_dir():
                         continue
                     raw_name = info.filename
@@ -225,6 +247,8 @@ def load_playlist_sources(
                     continue
 
                 for info in eligible:
+                    if cancelled():
+                        return [], []
                     member_suffix = PurePosixPath(info.filename).suffix.casefold()
                     title = PurePosixPath(info.filename).stem.strip() or path.stem
                     if info.file_size > MAX_IMPORT_ENTRY_BYTES:
@@ -253,6 +277,8 @@ def load_playlist_sources(
                 scan_archive = None
                 continue
 
+            if cancelled():
+                return [], []
             if suffix not in (MIDI_EXTENSIONS | {".txt", ".json"}):
                 errors.append(f"{path.name}: неподдерживаемый формат.")
                 continue
@@ -299,6 +325,8 @@ def load_playlist_sources(
         active_archive: zipfile.ZipFile | None = None
         try:
             for index, (source_path, member, name, suffix, _size) in enumerate(jobs, start=1):
+                if cancelled():
+                    return [], []
                 try:
                     if member is None:
                         if active_archive is not None:
@@ -317,6 +345,8 @@ def load_playlist_sources(
                             raise OSError(f"Could not open ZIP archive: {source_path.name}")
                         data = active_archive.read(member)
 
+                    if cancelled():
+                        return [], []
                     songs.extend(
                         _songs_from_bytes(name, suffix, data, conversion_options)
                     )
