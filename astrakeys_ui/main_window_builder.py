@@ -8,6 +8,7 @@ from .composition_editor import CompositionEditorWidget
 from .settings_panels import build_midi_tab, build_settings_tab
 from .trainer import TrainerPanel
 from .widgets import HoverButton
+from .theme_engine import get_current_theme_key
 
 
 def build_main_window(
@@ -45,6 +46,7 @@ def build_main_window(
         translation_key = "theme." + theme_key
         action = theme_menu.addAction(translate(translation_key))
         action.setCheckable(True)
+        action.setChecked(theme_key == get_current_theme_key())
         action.triggered.connect(
             lambda _checked=False, target=theme_key: self._animate_theme(target)
         )
