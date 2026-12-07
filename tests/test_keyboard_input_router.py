@@ -96,6 +96,24 @@ def test_router_ignores_os_autorepeat_until_the_physical_key_is_released():
     assert notes == [("q", "press"), ("q", "release")]
 
 
+def test_zero_virtual_key_codes_fall_back_to_character_identity():
+    backend, actions, pedals, notes = make_router()
+
+    backend.on_press(key_event(char="q", vk=0))
+    backend.on_press(key_event(char="w", vk=0))
+    backend.on_release(key_event(char="q", vk=0))
+    backend.on_release(key_event(char="w", vk=0))
+
+    assert actions == []
+    assert pedals == []
+    assert notes == [
+        ("q", "press"),
+        ("w", "press"),
+        ("q", "release"),
+        ("w", "release"),
+    ]
+
+
 def test_hotkey_release_does_not_leak_into_manual_note_recording():
     backend, actions, pedals, notes = make_router(
         hotkeys={"record": "ctrl+q"}
