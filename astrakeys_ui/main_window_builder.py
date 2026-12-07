@@ -40,21 +40,18 @@ def build_main_window(
 
     self.theme_btn = self._icon_btn("◐", "titlebar.theme_tooltip", size=28)
     theme_menu = QtWidgets.QMenu(self.theme_btn)
-    cycle_theme_action = theme_menu.addAction(translate("titlebar.theme_tooltip"))
-    cycle_theme_action.triggered.connect(self._cycle_theme)
-    custom_theme_action = theme_menu.addAction(translate("titlebar.custom_theme"))
-    custom_theme_action.triggered.connect(self._open_custom_theme)
-    self._i18n_widgets.setdefault("titlebar.theme_tooltip", []).append(
-        ("text", cycle_theme_action)
-    )
-    self._i18n_widgets.setdefault("titlebar.custom_theme", []).append(
-        ("text", custom_theme_action)
-    )
-    self.theme_menu_actions = {
-        "cycle": cycle_theme_action,
-        "custom": custom_theme_action,
-    }
-    self.theme_btn.setMenu(theme_menu)
+    self.theme_menu_actions = {}
+    for theme_key in ("original", "graphite", "light"):
+        translation_key = "theme." + theme_key
+        action = theme_menu.addAction(translate(translation_key))
+        action.setCheckable(True)
+        action.triggered.connect(
+            lambda _checked=False, target=theme_key: self._animate_theme(target)
+        )
+        self.theme_menu_actions[theme_key] = action
+        self._i18n_widgets.setdefault(translation_key, []).append(
+            ("text", action)
+        )
     title_layout.addWidget(self.theme_btn)
 
     self.lang_combo = QtWidgets.QComboBox()
