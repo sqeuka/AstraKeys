@@ -108,6 +108,13 @@ class SongPlaybackService:
         while not should_stop():
             try:
                 if host.song.startswith(TIMED_MARKER):
+                    if current_chord:
+                        host._release_active_chord(
+                            current_chord, ctrl=host._current_chord_ctrl
+                        )
+                        current_chord = None
+                        current_note_delays = {}
+                    host._release_ctrl()
                     time.sleep(0.1)
                     continue
 
@@ -391,6 +398,16 @@ class SongPlaybackService:
                     current_chord = None
                     current_note_delays = {}
                 host._release_ctrl()
+                try:
+                    # _press_chord_groups can fail after partially pressing a
+                    # chord but before returning its key list. The local
+                    # current_chord is then empty, so perform a full emergency
+                    # release before retrying the playback loop.
+                    host.release_all()
+                except Exception:
+                    logger.exception(
+                        "Could not release all devices during playback recovery"
+                    )
                 time.sleep(0.05)
 
         # Cooperative shutdown must release any chord that was active when
