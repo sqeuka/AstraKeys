@@ -193,9 +193,29 @@ class TrainerPanel(QtWidgets.QWidget):
                 self._tr("trainer.song_ready", count=len(notes))
             )
 
+    def _stop_competing_playback(self) -> bool:
+        """Ensure autoplay cannot consume keys intended for the trainer."""
+        if not (
+            bool(getattr(self.bot, "playing", False))
+            or bool(getattr(self.bot, "is_playback", False))
+        ):
+            return True
+
+        stop_transport = getattr(self.bot, "stop_transport", None)
+        if not callable(stop_transport):
+            return False
+        stop_transport()
+        return not (
+            bool(getattr(self.bot, "playing", False))
+            or bool(getattr(self.bot, "is_playback", False))
+        )
+
     def toggle_training(self):
         if self._active:
             self.stop_training()
+            return
+        if not self._stop_competing_playback():
+            self.feedback_label.setText(self._tr("trainer.stop_playback_first"))
             return
         notes = extract_practice_notes(
             self.song_combo.currentData() or "",
