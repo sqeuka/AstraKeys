@@ -126,8 +126,10 @@ def load_playlist_sources(
 
     if source_limit_exceeded:
         return [], [
-            f"В выбранных источниках больше {MAX_IMPORT_SONGS:,} файлов; "
-            "разделите коллекцию на части."
+            (
+                f"В выбранных источниках больше {MAX_IMPORT_SONGS:,} файлов; "
+                "разделите коллекцию на части."
+            )
         ]
 
     errors: list[str] = []
@@ -233,13 +235,17 @@ def load_playlist_sources(
                         continue
                     if len(jobs) >= MAX_IMPORT_SONGS:
                         return [], errors + [
-                            f"В коллекции больше {MAX_IMPORT_SONGS:,} файлов; "
-                            "разделите её на части."
+                            (
+                                f"В коллекции больше {MAX_IMPORT_SONGS:,} файлов; "
+                                "разделите её на части."
+                            )
                         ]
                     if total_bytes + info.file_size > MAX_IMPORT_TOTAL_BYTES:
                         return [], errors + [
-                            "Общий размер коллекции превышает допустимый лимит "
-                            f"{MAX_IMPORT_TOTAL_BYTES // (1024 * 1024)} МБ."
+                            (
+                                "Общий размер коллекции превышает допустимый лимит "
+                                f"{MAX_IMPORT_TOTAL_BYTES // (1024 * 1024)} МБ."
+                            )
                         ]
                     total_bytes += info.file_size
                     jobs.append((path, info.filename, title, member_suffix, info.file_size))
@@ -263,13 +269,17 @@ def load_playlist_sources(
                 continue
             if len(jobs) >= MAX_IMPORT_SONGS:
                 return [], errors + [
-                    f"В коллекции больше {MAX_IMPORT_SONGS:,} файлов; "
-                    "разделите её на части."
+                    (
+                        f"В коллекции больше {MAX_IMPORT_SONGS:,} файлов; "
+                        "разделите её на части."
+                    )
                 ]
             if total_bytes + size > MAX_IMPORT_TOTAL_BYTES:
                 return [], errors + [
-                    "Общий размер коллекции превышает допустимый лимит "
-                    f"{MAX_IMPORT_TOTAL_BYTES // (1024 * 1024)} МБ."
+                    (
+                        "Общий размер коллекции превышает допустимый лимит "
+                        f"{MAX_IMPORT_TOTAL_BYTES // (1024 * 1024)} МБ."
+                    )
                 ]
             total_bytes += size
             jobs.append((path, None, path.stem.strip() or path.name, suffix, size))
