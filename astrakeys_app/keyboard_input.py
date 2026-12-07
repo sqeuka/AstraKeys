@@ -53,7 +53,9 @@ class KeyboardInputRouter:
         virtual_key = getattr(key, "vk", None)
         try:
             if virtual_key is not None:
-                return ("vk", int(virtual_key))
+                normalized_vk = int(virtual_key)
+                if normalized_vk > 0:
+                    return ("vk", normalized_vk)
         except (TypeError, ValueError, OverflowError):
             pass
 
