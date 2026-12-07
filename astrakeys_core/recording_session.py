@@ -116,6 +116,7 @@ class RecordingSession:
 
             elapsed = max(0.0, now - self._start_time)
             if elapsed > self.MAX_DURATION_SECONDS:
+                self._limit_reached = True
                 return False
             self._events.append(
                 {
@@ -143,7 +144,7 @@ class RecordingSession:
                 except (TypeError, ValueError, OverflowError):
                     now = float("nan")
                 if math.isfinite(now):
-                    end_time = max(0.0, now - self._start_time)
+                    end_time = max(last_event_time, now - self._start_time)
             end_time = min(end_time, self.MAX_DURATION_SECONDS)
 
             capture = RecordingCapture(
