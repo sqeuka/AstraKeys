@@ -145,6 +145,31 @@ def test_wait_until_checks_cancellation_between_short_waits(monkeypatch):
     assert len(cancel_checks) == 2
 
 
+def test_wait_rejects_non_finite_durations_without_sleeping(monkeypatch):
+    sleeps = []
+    monkeypatch.setattr(
+        "astrakeys_platform.precision_wait.time.sleep",
+        lambda seconds: sleeps.append(seconds),
+    )
+    waiter = PrecisionWaiter(platform_name="Linux")
+
+    waiter.wait(float("inf"))
+    waiter.wait(float("nan"))
+
+    assert sleeps == []
+
+
+def test_wait_until_honors_cancellation_at_an_elapsed_deadline(monkeypatch):
+    monkeypatch.setattr(
+        "astrakeys_platform.precision_wait.time.perf_counter",
+        lambda: 1.0,
+    )
+    waiter = PrecisionWaiter(platform_name="Linux")
+
+    assert waiter.wait_until(0.5, cancel_fn=lambda: True) is False
+    assert waiter.wait_until(0.5, cancel_fn=lambda: False) is True
+
+
 def test_wait_until_rejects_non_finite_deadlines():
     waiter = PrecisionWaiter(platform_name="Linux")
 
