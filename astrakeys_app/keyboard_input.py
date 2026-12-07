@@ -43,6 +43,9 @@ class KeyboardInputRouter:
         self.on_note_event = on_note_event
         self._windows = (os.name == "nt") if platform_name is None else platform_name == "nt"
         self._pressed: set[str] = set()
+        self._modifier_identities: dict[str, set[tuple[str, object]]] = {
+            name: set() for name in ("ctrl", "alt", "shift")
+        }
         self._held_key_state = KeyboardKeyState()
         self._suppressed_hotkey_releases: set[tuple[str, object]] = set()
 
@@ -116,7 +119,11 @@ class KeyboardInputRouter:
         try:
             modifier = self._modifier_name(key)
             if modifier:
-                self._pressed.add(modifier)
+                identity = self._key_identity(key)
+                held = self._modifier_identities[modifier]
+                if identity not in held:
+                    held.add(identity)
+                    self._pressed.add(modifier)
                 return
 
             key_char = self._normalized_key_char(key)
@@ -148,7 +155,11 @@ class KeyboardInputRouter:
         try:
             modifier = self._modifier_name(key)
             if modifier:
-                self._pressed.discard(modifier)
+                identity = self._key_identity(key)
+                held = self._modifier_identities[modifier]
+                held.discard(identity)
+                if not held:
+                    self._pressed.discard(modifier)
                 return
 
             identity = self._key_identity(key)
