@@ -115,9 +115,9 @@ class AudioNotePlayer:
             velocity_value = float(velocity)
         except (TypeError, ValueError, OverflowError):
             return
-        if not math.isfinite(velocity_value):
+        if not math.isfinite(velocity_value) or velocity_value < 0:
             return
-        if velocity_value <= 0:
+        if velocity_value == 0:
             # Match MIDI semantics: note_on with velocity zero is note_off.
             self.note_off(note_number)
             return
