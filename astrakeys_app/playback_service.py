@@ -193,5 +193,11 @@ class TimedPlaybackService:
         except Exception:
             logger.exception("Timed playback worker failed while sending a key event")
         finally:
-            waiter.close()
-            finish_playback()
+            try:
+                waiter.close()
+            except Exception:
+                # A native timer close failure must not skip the transport
+                # reset or key-release path below.
+                logger.exception("Could not close the timed playback precision timer")
+            finally:
+                finish_playback()
