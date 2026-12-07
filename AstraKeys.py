@@ -3231,7 +3231,7 @@ class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
 
 
 
-def _run_packaged_self_test(report_path=None):
+def _run_packaged_self_test(report_path=None, *, include_gui=False):
     """Check that the frozen application contains the runtime modules it needs."""
     keyboard_backend = PynputKeyboardBackend()
     checks = {
@@ -3288,6 +3288,65 @@ def _run_packaged_self_test(report_path=None):
         },
     }
 
+    # The legacy package self-test validates imports and bundled capabilities,
+    # but does not construct the real desktop window. Release builds opt into
+    # this integration check so startup regressions cannot pass unnoticed.
+    if include_gui:
+        gui_checks = {
+            "main_window_constructed": False,
+            "main_window_visible": False,
+            "gui_event_loop": False,
+        }
+        app = None
+        gui = None
+        runtime = None
+        try:
+            bot = RobloxPianoBot([])
+            app = QtWidgets.QApplication([sys.argv[0], "--self-test-gui"])
+            app.setStyle("Fusion")
+            app.setFont(QtGui.QFont("Segoe UI", 9))
+            apply_theme(app)
+
+            gui = BotGUI(bot)
+            gui_checks["main_window_constructed"] = True
+
+            runtime = bot.application_runtime
+            app.aboutToQuit.connect(runtime.stop)
+            runtime.start()
+            gui.show()
+            app.processEvents()
+            gui_checks["main_window_visible"] = bool(
+                gui.isVisible() and gui.windowHandle() is not None
+            )
+
+            # Exercise the real Qt event loop briefly. This also allows the
+            # startup timers (fade-in, titlebar setup, draft restore) to run.
+            QtCore.QTimer.singleShot(500, app.quit)
+            exit_code = app.exec()
+            gui_checks["gui_event_loop"] = exit_code == 0
+        except Exception:
+            logger.exception("Packaged GUI startup self-test failed")
+        finally:
+            if runtime is not None:
+                try:
+                    runtime.stop()
+                except Exception:
+                    logger.exception("Could not stop runtime after GUI self-test")
+            if gui is not None:
+                try:
+                    gui.close()
+                except Exception:
+                    logger.exception("Could not close GUI after startup self-test")
+            if app is not None:
+                try:
+                    app.quit()
+                except Exception:
+                    pass
+
+        checks.update(gui_checks)
+        report["gui_startup"] = all(gui_checks.values())
+        report["ok"] = all(checks.values())
+
     if report_path:
         try:
             absolute_path = os.path.abspath(report_path)
@@ -3322,14 +3381,17 @@ def main(argv=None):
 
     _initialize_application_environment()
 
-    if "--self-test" in arguments:
+    if "--self-test" in arguments or "--self-test-gui" in arguments:
         report_path = None
         if "--self-test-report" in arguments:
             report_index = arguments.index("--self-test-report")
             if report_index + 1 >= len(arguments):
                 raise SystemExit("--self-test-report requires a file path")
             report_path = arguments[report_index + 1]
-        return _run_packaged_self_test(report_path)
+        return _run_packaged_self_test(
+            report_path,
+            include_gui="--self-test-gui" in arguments,
+        )
 
     # Пустой плейлист по умолчанию — никаких демок, Play на пустой песне ничего не делает.
     default_playlist = []
