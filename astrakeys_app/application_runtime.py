@@ -46,6 +46,7 @@ class ApplicationRuntime:
         self._started = False
         self._stopped = False
         self._resources_closed = False
+        self._resources_closing = False
 
     @property
     def stop_event(self) -> Event:
@@ -218,18 +219,29 @@ class ApplicationRuntime:
         with self._lock:
             resources_can_close = (
                 not self._resources_closed
+                and not self._resources_closing
                 and all(not worker.is_alive() for worker in self._workers.values())
             )
             if resources_can_close:
-                self._resources_closed = True
+                self._resources_closing = True
         if resources_can_close:
-            close_resources = getattr(
-                self.host, "close_runtime_resources", None
-            )
-            if callable(close_resources):
-                try:
+            close_succeeded = False
+            try:
+                close_resources = getattr(
+                    self.host, "close_runtime_resources", None
+                )
+                if callable(close_resources):
                     close_resources()
-                except Exception:
-                    logger.exception(
-                        "Could not close platform resources during shutdown"
-                    )
+                close_succeeded = True
+            except Exception:
+                logger.exception(
+                    "Could not close platform resources during shutdown"
+                )
+            finally:
+                # A failed device close is retryable on the next stop() call.
+                # The in-progress flag also prevents concurrent callers from
+                # closing the same native resource twice.
+                with self._lock:
+                    self._resources_closing = False
+                    if close_succeeded:
+                        self._resources_closed = True
