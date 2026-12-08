@@ -327,7 +327,7 @@ def build_main_window(
     self.playlist_tabs.currentChanged.connect(self._on_playlist_tab_changed)
     left.addWidget(self.playlist_tabs, 1)
 
-    # Player controls live below the playlist in the compact vertical layout.
+    # Player controls sit beside the playlist in the main workspace.
     right_panel = QtWidgets.QScrollArea()
     right_panel.setObjectName("player_scroll_area")
     right_panel.setWidgetResizable(True)
@@ -336,7 +336,6 @@ def build_main_window(
         QtCore.Qt.ScrollBarPolicy.ScrollBarAlwaysOff
     )
     right_panel.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
-    right_panel.setMinimumWidth(0)
     right_content = QtWidgets.QWidget()
     right_content.setObjectName("player_panel")
     right = QtWidgets.QVBoxLayout(right_content)
