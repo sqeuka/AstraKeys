@@ -436,7 +436,7 @@ def fetch_release_catalog(
         )
         _RELEASE_CATALOG_CACHE[cache_key] = (time.monotonic(), catalog)
         return _copy_release_catalog(catalog)
-    except Exception as exc:  # noqa: BLE001 - attempt the REST fallback below
+    except Exception as exc:
         if cancel_event is not None and cancel_event.is_set():
             raise RuntimeError("__cancelled__") from exc
         atom_error = exc
