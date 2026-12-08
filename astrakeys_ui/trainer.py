@@ -25,8 +25,8 @@ class TrainerPanel(QtWidgets.QWidget):
 
     def _build_ui(self):
         root = QtWidgets.QVBoxLayout(self)
-        root.setContentsMargins(12, 8, 12, 12)
-        root.setSpacing(10)
+        root.setContentsMargins(16, 12, 16, 16)
+        root.setSpacing(12)
 
         self.heading_label = QtWidgets.QLabel(self._tr("trainer.title"))
         self.heading_label.setObjectName("section_label")
@@ -141,13 +141,6 @@ class TrainerPanel(QtWidgets.QWidget):
         root.addLayout(controls)
         root.addStretch(1)
 
-        self.setStyleSheet(
-            "#trainer_card { border: 1px solid palette(mid); border-radius: 10px; }"
-            "#trainer_target { border: 1px solid palette(highlight); border-radius: 14px; }"
-            "#trainer_target_note { font-size: 30pt; font-weight: 700; }"
-            "#status_success { color: #43b581; font-weight: 600; }"
-            "#status_error { color: #e06b6b; font-weight: 600; }"
-        )
 
     def refresh_songs(self):
         selected = self.song_combo.currentData()
