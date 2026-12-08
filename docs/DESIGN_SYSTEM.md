@@ -63,6 +63,17 @@ Warm ivory surfaces with a muted mint accent, dark readable text and quiet borde
 - Prefer consistent 4 px spacing increments, 10–14 px control radii and 16–26 px major card radii.
 - Keep transitions short (about 160–200 ms) and functional.
 
+
+## Desktop layout refinement
+
+The desktop player uses a quiet, task-first hierarchy:
+- Primary navigation is a segmented row. The selected section gets the palette's soft accent, not a bright filled button.
+- Playlist title and item count share one line; search and the track list stay grouped below.
+- The current track is visible beside the player heading. A thin progress line communicates playback position without adding another card or badge.
+- Transport actions sit on one subdued surface. Play remains the sole strong primary action; freeze, record, next, pause and recordings stay secondary.
+- Use monochrome text symbols for compact actions rather than platform-dependent colored emoji glyphs.
+- Keep the existing three palettes and use their semantic tokens for every new surface and interaction state.
+
 ## Compatibility
 
 Legacy saved theme names are mapped automatically:
