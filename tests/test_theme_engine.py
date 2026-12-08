@@ -151,6 +151,12 @@ def test_stylesheet_contains_quiet_navigation_and_player_surface_states():
     assert "QFrame#transport_panel" in stylesheet
     assert "QProgressBar#playback_progress" in stylesheet
     assert "QWidget#player_content" in stylesheet
+    assert "QFrame#trainer_card" in stylesheet
+    assert "QFrame#trainer_target" in stylesheet
+    assert "QLabel#trainer_target_note" in stylesheet
+    assert "QLabel#status_success" in stylesheet
+    assert "QLabel#status_error" in stylesheet
+    assert "QFrame#statusbar" in stylesheet
 
 
 def test_stylesheet_contains_only_one_menu_rule_set():
