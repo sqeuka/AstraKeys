@@ -122,6 +122,13 @@ def test_build_main_window_constructs_all_sections_and_major_controls():
     assert host.trainer_panel is not None
     assert host.composition_editor is not None
     assert host.main_splitter.count() == 2
+    assert host.main_splitter.orientation() == QtCore.Qt.Orientation.Horizontal
+    assert host.main_splitter.widget(0).objectName() == "playlist_panel"
+    assert host.main_splitter.widget(1).widget().objectName() == "player_panel"
+    assert all(
+        button.property("role") == "nav"
+        for button in host.navigation_buttons.values()
+    )
     assert host.calls[-2:] == ["configure_edition", ("section", "autoplayer")]
 
 

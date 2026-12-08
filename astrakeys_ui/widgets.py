@@ -8,8 +8,8 @@ from PyQt6 import QtCore, QtWidgets
 class HoverButton(QtWidgets.QPushButton):
     """Push button with a subtle opacity transition on hover."""
 
-    HOVER_OPACITY = 0.82
-    ANIMATION_DURATION_MS = 140
+    HOVER_OPACITY = 0.94
+    ANIMATION_DURATION_MS = 160
 
     def __init__(self, text: str = "", parent: QtWidgets.QWidget | None = None):
         super().__init__(text, parent)

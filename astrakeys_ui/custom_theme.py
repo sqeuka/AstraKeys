@@ -24,9 +24,13 @@ class CustomThemeDialog(QtWidgets.QDialog):
         self._color_picker = color_picker
 
         self.setWindowTitle(self._translate("theme_custom.title"))
-        self.setMinimumSize(360, 240)
+        self.setMinimumSize(420, 270)
         layout = QtWidgets.QVBoxLayout(self)
+        layout.setContentsMargins(20, 18, 20, 18)
+        layout.setSpacing(12)
         form = QtWidgets.QFormLayout()
+        form.setHorizontalSpacing(14)
+        form.setVerticalSpacing(12)
         self.acc_btn = self._color_button("#d4af37")
         self.bg_btn = self._color_button("#0a0a0a")
         self.text_btn = self._color_button("#f5f3f1")
@@ -54,20 +58,28 @@ class CustomThemeDialog(QtWidgets.QDialog):
         button = self._button_factory(initial)
         button._color = initial
         button.clicked.connect(lambda: self._pick(button))
-        button.setStyleSheet(
-            f"background: {initial}; color: {initial}; min-height: 28px;"
-        )
+        self._style_color_button(button, initial)
         return button
+
+    @staticmethod
+    def _style_color_button(button: QtWidgets.QPushButton, color: str) -> None:
+        foreground = "#171717" if QtGui.QColor(color).lightness() >= 145 else "#ffffff"
+        button.setText(color)
+        button.setStyleSheet(
+            "QPushButton {"
+            f"background-color: {color}; color: {foreground}; "
+            "border: 1px solid rgba(127, 127, 127, 0.45); "
+            "border-radius: 8px; min-height: 34px; padding: 5px 12px; "
+            "font-weight: 600; }"
+            "QPushButton:hover { border-color: rgba(127, 127, 127, 0.9); }"
+        )
 
     def _pick(self, button: QtWidgets.QPushButton) -> None:
         color = self._color_picker(QtGui.QColor(button._color), self)
         if color.isValid():
             hex_color = color.name()
             button._color = hex_color
-            button.setText(hex_color)
-            button.setStyleSheet(
-                f"background: {hex_color}; color: {hex_color}; min-height: 28px;"
-            )
+            self._style_color_button(button, hex_color)
 
     def get_colors(self) -> tuple[str, str, str]:
         return self.acc_btn._color, self.bg_btn._color, self.text_btn._color

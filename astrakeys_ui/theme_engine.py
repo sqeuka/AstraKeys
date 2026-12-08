@@ -264,15 +264,15 @@ def build_qss(t):
     QWidget {{
         background: {t['bg']};
         color: {t['text']};
-        font-family: 'Segoe UI', 'Inter', Arial, sans-serif;
-        font-size: 9pt;
+        font-family: 'Segoe UI Variable', 'Segoe UI', 'Inter', Arial, sans-serif;
+        font-size: 9.5pt;
     }}
     QToolTip {{
         background: {t['panel']};
         color: {t['text']};
         border: 1px solid {t['border_accent']};
-        padding: 4px 8px;
-        border-radius: 4px;
+        padding: 6px 10px;
+        border-radius: 7px;
     }}
     QMenu {{
         background: {t['panel']};
@@ -299,10 +299,10 @@ def build_qss(t):
         background: {t['panel_alt']};
         color: {t['text']};
         border: 1px solid {t['border']};
-        border-radius: 7px;
-        padding: 6px 14px;
-        min-height: 20px;
-        font-weight: 500;
+        border-radius: 8px;
+        padding: 8px 14px;
+        min-height: 22px;
+        font-weight: 600;
     }}
     QPushButton:hover {{
         background: {t['panel']};
@@ -313,6 +313,33 @@ def build_qss(t):
         color: {t['text_dim']};
         border-color: {t['border']};
         background: {t['bg_alt']};
+    }}
+    QPushButton[role="nav"] {{
+        background: transparent;
+        color: {t['text_muted']};
+        border: 1px solid transparent;
+        border-radius: 9px;
+        padding: 8px 14px;
+        min-height: 22px;
+        font-weight: 600;
+    }}
+    QPushButton[role="nav"]:hover {{
+        background: {t['panel_alt']};
+        color: {t['text']};
+        border-color: {t['border']};
+    }}
+    QPushButton[role="nav_active"] {{
+        background: {t['accent_soft']};
+        color: {t['accent_hover']};
+        border: 1px solid {t['border_accent']};
+        border-radius: 9px;
+        padding: 8px 14px;
+        min-height: 22px;
+        font-weight: 700;
+    }}
+    QPushButton[role="nav_active"]:hover {{
+        background: {t['selection']};
+        border-color: {t['accent']};
     }}
     QPushButton[role="primary"] {{
         background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
@@ -336,9 +363,9 @@ def build_qss(t):
     QPushButton[role="icon"] {{
         background: transparent;
         border: 1px solid transparent;
-        border-radius: 7px;
-        padding: 0 6px;
-        font-size: 12pt;
+        border-radius: 8px;
+        padding: 0 7px;
+        font-size: 11pt;
     }}
     QPushButton[role="icon"]:hover {{
         background: {t['accent_soft']};
@@ -361,8 +388,8 @@ def build_qss(t):
         background: {t['input']};
         color: {t['text']};
         border: 1px solid {t['border']};
-        border-radius: 7px;
-        padding: 6px 9px;
+        border-radius: 8px;
+        padding: 8px 10px;
         selection-background-color: {t['accent']};
         selection-color: {t['accent_text']};
     }}
@@ -372,9 +399,9 @@ def build_qss(t):
         background: {t['input']};
         color: {t['text']};
         border: 1px solid {t['border']};
-        border-radius: 7px;
-        padding: 5px 10px;
-        min-height: 22px;
+        border-radius: 8px;
+        padding: 7px 10px;
+        min-height: 24px;
     }}
     QComboBox:hover {{ border-color: {t['border_accent']}; }}
     QComboBox::drop-down {{ border: none; width: 22px; }}
@@ -408,7 +435,7 @@ def build_qss(t):
         outline: none;
         padding: 4px;
     }}
-    QListWidget::item {{ padding: 6px 10px; border-radius: 5px; min-height: 18px; }}
+    QListWidget::item {{ padding: 8px 10px; border-radius: 6px; min-height: 20px; margin: 1px 2px; }}
     QListWidget::item:hover {{ background: {t['panel_alt']}; }}
     QListWidget::item:selected {{ background: {t['selection']}; color: {t['text']}; }}
     QSlider::groove:horizontal {{ height: 5px; background: {t['border']}; border-radius: 3px; }}
@@ -427,8 +454,8 @@ def build_qss(t):
     QProgressBar {{
         background: {t['input']};
         border: 1px solid {t['border']};
-        border-radius: 5px;
-        height: 9px;
+        border-radius: 6px;
+        height: 8px;
         text-align: center;
         color: transparent;
     }}
@@ -446,7 +473,7 @@ def build_qss(t):
     QTabBar::tab {{
         background: transparent;
         color: {t['text_muted']};
-        padding: 8px 18px;
+        padding: 9px 18px;
         border: none;
         border-bottom: 2px solid transparent;
         margin-right: 2px;
@@ -456,8 +483,8 @@ def build_qss(t):
     QTabBar::tab:selected {{ color: {t['accent']}; border-bottom: 2px solid {t['accent']}; }}
     QGroupBox {{
         border: 1px solid {t['border']};
-        border-radius: 10px;
-        margin-top: 14px;
+        border-radius: 11px;
+        margin-top: 16px;
         padding-top: 12px;
         color: {t['text_muted']};
         font-weight: 600;
@@ -484,12 +511,33 @@ def build_qss(t):
         border: none;
         border-bottom: 1px solid {t['border']};
     }}
-    QFrame#accent_line {{ background: {t['accent']}; max-height: 1px; min-height: 1px; border: none; }}
-    QLabel#app_title {{ font-size: 13pt; font-weight: 700; color: {t['accent']}; background: transparent; }}
+    QFrame#accent_line {{ background: {t['accent']}; max-height: 2px; min-height: 2px; border: none; }}
+    QFrame#main_navigation {{
+        background: {t['panel']};
+        border: 1px solid {t['border']};
+        border-radius: 11px;
+    }}
+    QWidget#playlist_panel, QWidget#player_panel {{
+        background: {t['panel']};
+        border: 1px solid {t['border']};
+        border-radius: 12px;
+    }}
+    QScrollArea#player_scroll_area {{ background: transparent; border: none; }}
+    QSplitter::handle:horizontal {{
+        background: transparent;
+        width: 8px;
+        margin: 8px 0;
+    }}
+    QSplitter::handle:horizontal:hover {{ background: {t['accent_soft']}; border-radius: 4px; }}
+    QFrame#statusbar {{
+        background: {t['panel']};
+        border-top: 1px solid {t['border']};
+    }}
+    QLabel#app_title {{ font-size: 15pt; font-weight: 750; color: {t['accent']}; background: transparent; }}
     QLabel#section_label {{
         color: {t['text_muted']};
         font-size: 8pt; font-weight: 700;
-        letter-spacing: 2px;
+        letter-spacing: 1.4px;
         background: transparent;
     }}
     QLabel#status_normal {{ color: {t['text_muted']}; font-size: 8pt; background: transparent; }}
@@ -503,9 +551,9 @@ def build_qss(t):
         background: {t['input']};
         border: 1px solid {t['border']};
         border-radius: 10px;
-        padding: 10px;
+        padding: 12px;
         font-family: 'Consolas', 'Courier New', monospace;
-        font-size: 11pt;
+        font-size: 10.5pt;
     }}
     QDialog {{ background: {t['bg']}; }}
     QMessageBox {{ background: {t['panel']}; }}
