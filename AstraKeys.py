@@ -3126,6 +3126,9 @@ class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
         self.playback_progress_bar.setValue(
             max(0, min(100, progress_value))
         )
+        self.playback_progress_bar.setAccessibleName(
+            tr("player.progress_accessible")
+        )
         self.playback_btn.setText("▤ " + tr("player.btn_playback"))
         self.stop_btn.setText("■ " + tr("player.btn_stop_playback"))
         self.freeze_btn.setToolTip(tr("player.freeze_tooltip"))
