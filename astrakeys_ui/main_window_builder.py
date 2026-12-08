@@ -28,17 +28,17 @@ def build_main_window(
 
     titlebar = QtWidgets.QFrame()
     titlebar.setObjectName("titlebar")
-    titlebar.setFixedHeight(42)
+    titlebar.setFixedHeight(50)
     title_layout = QtWidgets.QHBoxLayout(titlebar)
-    title_layout.setContentsMargins(12, 0, 10, 0)
-    title_layout.setSpacing(6)
+    title_layout.setContentsMargins(16, 0, 14, 0)
+    title_layout.setSpacing(8)
 
     title = QtWidgets.QLabel("AstraKeys")
     title.setObjectName("app_title")
     title_layout.addWidget(title)
     title_layout.addStretch()
 
-    self.theme_btn = self._icon_btn("◐", "titlebar.theme_tooltip", size=28)
+    self.theme_btn = self._icon_btn("◐", "titlebar.theme_tooltip", size=32)
     theme_menu = QtWidgets.QMenu(self.theme_btn)
     cycle_theme_action = theme_menu.addAction(translate("titlebar.theme_tooltip"))
     cycle_theme_action.triggered.connect(self._cycle_theme)
@@ -61,12 +61,12 @@ def build_main_window(
     for code in supported_langs:
         self.lang_combo.addItem(lang_labels[code], code)
     self.lang_combo.setCurrentIndex(supported_langs.index(translator.lang))
-    self.lang_combo.setFixedWidth(88)
+    self.lang_combo.setFixedWidth(96)
     self.lang_combo.setToolTip(translate("titlebar.lang_tooltip"))
     self.lang_combo.currentIndexChanged.connect(self._change_lang)
     title_layout.addWidget(self.lang_combo)
 
-    self.more_btn = self._icon_btn("⋯", "titlebar.more_tooltip", size=28)
+    self.more_btn = self._icon_btn("⋯", "titlebar.more_tooltip", size=32)
     more_menu = QtWidgets.QMenu(self.more_btn)
     bug_report_action = more_menu.addAction(translate("bug.report"))
     bug_report_action.triggered.connect(
@@ -107,9 +107,10 @@ def build_main_window(
     root.addWidget(accent)
 
     navigation = QtWidgets.QFrame()
+    navigation.setObjectName("main_navigation")
     navigation_layout = QtWidgets.QHBoxLayout(navigation)
-    navigation_layout.setContentsMargins(8, 6, 8, 6)
-    navigation_layout.setSpacing(5)
+    navigation_layout.setContentsMargins(10, 7, 10, 7)
+    navigation_layout.setSpacing(7)
 
     self.main_stack = QtWidgets.QStackedWidget()
     self.navigation_buttons = {}
@@ -117,8 +118,9 @@ def build_main_window(
     def add_navigation_button(section: str, key: str):
         button = self._tr_btn(key)
         button.setCheckable(True)
-        button.setMinimumHeight(30)
-        button.setMaximumHeight(34)
+        button.setProperty("role", "nav")
+        button.setMinimumHeight(36)
+        button.setMaximumHeight(40)
         button.clicked.connect(
             lambda _checked=False, target=section: self.set_main_section(target)
         )
@@ -144,17 +146,18 @@ def build_main_window(
     # ── Autoplayer ──────────────────────────────────────────────────
     autoplay_page = QtWidgets.QWidget()
     autoplay_layout = QtWidgets.QVBoxLayout(autoplay_page)
-    autoplay_layout.setContentsMargins(8, 2, 8, 6)
-    autoplay_layout.setSpacing(6)
+    autoplay_layout.setContentsMargins(12, 10, 12, 12)
+    autoplay_layout.setSpacing(8)
 
     self.main_splitter = QtWidgets.QSplitter(
-        QtCore.Qt.Orientation.Vertical, autoplay_page
+        QtCore.Qt.Orientation.Horizontal, autoplay_page
     )
-    self.main_splitter.setHandleWidth(5)
+    self.main_splitter.setHandleWidth(8)
     self.main_splitter.setChildrenCollapsible(False)
 
     left_panel = QtWidgets.QWidget()
-    left_panel.setMinimumWidth(0)
+    left_panel.setObjectName("playlist_panel")
+    left_panel.setMinimumWidth(300)
     left = QtWidgets.QVBoxLayout(left_panel)
     left.setContentsMargins(0, 0, 0, 0)
     left.setSpacing(4)
@@ -163,8 +166,8 @@ def build_main_window(
 
     local_page = QtWidgets.QWidget()
     local_layout = QtWidgets.QVBoxLayout(local_page)
-    local_layout.setContentsMargins(6, 6, 6, 6)
-    local_layout.setSpacing(5)
+    local_layout.setContentsMargins(10, 10, 10, 10)
+    local_layout.setSpacing(7)
 
     self.playlist_section_label = self._lbl(
         "playlist.section", local_layout, obj_name="section_label"
@@ -209,7 +212,7 @@ def build_main_window(
     action_grid.setHorizontalSpacing(4)
     action_grid.setVerticalSpacing(4)
     for index, (symbol, tip_key, label_key, callback) in enumerate(actions):
-        button = self._icon_btn(symbol, tip_key, size=30)
+        button = self._icon_btn(symbol, tip_key, size=34)
         button.clicked.connect(callback)
         if build_flavor == "lite":
             button.setText(translate(label_key))
@@ -326,18 +329,24 @@ def build_main_window(
 
     # Player controls live below the playlist in the compact vertical layout.
     right_panel = QtWidgets.QScrollArea()
+    right_panel.setObjectName("player_scroll_area")
     right_panel.setWidgetResizable(True)
+    right_panel.setMinimumWidth(340)
+    right_panel.setHorizontalScrollBarPolicy(
+        QtCore.Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+    )
     right_panel.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
     right_panel.setMinimumWidth(0)
     right_content = QtWidgets.QWidget()
+    right_content.setObjectName("player_panel")
     right = QtWidgets.QVBoxLayout(right_content)
-    right.setContentsMargins(0, 2, 0, 2)
-    right.setSpacing(5)
+    right.setContentsMargins(14, 14, 14, 14)
+    right.setSpacing(8)
     self._lbl("player.section", right, obj_name="section_label")
 
     self.song_input = QtWidgets.QTextEdit()
     self.song_input.setPlaceholderText(translate("player.input_placeholder"))
-    self.song_input.setFixedHeight(54)
+    self.song_input.setFixedHeight(64)
     self._i18n_widgets.setdefault(
         "player.input_placeholder", []
     ).append(("placeholder", self.song_input))
@@ -351,7 +360,7 @@ def build_main_window(
     self.song_display = QtWidgets.QTextEdit()
     self.song_display.setObjectName("song_display")
     self.song_display.setReadOnly(True)
-    self.song_display.setFixedHeight(64)
+    self.song_display.setFixedHeight(76)
     right.addWidget(self.song_display)
 
     notes_tools = QtWidgets.QHBoxLayout()
@@ -364,12 +373,12 @@ def build_main_window(
     right.addLayout(notes_tools)
 
     transport = QtWidgets.QGridLayout()
-    transport.setHorizontalSpacing(5)
-    transport.setVerticalSpacing(4)
+    transport.setHorizontalSpacing(7)
+    transport.setVerticalSpacing(6)
 
     self.play_btn = HoverButton("▶")
     self.play_btn.setProperty("role", "primary")
-    self.play_btn.setFixedHeight(34)
+    self.play_btn.setFixedHeight(38)
     self.play_btn.setToolTip(translate("player.start_tooltip"))
     self._i18n_widgets.setdefault(
         "player.start_tooltip", []
@@ -379,7 +388,7 @@ def build_main_window(
 
     self.freeze_btn = HoverButton("❄ " + translate("player.freeze_label"))
     self.freeze_btn.setProperty("role", "icon")
-    self.freeze_btn.setFixedHeight(34)
+    self.freeze_btn.setFixedHeight(36)
     self.freeze_btn.setCheckable(True)
     self.freeze_btn.setToolTip(translate("player.freeze_tooltip"))
     self.freeze_btn.setStatusTip(translate("player.freeze_tooltip"))
@@ -391,7 +400,7 @@ def build_main_window(
     self.rec_btn.setProperty("role", "icon")
     self.rec_btn.setCheckable(True)
     self.rec_btn.setProperty("recording", "false")
-    self.rec_btn.setFixedHeight(34)
+    self.rec_btn.setFixedHeight(36)
     self.rec_btn.setToolTip(translate("player.record_tooltip"))
     self._i18n_widgets.setdefault(
         "player.record_tooltip", []
@@ -490,15 +499,15 @@ def build_main_window(
     self.main_splitter.addWidget(right_panel)
     self.main_splitter.setStretchFactor(0, 4)
     self.main_splitter.setStretchFactor(1, 5)
-    self.main_splitter.setSizes([270, 320])
+    self.main_splitter.setSizes([420, 560])
     autoplay_layout.addWidget(self.main_splitter, 1)
     self.main_stack.addWidget(autoplay_page)
 
     # ── Trainer ─────────────────────────────────────────────────────
     trainer_page = QtWidgets.QWidget()
     trainer_layout = QtWidgets.QVBoxLayout(trainer_page)
-    trainer_layout.setContentsMargins(8, 4, 8, 8)
-    trainer_layout.setSpacing(6)
+    trainer_layout.setContentsMargins(12, 10, 12, 12)
+    trainer_layout.setSpacing(8)
     self.trainer_panel = TrainerPanel(self.bot, translate=translate)
     trainer_layout.addWidget(self.trainer_panel, 1)
 
@@ -519,8 +528,8 @@ def build_main_window(
     # ── Editor ──────────────────────────────────────────────────────
     editor_page = QtWidgets.QWidget()
     editor_layout = QtWidgets.QVBoxLayout(editor_page)
-    editor_layout.setContentsMargins(6, 2, 6, 6)
-    editor_layout.setSpacing(4)
+    editor_layout.setContentsMargins(12, 10, 12, 12)
+    editor_layout.setSpacing(8)
     self.composition_editor = CompositionEditorWidget(
         translate=translate,
     )
@@ -578,10 +587,11 @@ def build_main_window(
     self.hint.hide()
 
     statusbar = QtWidgets.QFrame()
-    statusbar.setFixedHeight(25)
+    statusbar.setObjectName("statusbar")
+    statusbar.setFixedHeight(30)
     status_layout = QtWidgets.QHBoxLayout(statusbar)
-    status_layout.setContentsMargins(10, 0, 10, 0)
-    status_layout.setSpacing(10)
+    status_layout.setContentsMargins(14, 0, 14, 0)
+    status_layout.setSpacing(12)
     self.status_label = QtWidgets.QLabel(translate("status.idle"))
     self.status_label.setObjectName("status_accent")
     status_layout.addWidget(self.status_label, 1)
