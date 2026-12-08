@@ -35,6 +35,8 @@ def test_custom_theme_dialog_exposes_three_default_colors_and_labels():
     assert dialog.acc_btn.text() == "#d4af37"
     assert dialog.bg_btn.text() == "#0a0a0a"
     assert dialog.text_btn.text() == "#f5f3f1"
+    assert "color: #ffffff" in dialog.bg_btn.styleSheet()
+    assert "color: #171717" in dialog.text_btn.styleSheet()
     dialog.close()
 
 
