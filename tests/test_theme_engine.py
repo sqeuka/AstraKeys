@@ -37,6 +37,10 @@ def test_builtin_palettes_have_a_complete_stylesheet_contract():
         assert required.issubset(theme)
         stylesheet = build_qss(theme)
         assert "QWidget {" in stylesheet
+        assert 'QPushButton[role="nav"]' in stylesheet
+        assert 'QPushButton[role="nav_active"]' in stylesheet
+        assert "QWidget#playlist_panel" in stylesheet
+        assert "QWidget#player_panel" in stylesheet
         assert theme["accent"] in stylesheet
 
 
