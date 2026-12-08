@@ -403,9 +403,6 @@ def build_main_window(
     self.playback_progress_bar.setAccessibleName(
         translate("player.progress_accessible")
     )
-    self._i18n_widgets.setdefault(
-        "player.progress_accessible", []
-    ).append(("accessible", self.playback_progress_bar))
     right.addWidget(self.playback_progress_bar)
 
     notes_tools = QtWidgets.QHBoxLayout()
