@@ -114,8 +114,8 @@ def load_playlist_sources(
         if path.is_dir():
             remaining = MAX_IMPORT_SONGS - len(files)
 
-            def directory_candidates():
-                for candidate in path.rglob("*"):
+            def directory_candidates(source_path=path):
+                for candidate in source_path.rglob("*"):
                     if cancelled():
                         return
                     if candidate.is_file() and not candidate.is_symlink():
