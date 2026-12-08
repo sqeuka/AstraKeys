@@ -142,6 +142,17 @@ def test_rgba_helpers_clamp_alpha_and_interpolation_progress():
     assert _rgba_to_str((255, 128, 0, 128)) == "rgba(255,128,0,0.502)"
 
 
+def test_stylesheet_contains_quiet_navigation_and_player_surface_states():
+    stylesheet = build_qss(get_theme())
+
+    assert 'QPushButton[role="navigation"]' in stylesheet
+    assert 'QPushButton[role="navigation"]:checked' in stylesheet
+    assert 'QPushButton[role="secondary"]:checked' in stylesheet
+    assert "QFrame#transport_panel" in stylesheet
+    assert "QProgressBar#playback_progress" in stylesheet
+    assert "QWidget#player_content" in stylesheet
+
+
 def test_stylesheet_contains_only_one_menu_rule_set():
     stylesheet = build_qss(get_theme())
     assert stylesheet.count("QMenu {") == 1
