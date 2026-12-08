@@ -647,6 +647,36 @@ def build_qss(t):
         font-weight: 650;
         background: transparent;
     }}
+    QFrame#statusbar {{
+        background: {t['bg_alt']};
+        border-top: 1px solid {t['border']};
+    }}
+    QFrame#trainer_card {{
+        background: {t['panel']};
+        border: 1px solid {t['border']};
+        border-radius: 12px;
+    }}
+    QFrame#trainer_target {{
+        background: {t['panel_alt']};
+        border: 1px solid {t['border_accent']};
+        border-radius: 14px;
+    }}
+    QLabel#trainer_target_note {{
+        color: {t['accent']};
+        font-size: 30pt;
+        font-weight: 750;
+        background: transparent;
+    }}
+    QLabel#status_success {{
+        color: {t['success']};
+        font-weight: 650;
+        background: transparent;
+    }}
+    QLabel#status_error {{
+        color: {t['danger']};
+        font-weight: 650;
+        background: transparent;
+    }}
     QSplitter::handle:horizontal {{
         width: 8px;
         background: transparent;
