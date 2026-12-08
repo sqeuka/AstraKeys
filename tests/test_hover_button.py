@@ -22,10 +22,10 @@ def test_hover_button_has_expected_initial_state_and_animation():
 
     assert button.text() == "Play"
     assert button._hover_effect.opacity() == 1.0
-    assert button._hover_animation.duration() == 140
+    assert button._hover_animation.duration() == 160
 
     button._animate_opacity(button.HOVER_OPACITY)
-    assert button._hover_animation.endValue() == 0.82
+    assert button._hover_animation.endValue() == 0.94
 
     button._animate_opacity(1.0)
     assert button._hover_animation.endValue() == 1.0
