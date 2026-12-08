@@ -334,6 +334,42 @@ def build_qss(t):
         background: {t['accent_press']};
         border-color: {t['accent_press']};
     }}
+    QPushButton[role="navigation"] {{
+        background: transparent;
+        color: {t['text_muted']};
+        border: 1px solid transparent;
+        border-radius: 9px;
+        padding: 8px 14px;
+        min-height: 20px;
+        font-weight: 650;
+    }}
+    QPushButton[role="navigation"]:hover {{
+        background: {t['panel_alt']};
+        color: {t['text']};
+        border-color: {t['border']};
+    }}
+    QPushButton[role="navigation"]:checked {{
+        background: {t['accent_soft']};
+        color: {t['accent']};
+        border-color: {t['border_accent']};
+    }}
+    QPushButton[role="secondary"] {{
+        background: {t['panel_alt']};
+        color: {t['text']};
+        border: 1px solid {t['border']};
+        border-radius: 9px;
+        padding: 8px 13px;
+        font-weight: 600;
+    }}
+    QPushButton[role="secondary"]:hover {{
+        background: {t['panel']};
+        border-color: {t['border_accent']};
+    }}
+    QPushButton[role="secondary"]:checked {{
+        background: {t['selection']};
+        color: {t['accent']};
+        border-color: {t['border_accent']};
+    }}
     QPushButton[role="danger"] {{
         background: {t['panel_alt']};
         color: {t['danger']};
@@ -558,6 +594,58 @@ def build_qss(t):
         background: {t['panel']};
         border: 1px solid {t['border']};
         border-radius: 13px;
+    }}
+    QWidget#player_content {{
+        background: transparent;
+        border: none;
+    }}
+    QFrame#transport_panel {{
+        background: {t['panel_alt']};
+        border: 1px solid {t['border']};
+        border-radius: 12px;
+    }}
+    QTabWidget#playlist_tabs::pane {{
+        background: transparent;
+        border: none;
+        top: -1px;
+    }}
+    QTabWidget#playlist_tabs QTabBar::tab {{
+        background: transparent;
+        border: 1px solid transparent;
+        padding: 8px 13px;
+        margin: 2px 3px 4px 0;
+    }}
+    QTabWidget#playlist_tabs QTabBar::tab:selected {{
+        background: {t['selection']};
+        color: {t['accent']};
+        border-color: {t['border_accent']};
+    }}
+    QListWidget#song_list {{
+        background: {t['bg_alt']};
+        border: 1px solid {t['border']};
+        border-radius: 10px;
+        padding: 5px;
+    }}
+    QLineEdit#playlist_search {{
+        min-height: 28px;
+        padding: 8px 12px;
+    }}
+    QProgressBar#playback_progress {{
+        background: {t['border']};
+        border: none;
+        border-radius: 3px;
+        height: 7px;
+        max-height: 7px;
+    }}
+    QProgressBar#playback_progress::chunk {{
+        background: {t['accent']};
+        border-radius: 3px;
+    }}
+    QLabel#current_song_title {{
+        color: {t['text']};
+        font-size: 10pt;
+        font-weight: 650;
+        background: transparent;
     }}
     QSplitter::handle:horizontal {{
         width: 8px;
