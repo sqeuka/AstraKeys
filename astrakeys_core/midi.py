@@ -1,5 +1,7 @@
 """Pure conversion from AstraKeys recording events to MIDI note tuples."""
 
+import math
+
 from .notes import key_to_midi
 
 
@@ -22,7 +24,9 @@ def recording_events_to_midi_notes(events):
             continue
         try:
             event_time = float(event["time"])
-        except (KeyError, TypeError, ValueError):
+        except (KeyError, TypeError, ValueError, OverflowError):
+            continue
+        if not math.isfinite(event_time):
             continue
         valid_events.append((max(0.0, event_time), event))
 
@@ -82,7 +86,9 @@ def recording_events_to_midi_notes(events):
     def legacy_duration(event):
         try:
             duration = float(event.get("duration", 0.2))
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
+            duration = 0.2
+        if not math.isfinite(duration):
             duration = 0.2
         return round(max(0.05, duration), 4)
 

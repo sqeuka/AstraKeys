@@ -62,6 +62,33 @@ def test_timed_playback_service_dispatches_events_and_resets_transport_state():
     assert host.gui_updates == 1
 
 
+def test_timer_close_failure_does_not_skip_playback_cleanup(monkeypatch):
+    class FailingCloseWaiter:
+        def wait(self, _seconds):
+            return None
+
+        def close(self):
+            raise OSError("native timer close failed")
+
+    monkeypatch.setattr(
+        "astrakeys_app.playback_service.PrecisionWaiter",
+        FailingCloseWaiter,
+    )
+    host = FakePlaybackHost()
+
+    TimedPlaybackService.run(host)
+
+    assert host.pressed == ["q"]
+    assert host.released == ["q"]
+    assert host.release_all_calls == 1
+    assert host.is_playback is False
+    assert host.playback_paused is False
+    assert host.playback_start_index == 0
+    assert host.playback_limit == 0
+    assert host._preview_active is False
+    assert host.gui_updates == 1
+
+
 def test_timed_playback_service_can_be_imported_without_qt_or_main_module():
     script = (
         "import sys; "

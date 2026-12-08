@@ -8,6 +8,7 @@ import json
 import tempfile
 import zipfile
 from collections.abc import Callable, Iterable
+from heapq import nsmallest
 from pathlib import Path, PurePosixPath
 
 from .converter import ConversionOptions, convert_midi_file
@@ -88,6 +89,7 @@ def load_playlist_sources(
     *,
     options: ConversionOptions | None = None,
     progress: Callable[[int, int, str], None] | None = None,
+    cancel_event=None,
 ) -> tuple[list[tuple[str, str]], list[str]]:
     """Load TXT/JSON/MIDI songs and ZIP collections without extracting archives.
 
@@ -96,26 +98,65 @@ def load_playlist_sources(
     """
     conversion_options = options or ConversionOptions()
     conversion_options.validate()
+
+    def cancelled() -> bool:
+        return cancel_event is not None and cancel_event.is_set()
+
+    if cancelled():
+        return [], []
+
     files: list[Path] = []
+    source_limit_exceeded = False
     for source in sources:
+        if cancelled():
+            return [], []
         path = Path(source)
         if path.is_dir():
-            files.extend(
-                sorted(
-                    (item for item in path.rglob("*") if item.is_file()),
-                    key=lambda item: str(item).casefold(),
-                )
+            remaining = MAX_IMPORT_SONGS - len(files)
+
+            def directory_candidates(source_path=path):
+                for candidate in source_path.rglob("*"):
+                    if cancelled():
+                        return
+                    if candidate.is_file() and not candidate.is_symlink():
+                        yield candidate
+
+            directory_files = nsmallest(
+                remaining + 1,
+                directory_candidates(),
+                key=lambda candidate: str(candidate).casefold(),
             )
+            if cancelled():
+                return [], []
+            if len(directory_files) > remaining:
+                source_limit_exceeded = True
+                break
+            files.extend(directory_files)
         else:
+            if len(files) >= MAX_IMPORT_SONGS:
+                source_limit_exceeded = True
+                break
             files.append(path)
+        if source_limit_exceeded:
+            break
+
+    if source_limit_exceeded:
+        return [], [
+            (
+                f"В выбранных источниках больше {MAX_IMPORT_SONGS:,} файлов; "
+                "разделите коллекцию на части."
+            )
+        ]
 
     errors: list[str] = []
     jobs: list[tuple[Path, str | None, str, str, int]] = []
-    archives: dict[Path, zipfile.ZipFile] = {}
     total_bytes = 0
+    scan_archive: zipfile.ZipFile | None = None
 
     try:
         for path in files:
+            if cancelled():
+                return [], []
             suffix = path.suffix.casefold()
             if suffix == ".zip":
                 try:
@@ -132,11 +173,14 @@ def load_playlist_sources(
 
                 try:
                     archive = zipfile.ZipFile(path, "r")
+                    scan_archive = archive
                 except (OSError, zipfile.BadZipFile) as exc:
                     errors.append(f"{path.name}: не удалось открыть ZIP ({exc})")
                     continue
 
                 try:
+                    if cancelled():
+                        return [], []
                     infos = archive.infolist()
                 except (OSError, zipfile.BadZipFile) as exc:
                     errors.append(f"{path.name}: повреждён список файлов ZIP ({exc})")
@@ -154,6 +198,8 @@ def load_playlist_sources(
                 seen_member_names = set()
                 invalid_archive_reason = None
                 for info in infos:
+                    if cancelled():
+                        return [], []
                     if info.is_dir():
                         continue
                     raw_name = info.filename
@@ -200,8 +246,9 @@ def load_playlist_sources(
                     archive.close()
                     continue
 
-                archives[path] = archive
                 for info in eligible:
+                    if cancelled():
+                        return [], []
                     member_suffix = PurePosixPath(info.filename).suffix.casefold()
                     title = PurePosixPath(info.filename).stem.strip() or path.stem
                     if info.file_size > MAX_IMPORT_ENTRY_BYTES:
@@ -210,10 +257,28 @@ def load_playlist_sources(
                             f"{MAX_IMPORT_ENTRY_BYTES // (1024 * 1024)} МБ."
                         )
                         continue
+                    if len(jobs) >= MAX_IMPORT_SONGS:
+                        return [], errors + [
+                            (
+                                f"В коллекции больше {MAX_IMPORT_SONGS:,} файлов; "
+                                "разделите её на части."
+                            )
+                        ]
+                    if total_bytes + info.file_size > MAX_IMPORT_TOTAL_BYTES:
+                        return [], errors + [
+                            (
+                                "Общий размер коллекции превышает допустимый лимит "
+                                f"{MAX_IMPORT_TOTAL_BYTES // (1024 * 1024)} МБ."
+                            )
+                        ]
                     total_bytes += info.file_size
                     jobs.append((path, info.filename, title, member_suffix, info.file_size))
+                archive.close()
+                scan_archive = None
                 continue
 
+            if cancelled():
+                return [], []
             if suffix not in (MIDI_EXTENSIONS | {".txt", ".json"}):
                 errors.append(f"{path.name}: неподдерживаемый формат.")
                 continue
@@ -228,6 +293,20 @@ def load_playlist_sources(
                     f"{MAX_IMPORT_ENTRY_BYTES // (1024 * 1024)} МБ."
                 )
                 continue
+            if len(jobs) >= MAX_IMPORT_SONGS:
+                return [], errors + [
+                    (
+                        f"В коллекции больше {MAX_IMPORT_SONGS:,} файлов; "
+                        "разделите её на части."
+                    )
+                ]
+            if total_bytes + size > MAX_IMPORT_TOTAL_BYTES:
+                return [], errors + [
+                    (
+                        "Общий размер коллекции превышает допустимый лимит "
+                        f"{MAX_IMPORT_TOTAL_BYTES // (1024 * 1024)} МБ."
+                    )
+                ]
             total_bytes += size
             jobs.append((path, None, path.stem.strip() or path.name, suffix, size))
 
@@ -242,30 +321,53 @@ def load_playlist_sources(
 
         songs: list[tuple[str, str]] = []
         total = len(jobs)
-        for index, (source_path, member, name, suffix, _size) in enumerate(jobs, start=1):
-            try:
-                if member is None:
-                    data = source_path.read_bytes()
-                else:
-                    data = archives[source_path].read(member)
-                songs.extend(
-                    _songs_from_bytes(name, suffix, data, conversion_options)
-                )
-                if len(songs) > MAX_IMPORT_SONGS:
-                    del songs[MAX_IMPORT_SONGS:]
-                    errors.append(
-                        f"{name}: импорт ограничен {MAX_IMPORT_SONGS:,} песнями."
+        active_archive_path: Path | None = None
+        active_archive: zipfile.ZipFile | None = None
+        try:
+            for index, (source_path, member, name, suffix, _size) in enumerate(jobs, start=1):
+                if cancelled():
+                    return [], []
+                try:
+                    if member is None:
+                        if active_archive is not None:
+                            active_archive.close()
+                            active_archive = None
+                            active_archive_path = None
+                        data = source_path.read_bytes()
+                    else:
+                        if active_archive_path != source_path:
+                            if active_archive is not None:
+                                active_archive.close()
+                            active_archive = None
+                            active_archive_path = source_path
+                            active_archive = zipfile.ZipFile(source_path, "r")
+                        if active_archive is None:
+                            raise OSError(f"Could not open ZIP archive: {source_path.name}")
+                        data = active_archive.read(member)
+
+                    if cancelled():
+                        return [], []
+                    songs.extend(
+                        _songs_from_bytes(name, suffix, data, conversion_options)
                     )
-                    break
-            except Exception as exc:  # noqa: BLE001 - report per-file failures, continue the import
-                errors.append(f"{name}: {exc}")
-            if progress is not None:
-                progress(index, total, name)
+                    if len(songs) > MAX_IMPORT_SONGS:
+                        del songs[MAX_IMPORT_SONGS:]
+                        errors.append(
+                            f"{name}: импорт ограничен {MAX_IMPORT_SONGS:,} песнями."
+                        )
+                        break
+                except Exception as exc:  # noqa: BLE001 - report per-file failures, continue the import
+                    errors.append(f"{name}: {exc}")
+                if progress is not None:
+                    progress(index, total, name)
+        finally:
+            if active_archive is not None:
+                active_archive.close()
 
         return songs, errors
     finally:
-        for archive in archives.values():
-            archive.close()
+        if scan_archive is not None:
+            scan_archive.close()
 
 
 def load_bundled_playlist(path: str | Path) -> tuple[list[tuple[str, str]], str]:

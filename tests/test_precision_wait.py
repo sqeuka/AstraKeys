@@ -10,6 +10,7 @@ class FakeKernel32:
         self.created = []
         self.waits = []
         self.closed = []
+        self.close_failures = 0
 
     def CreateWaitableTimerExW(self, name, timer_name, flags, access):
         self.created.append((name, timer_name, flags, access))
@@ -27,6 +28,9 @@ class FakeKernel32:
         return 0
 
     def CloseHandle(self, handle):
+        if self.close_failures:
+            self.close_failures -= 1
+            return False
         self.closed.append(handle)
         return True
 
@@ -89,6 +93,25 @@ def test_windows_waiter_falls_back_to_standard_waitable_timer():
     assert api.closed == [456]
 
 
+def test_close_can_retry_after_windows_rejects_the_first_handle_close():
+    api = FakeKernel32()
+    api.close_failures = 1
+    waiter = PrecisionWaiter(platform_name="Windows", kernel32=api)
+
+    try:
+        waiter.close()
+    except OSError:
+        pass
+    else:
+        raise AssertionError("failed CloseHandle must be reported")
+
+    assert waiter.waitable_timer_available
+    waiter.close()
+
+    assert waiter.waitable_timer_available is False
+    assert api.closed == [123]
+
+
 def test_wait_until_uses_short_slices_and_reaches_deadline(monkeypatch):
     clock = [0.0]
     waits = []
@@ -143,6 +166,31 @@ def test_wait_until_checks_cancellation_between_short_waits(monkeypatch):
     assert waiter.wait_until(1.0, cancel_fn=cancelled) is False
     assert waits == [0.005]
     assert len(cancel_checks) == 2
+
+
+def test_wait_rejects_non_finite_durations_without_sleeping(monkeypatch):
+    sleeps = []
+    monkeypatch.setattr(
+        "astrakeys_platform.precision_wait.time.sleep",
+        lambda seconds: sleeps.append(seconds),
+    )
+    waiter = PrecisionWaiter(platform_name="Linux")
+
+    waiter.wait(float("inf"))
+    waiter.wait(float("nan"))
+
+    assert sleeps == []
+
+
+def test_wait_until_honors_cancellation_at_an_elapsed_deadline(monkeypatch):
+    monkeypatch.setattr(
+        "astrakeys_platform.precision_wait.time.perf_counter",
+        lambda: 1.0,
+    )
+    waiter = PrecisionWaiter(platform_name="Linux")
+
+    assert waiter.wait_until(0.5, cancel_fn=lambda: True) is False
+    assert waiter.wait_until(0.5, cancel_fn=lambda: False) is True
 
 
 def test_wait_until_rejects_non_finite_deadlines():

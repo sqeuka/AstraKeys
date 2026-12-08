@@ -1,7 +1,10 @@
 from __future__ import annotations
 
-from PyQt6 import QtWidgets
+from types import SimpleNamespace
 
+from PyQt6 import QtCore, QtWidgets
+
+from astrakeys_app.keyboard_input import KeyboardInputRouter
 from astrakeys_ui.trainer import TrainerPanel
 
 
@@ -22,6 +25,39 @@ class FakeBot:
         ]
         self.playing = False
         self.is_playback = False
+        self.stop_transport_calls = 0
+
+    def stop_transport(self):
+        self.stop_transport_calls += 1
+        self.playing = False
+        self.is_playback = False
+
+
+class _TrainingEventRelay(QtCore.QObject):
+    note_event = QtCore.pyqtSignal(str, str, float)
+
+
+class _FakeKeyboardBackend:
+    def __init__(self):
+        self.key = SimpleNamespace(
+            ctrl_l=SimpleNamespace(name="ctrl_l"),
+            ctrl_r=SimpleNamespace(name="ctrl_r"),
+            alt_l=SimpleNamespace(name="alt_l"),
+            alt_r=SimpleNamespace(name="alt_r"),
+            shift_l=SimpleNamespace(name="shift_l"),
+            shift_r=SimpleNamespace(name="shift_r"),
+        )
+        self.on_press = None
+        self.on_release = None
+
+    @property
+    def listener_available(self):
+        return True
+
+    def listen(self, *, on_press, on_release):
+        self.on_press = on_press
+        self.on_release = on_release
+        return True
 
 
 def _panel(bot=None):
@@ -85,7 +121,74 @@ def test_trainer_scores_notes_wrong_inputs_and_finishes_the_selected_fragment():
     _dispose(panel)
 
 
-def test_trainer_ignores_releases_inactive_input_and_input_during_autoplay():
+def test_trainer_stops_autoplay_before_accepting_practice_input():
+    bot = FakeBot()
+    bot.playing = True
+    panel = _panel(bot)
+
+    panel.toggle_training()
+
+    assert bot.stop_transport_calls == 1
+    assert bot.playing is False
+    assert panel._active is True
+    assert panel.target_label.text() == "q"
+
+    _dispose(panel)
+
+
+def test_trainer_reports_transport_stop_failure_without_starting():
+    bot = FakeBot()
+    bot.playing = True
+
+    def fail_to_stop():
+        bot.stop_transport_calls += 1
+        raise RuntimeError("device is busy")
+
+    bot.stop_transport = fail_to_stop
+    panel = _panel(bot)
+
+    panel.toggle_training()
+
+    assert panel._active is False
+    assert panel.start_btn.text() == "trainer.start"
+    assert panel.feedback_label.text() == "trainer.stop_playback_first"
+
+    _dispose(panel)
+
+
+def test_keyboard_router_events_reach_trainer_through_queued_qt_signal():
+    panel = _panel()
+    panel.toggle_training()
+
+    relay = _TrainingEventRelay()
+    relay.note_event.connect(
+        panel.handle_keyboard_event,
+        QtCore.Qt.ConnectionType.QueuedConnection,
+    )
+    backend = _FakeKeyboardBackend()
+    router = KeyboardInputRouter(
+        backend=backend,
+        get_hotkeys=dict,
+        get_pedal_keys=lambda: (),
+        on_hotkey=lambda _action: None,
+        on_pedal_state=lambda _down: None,
+        on_note_event=lambda key, action: relay.note_event.emit(
+            key, action, 12.5
+        ),
+    )
+    assert router.run() is True
+
+    backend.on_press(SimpleNamespace(char="q", name=None, vk=None))
+    _app().processEvents()
+
+    assert panel._session.correct == 1
+    assert panel.target_label.text() == "we"
+    assert panel.feedback_label.text() == "trainer.correct"
+
+    _dispose(panel)
+
+
+def test_trainer_stops_listening_when_autoplay_or_midi_starts():
     bot = FakeBot()
     panel = _panel(bot)
 
@@ -99,15 +202,40 @@ def test_trainer_ignores_releases_inactive_input_and_input_during_autoplay():
     bot.playing = True
     panel.handle_keyboard_event("q", "press", 1.2)
     assert panel._session.correct == 0
+    assert panel._active is False
+    assert panel.feedback_label.text() == "trainer.stop_playback_first"
 
     bot.playing = False
+    panel.toggle_training()
     bot.is_playback = True
     panel.handle_keyboard_event("q", "press", 1.3)
     assert panel._session.correct == 0
+    assert panel._active is False
+    assert panel.feedback_label.text() == "trainer.stop_playback_first"
 
     bot.is_playback = False
+    panel.toggle_training()
     panel.handle_keyboard_event("q", "press", 1.4)
     assert panel._session.correct == 1
+
+    _dispose(panel)
+
+
+def test_restart_training_stops_autoplay_before_reactivating():
+    bot = FakeBot()
+    panel = _panel(bot)
+    panel.toggle_training()
+    panel.handle_keyboard_event("q", "press", 1.0)
+    panel.stop_training()
+
+    bot.playing = True
+    panel.restart_training()
+
+    assert bot.stop_transport_calls == 1
+    assert bot.playing is False
+    assert panel._active is True
+    assert panel._session.index == 0
+    assert panel.feedback_label.text() == "trainer.listening"
 
     _dispose(panel)
 

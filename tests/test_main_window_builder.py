@@ -54,7 +54,12 @@ def test_compact_main_window_keeps_all_four_primary_sections():
         assert section in source
 
     assert "QtWidgets.QStackedWidget" in source
-    assert "QtCore.Qt.Orientation.Vertical" in source
+    assert "QtCore.Qt.Orientation.Horizontal" in source
+    assert "setSizes([440, 660])" in source
+    assert 'setProperty("role", "navigation")' in source
+    assert 'setObjectName("navigation_button")' in source
+    assert 'setObjectName("transport_panel")' in source
+    assert 'setObjectName("playback_progress")' in source
 
 
 def test_compact_player_keeps_add_edit_humanization_and_midi_controls():

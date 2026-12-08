@@ -110,6 +110,34 @@ def test_finish_update_closes_progress_dialog_and_reports_optional_message():
     assert host.messages == [("settings.update_btn", "Update is current")]
 
 
+
+def test_late_update_success_is_discarded_when_user_cancelled_before_ui_callback(
+    tmp_path,
+):
+    host = _Host(packaged=True)
+    cancel_event = threading.Event()
+    cancel_event.set()
+    host._update_cancel_event = cancel_event
+    host._update_dialog = _Dialog()
+    replaced = []
+    host._replace_and_restart = lambda *args: replaced.append(args)
+    temporary_file = tmp_path / "pending-update.exe"
+    temporary_file.write_bytes(b"not to install")
+
+    host._on_update_download_completed(
+        True,
+        str(temporary_file),
+        "AstraKeys-full.exe",
+        "",
+    )
+
+    assert replaced == []
+    assert not temporary_file.exists()
+    assert host._update_in_progress is False
+    assert host._update_dialog is None
+    assert host.messages == []
+
+
 def test_automatic_catalog_check_downloads_only_a_newer_matching_edition():
     host = _Host(packaged=True, build_flavor="lite")
     host._update_automatic = True

@@ -115,6 +115,61 @@ def test_download_asset_removes_partial_file_when_cancelled(tmp_path, monkeypatc
     assert not destination.exists()
 
 
+def test_retry_backoff_is_interruptible_by_cancellation(tmp_path, monkeypatch):
+    destination = tmp_path / "asset.bin"
+    cancel_event = threading.Event()
+    calls = []
+
+    class BrokenResponse(FakeResponse):
+        def raise_for_status(self):
+            raise updater.requests.RequestException("temporary network error")
+
+    response = BrokenResponse([])
+    monkeypatch.setattr(
+        updater.requests,
+        "get",
+        lambda *_args, **_kwargs: calls.append(True) or response,
+    )
+    monkeypatch.setattr(
+        updater.time,
+        "sleep",
+        lambda _seconds: cancel_event.set(),
+    )
+
+    ok, error = updater.download_asset_to_file(
+        "https://example.invalid/asset.bin",
+        destination,
+        cancel_event=cancel_event,
+    )
+
+    assert ok is False
+    assert error == "__cancelled__"
+    assert len(calls) == 1
+    assert not destination.exists()
+
+
+def test_download_uses_a_bounded_connect_and_read_timeout(tmp_path, monkeypatch):
+    response = FakeResponse([b"data"], content_length=4)
+    seen = []
+
+    def get(*_args, **kwargs):
+        seen.append(kwargs.get("timeout"))
+        return response
+
+    monkeypatch.setattr(updater.requests, "get", get)
+
+    ok, error = updater.download_asset_to_file(
+        "https://example.invalid/asset.bin",
+        tmp_path / "asset.bin",
+        expected_size=4,
+    )
+
+    assert ok is True
+    assert error is None
+    assert seen == [updater.UPDATE_HTTP_TIMEOUT]
+    assert updater.UPDATE_HTTP_TIMEOUT == (5, 15)
+
+
 def test_sha256_file_matches_standard_digest(tmp_path):
     payload = b"AstraKeys updater verification"
     path = tmp_path / "asset.bin"

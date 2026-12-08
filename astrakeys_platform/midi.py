@@ -56,65 +56,88 @@ class MidiOutputService:
         if not normalized_name:
             return False, "MIDI output port name is empty"
 
-        try:
-            with self._lock:
-                self._close_locked()
+        with self._lock:
+            if not self._close_locked():
+                return False, "Could not close the previous MIDI output port"
+            try:
                 self._port = self._mido.open_output(normalized_name)
                 self._port_name = normalized_name
-            return True, None
-        except Exception as exc:  # noqa: BLE001 - backend errors differ by MIDI driver
-            logger.warning("Could not open MIDI output %r: %s", normalized_name, exc)
-            with self._lock:
+                return True, None
+            except Exception as exc:  # noqa: BLE001 - backend errors differ by MIDI driver
+                logger.warning("Could not open MIDI output %r: %s", normalized_name, exc)
                 self._port = None
                 self._port_name = ""
                 self._note_counts.clear()
-            return False, str(exc)
+                return False, str(exc)
 
-    def _send_note_off_locked(self, note: int) -> None:
+    def _send_note_off_locked(self, note: int) -> bool:
         if self._port is None:
-            return
+            return False
         try:
             self._port.send(
                 self._mido.Message("note_off", note=int(note), velocity=0)
             )
+            return True
         except Exception as exc:  # noqa: BLE001 - device can disappear during release
             logger.debug("Could not release MIDI note %s: %s", note, exc)
+            return False
 
-    def _close_locked(self) -> None:
-        if self._port is not None:
-            for note in tuple(self._note_counts):
-                self._send_note_off_locked(note)
-            try:
-                self._port.close()
-            except Exception as exc:  # noqa: BLE001 - device can disappear during close
-                logger.debug("Could not close MIDI output port: %s", exc)
+    def _close_locked(self) -> bool:
+        if self._port is None:
+            self._port_name = ""
+            self._note_counts.clear()
+            return True
+
+        for note in tuple(self._note_counts):
+            if self._send_note_off_locked(note):
+                self._note_counts.pop(note, None)
+        try:
+            self._port.close()
+        except Exception as exc:  # noqa: BLE001 - device can disappear during close
+            logger.warning("Could not close MIDI output port: %s", exc)
+            return False
+
         self._port = None
         self._port_name = ""
         self._note_counts.clear()
+        return True
 
-    def close_port(self) -> None:
+    def close_port(self) -> bool:
         with self._lock:
-            self._close_locked()
+            return self._close_locked()
 
     def note_on(self, note: int | None, velocity: int = 100) -> None:
         if note is None:
             return
         try:
             note_number = int(note)
+            velocity_number = int(velocity)
         except (TypeError, ValueError, OverflowError):
             return
+        if not 0 <= note_number <= 127 or velocity_number < 0:
+            return
+        velocity_number = min(127, velocity_number)
+        if velocity_number == 0:
+            # MIDI defines note-on with velocity zero as note-off.
+            self.note_off(note_number)
+            return
+
         with self._lock:
             if self._port is None:
                 return
             count = self._note_counts.get(note_number, 0)
             if count == 0:
-                self._port.send(
-                    self._mido.Message(
-                        "note_on",
-                        note=note_number,
-                        velocity=max(0, min(127, int(velocity))),
+                try:
+                    self._port.send(
+                        self._mido.Message(
+                            "note_on",
+                            note=note_number,
+                            velocity=velocity_number,
+                        )
                     )
-                )
+                except Exception as exc:  # noqa: BLE001 - device can disappear during playback
+                    logger.warning("Could not start MIDI note %s: %s", note_number, exc)
+                    return
             self._note_counts[note_number] = count + 1
 
     def note_off(self, note: int | None) -> None:
@@ -124,13 +147,20 @@ class MidiOutputService:
             note_number = int(note)
         except (TypeError, ValueError, OverflowError):
             return
+        if not 0 <= note_number <= 127:
+            return
+
         with self._lock:
             if self._port is None:
                 return
             count = self._note_counts.get(note_number, 0)
-            if count <= 1:
-                self._send_note_off_locked(note_number)
-                self._note_counts.pop(note_number, None)
+            if count <= 0:
+                # A stale/unpaired key-up must not silence another active
+                # source's note on the same MIDI output device.
+                return
+            if count == 1:
+                if self._send_note_off_locked(note_number):
+                    self._note_counts.pop(note_number, None)
             else:
                 self._note_counts[note_number] = count - 1
 
@@ -140,5 +170,5 @@ class MidiOutputService:
                 self._note_counts.clear()
                 return
             for note in tuple(self._note_counts):
-                self._send_note_off_locked(note)
-            self._note_counts.clear()
+                if self._send_note_off_locked(note):
+                    self._note_counts.pop(note, None)

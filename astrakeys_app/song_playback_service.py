@@ -108,6 +108,13 @@ class SongPlaybackService:
         while not should_stop():
             try:
                 if host.song.startswith(TIMED_MARKER):
+                    if current_chord:
+                        host._release_active_chord(
+                            current_chord, ctrl=host._current_chord_ctrl
+                        )
+                        current_chord = None
+                        current_note_delays = {}
+                    host._release_ctrl()
                     time.sleep(0.1)
                     continue
 
@@ -376,9 +383,15 @@ class SongPlaybackService:
                     host.progress = int(host.note_index * 100 / len(host.song))
                 host._gui_update()
 
-            except Exception as e:  # noqa: BLE001 - recover playback loop and release active keys
-                logger.error(f"Main loop error: {e}")
-                # Гарантированно отпускаем всё, чтобы не залип ни Ctrl, ни нота
+            except Exception:
+                logger.exception("Text playback stopped after an input/output failure")
+                # Do not retry the same note forever: a persistent keyboard or
+                # MIDI backend error would otherwise keep the UI in Playing
+                # state and flood the log. Stop the transport, release every
+                # output and let the user explicitly restart the song.
+                host.playing = False
+                host._ctrl_pending = False
+                host._force_release_all = False
                 if current_chord:
                     try:
                         host._release_active_chord(
@@ -386,12 +399,31 @@ class SongPlaybackService:
                         )
                     except Exception:
                         logger.exception(
-                            "Could not release active chord during playback recovery"
+                            "Could not release active chord after playback failure"
                         )
                     current_chord = None
                     current_note_delays = {}
-                host._release_ctrl()
-                time.sleep(0.05)
+                try:
+                    host._release_ctrl()
+                except Exception:
+                    logger.exception("Could not release Ctrl after playback failure")
+                try:
+                    # _press_chord_groups may fail after partially pressing a
+                    # chord but before returning its key list.
+                    host.release_all()
+                except Exception:
+                    logger.exception(
+                        "Could not release all devices after playback failure"
+                    )
+                try:
+                    host._log_play_end()
+                except Exception:
+                    logger.exception("Could not record the failed playback end")
+                try:
+                    host._gui_update()
+                except Exception:
+                    logger.exception("Could not refresh the UI after playback failure")
+                break
 
         # Cooperative shutdown must release any chord that was active when
         # the worker was asked to stop. This is safe even after a normal stop.

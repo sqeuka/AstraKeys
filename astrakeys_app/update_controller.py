@@ -101,6 +101,9 @@ class UpdateControllerMixin:
         thread.start()
 
     def _on_update_catalog_loaded(self, releases, error):
+        if str(error) == "__cancelled__":
+            self._finish_update()
+            return
         if error:
             logger.warning("Could not check AstraKeys updates: %s", error)
             self._finish_update(
@@ -226,13 +229,27 @@ class UpdateControllerMixin:
         target_name,
         error,
     ):
+        cancel_event = self._update_cancel_event
+        cancelled = (
+            cancel_event is not None and cancel_event.is_set()
+        ) or str(error) == "__cancelled__"
         self._update_in_progress = False
         self._close_update_progress_dialog()
+        if cancelled:
+            # Cancellation wins even if the worker emitted success just before
+            # the UI processed the user's final cancel request.
+            if temporary_path and os.path.exists(temporary_path):
+                try:
+                    os.remove(temporary_path)
+                except OSError:
+                    logger.warning(
+                        "Could not remove cancelled update download: %s",
+                        temporary_path,
+                    )
+            logger.info("AstraKeys update was cancelled by the user.")
+            self._finish_update()
+            return
         if not success:
-            if str(error) == "__cancelled__":
-                logger.info("AstraKeys update was cancelled by the user.")
-                self._finish_update()
-                return
             logger.error("AstraKeys update failed: %s", error)
             self.show_message_box(self._update_translate("update.error"), str(error))
             return

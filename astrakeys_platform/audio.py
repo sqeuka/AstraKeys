@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import math
 import threading
 from collections.abc import Callable
 from typing import Any
@@ -44,9 +45,10 @@ class AudioNotePlayer:
         self._synthesize_block = synthesize_block
         self.ok = self._sounddevice is not None and self._numpy is not None
         self.sample_rate = self.SAMPLE_RATE
-        self.volume = max(0.0, min(1.0, float(volume)))
+        self.volume = self._normalize_volume(volume, default=0.7)
         self._voices_lock = threading.Lock()
         self._voices: dict[int, dict[str, Any]] = {}
+        self._voice_press_counts: dict[int, int] = {}
         self._frame = 0
         self._stream = None
         self._stream_lock = threading.Lock()
@@ -59,23 +61,45 @@ class AudioNotePlayer:
         with self._stream_lock:
             if self._stream is not None:
                 return True
+            stream = None
             try:
-                self._stream = self._sounddevice.OutputStream(
+                stream = self._sounddevice.OutputStream(
                     samplerate=self.sample_rate,
                     channels=2,
                     dtype="float32",
                     blocksize=self.BLOCK_SIZE,
                     callback=self._callback,
                 )
-                self._stream.start()
+                stream.start()
+                self._stream = stream
                 return True
             except Exception:
                 logger.exception("Audio stream initialization failed")
+                if stream is not None:
+                    try:
+                        stream.stop()
+                    except Exception:
+                        logger.debug("Failed audio stream stop after startup error", exc_info=True)
+                    try:
+                        stream.close()
+                    except Exception:
+                        logger.debug("Failed audio stream close after startup error", exc_info=True)
+                self._stream = None
                 self.ok = False
                 return False
 
+    @staticmethod
+    def _normalize_volume(value: object, *, default: float) -> float:
+        try:
+            numeric = float(value)
+        except (TypeError, ValueError, OverflowError):
+            return default
+        if not math.isfinite(numeric):
+            return default
+        return max(0.0, min(1.0, numeric))
+
     def set_volume(self, volume: float) -> None:
-        self.volume = max(0.0, min(1.0, float(volume)))
+        self.volume = self._normalize_volume(volume, default=self.volume)
 
     def note_on(self, note: int | None, velocity: int = 100) -> None:
         if not self.ok or note is None:
@@ -84,24 +108,49 @@ class AudioNotePlayer:
             note_number = int(note)
         except (TypeError, ValueError, OverflowError):
             return
+        if not 0 <= note_number <= 127:
+            return
+
+        try:
+            velocity_value = float(velocity)
+        except (TypeError, ValueError, OverflowError):
+            return
+        if not math.isfinite(velocity_value) or velocity_value < 0:
+            return
+        if velocity_value == 0:
+            # Match MIDI semantics: note_on with velocity zero is note_off.
+            self.note_off(note_number)
+            return
         if not self._ensure_stream():
             return
 
         frequency = 440.0 * (2.0 ** ((note_number - 69) / 12.0))
-        normalized_velocity = max(0.0, min(127.0, float(velocity))) / 127.0
+        normalized_velocity = max(0.0, min(127.0, velocity_value)) / 127.0
         with self._voices_lock:
+            current_voice = self._voices.get(note_number)
+            if current_voice is not None and current_voice["release_frame"] is None:
+                # The same MIDI pitch can be held by multiple source keys or
+                # overlapping tracks. Do not restart or release its voice until
+                # every matching key-up has arrived.
+                self._voice_press_counts[note_number] = (
+                    self._voice_press_counts.get(note_number, 1) + 1
+                )
+                return
+
             if len(self._voices) >= self.MAX_VOICES and note_number not in self._voices:
                 oldest = min(
                     self._voices.items(),
                     key=lambda item: item[1]["start_frame"],
                 )[0]
                 self._voices.pop(oldest, None)
+                self._voice_press_counts.pop(oldest, None)
             self._voices[note_number] = {
                 "freq": frequency,
                 "start_frame": self._frame,
                 "release_frame": None,
                 "velocity": normalized_velocity,
             }
+            self._voice_press_counts[note_number] = 1
 
     def note_off(self, note: int | None) -> None:
         if not self.ok or note is None:
@@ -112,13 +161,19 @@ class AudioNotePlayer:
             return
         with self._voices_lock:
             voice = self._voices.get(note_number)
-            if voice and voice["release_frame"] is None:
+            press_count = self._voice_press_counts.get(note_number, 0)
+            if voice and voice["release_frame"] is None and press_count > 0:
+                if press_count > 1:
+                    self._voice_press_counts[note_number] = press_count - 1
+                    return
+                self._voice_press_counts.pop(note_number, None)
                 voice["release_frame"] = self._frame
 
     def all_notes_off(self) -> None:
         if not self.ok:
             return
         with self._voices_lock:
+            self._voice_press_counts.clear()
             for voice in self._voices.values():
                 if voice["release_frame"] is None:
                     voice["release_frame"] = self._frame
@@ -158,6 +213,7 @@ class AudioNotePlayer:
             with self._voices_lock:
                 for note in remove_notes:
                     self._voices.pop(note, None)
+                    self._voice_press_counts.pop(note, None)
                 self._frame += frames
 
             if stereo is None:

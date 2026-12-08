@@ -26,6 +26,10 @@ class BulkPlaylistImportWorker(QtCore.QObject):
     def __init__(self, sources):
         super().__init__()
         self.sources = list(sources)
+        self.cancel_event = threading.Event()
+
+    def cancel(self) -> None:
+        self.cancel_event.set()
 
     @QtCore.pyqtSlot()
     def run(self):
@@ -33,8 +37,12 @@ class BulkPlaylistImportWorker(QtCore.QObject):
             songs, errors = load_playlist_sources(
                 self.sources,
                 progress=self.progress.emit,
+                cancel_event=self.cancel_event,
             )
-            self.completed.emit(songs, errors)
+            if self.cancel_event.is_set():
+                self.completed.emit([], [])
+            else:
+                self.completed.emit(songs, errors)
         except Exception as exc:  # noqa: BLE001 - return an import error to the GUI thread
             self.completed.emit([], [str(exc)])
 
@@ -42,24 +50,57 @@ class BulkPlaylistImportWorker(QtCore.QObject):
 class SharedCatalogWorker(QtCore.QObject):
     completed = QtCore.pyqtSignal(object, object)
 
+    def __init__(self):
+        super().__init__()
+        self.cancel_event = threading.Event()
+
+    def cancel(self) -> None:
+        self.cancel_event.set()
+
     @QtCore.pyqtSlot()
     def run(self):
+        if self.cancel_event.is_set():
+            self.completed.emit([], "__cancelled__")
+            return
         try:
-            songs = load_shared_catalog()
-            self.completed.emit(songs, "")
+            songs = load_shared_catalog(cancel_event=self.cancel_event)
+            error = "__cancelled__" if self.cancel_event.is_set() else ""
+            self.completed.emit(songs if not error else [], error)
         except Exception as exc:  # noqa: BLE001 - report network errors to the GUI
-            self.completed.emit([], str(exc))
+            error = (
+                "__cancelled__"
+                if self.cancel_event.is_set() or str(exc) == "__cancelled__"
+                else str(exc)
+            )
+            self.completed.emit([], error)
 
 
 class ReleaseCatalogWorker(QtCore.QObject):
     completed = QtCore.pyqtSignal(object, str)
 
+    def __init__(self):
+        super().__init__()
+        self.cancel_event = threading.Event()
+
+    def cancel(self) -> None:
+        self.cancel_event.set()
+
     @QtCore.pyqtSlot()
     def run(self):
+        if self.cancel_event.is_set():
+            self.completed.emit([], "__cancelled__")
+            return
         try:
-            self.completed.emit(fetch_release_catalog(), "")
+            releases = fetch_release_catalog(cancel_event=self.cancel_event)
+            error = "__cancelled__" if self.cancel_event.is_set() else ""
+            self.completed.emit(releases if not error else [], error)
         except Exception as exc:  # noqa: BLE001 - return network/API errors to the UI
-            self.completed.emit([], str(exc))
+            error = (
+                "__cancelled__"
+                if self.cancel_event.is_set() or str(exc) == "__cancelled__"
+                else str(exc)
+            )
+            self.completed.emit([], error)
 
 
 class UpdateDownloadWorker(QtCore.QObject):
@@ -104,14 +145,19 @@ class UpdateDownloadWorker(QtCore.QObject):
                 raise RuntimeError("__cancelled__")
 
             self.progress.emit(96)
-            checksum_response = requests.get(
+            if not wait_for_update_resume(self.pause_event, self.cancel_event):
+                raise RuntimeError("__cancelled__")
+            with requests.get(
                 variant["checksum_url"],
-                timeout=20,
+                timeout=(5, 15),
                 headers={"User-Agent": "AstraKeys-updater"},
-            )
-            checksum_response.raise_for_status()
+            ) as checksum_response:
+                checksum_response.raise_for_status()
+                checksum_text = checksum_response.text
+            if not wait_for_update_resume(self.pause_event, self.cancel_event):
+                raise RuntimeError("__cancelled__")
             expected_digest = parse_checksum_file(
-                checksum_response.text,
+                checksum_text,
                 filename,
             )
             actual_digest = sha256_file(
@@ -142,4 +188,9 @@ class UpdateDownloadWorker(QtCore.QObject):
                     os.remove(temporary_path)
                 except OSError:
                     pass
-            self.completed.emit(False, "", "", str(exc))
+            error = (
+                "__cancelled__"
+                if self.cancel_event.is_set() or str(exc) == "__cancelled__"
+                else str(exc)
+            )
+            self.completed.emit(False, "", "", error)

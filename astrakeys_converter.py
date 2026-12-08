@@ -549,8 +549,19 @@ class ConverterDialog(QtWidgets.QDialog):
         self.add_to_player.emit(self.result.text, suggested_name)
         self.accept()
 
+    def _conversion_thread_is_running(self) -> bool:
+        thread = self._thread
+        if thread is None:
+            return False
+        try:
+            return bool(thread.isRunning())
+        except RuntimeError:
+            # Qt may have deleted the C++ thread object after completion while
+            # the Python wrapper is still awaiting its queued cleanup slot.
+            return False
+
     def reject(self) -> None:
-        if self._thread is not None:
+        if self._conversion_thread_is_running():
             QtWidgets.QMessageBox.information(
                 self,
                 "Конвертация выполняется",
@@ -561,7 +572,7 @@ class ConverterDialog(QtWidgets.QDialog):
         super().reject()
 
     def closeEvent(self, event) -> None:
-        if self._thread is not None:
+        if self._conversion_thread_is_running():
             QtWidgets.QMessageBox.information(
                 self,
                 "Конвертация выполняется",

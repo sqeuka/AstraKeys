@@ -23,6 +23,7 @@ UPDATE_TARGET_NAMES = frozenset(
     asset_names(flavor)["executable"] for flavor in FLAVORS
 )
 UPDATE_EXECUTABLE_NAMES = frozenset({"AstraKeys.exe", *UPDATE_TARGET_NAMES})
+UPDATE_HTTP_TIMEOUT = (5, 15)
 
 
 def is_valid_update_target_name(target_name: object) -> bool:
@@ -51,8 +52,26 @@ def wait_for_update_resume(pause_event=None, cancel_event=None):
     while pause_event is not None and not pause_event.is_set():
         if cancel_event is not None and cancel_event.is_set():
             return False
-        time.sleep(0.1)
+        pause_event.wait(0.1)
     return cancel_event is None or not cancel_event.is_set()
+
+
+def _wait_retry_delay(seconds, pause_event=None, cancel_event=None) -> bool:
+    """Wait through a retry backoff while remaining pause/cancel responsive."""
+    try:
+        delay = max(0.0, float(seconds))
+    except (TypeError, ValueError, OverflowError):
+        return False
+    if not delay < float("inf"):
+        return False
+    deadline = time.monotonic() + delay
+    while True:
+        if not wait_for_update_resume(pause_event, cancel_event):
+            return False
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return True
+        time.sleep(min(0.1, remaining))
 
 
 def download_asset_to_file(
@@ -88,7 +107,11 @@ def download_asset_to_file(
             if not wait_for_update_resume(pause_event, cancel_event):
                 remove_partial()
                 return False, "__cancelled__"
-            with requests.get(url, stream=True, timeout=30) as response:
+            with requests.get(
+                url,
+                stream=True,
+                timeout=UPDATE_HTTP_TIMEOUT,
+            ) as response:
                 response.raise_for_status()
                 raw_length = response.headers.get("content-length")
                 try:
@@ -148,7 +171,9 @@ def download_asset_to_file(
 
                 if attempt < max_retries - 1:
                     remove_partial()
-                    time.sleep(1)
+                    if not _wait_retry_delay(1, pause_event, cancel_event):
+                        remove_partial()
+                        return False, "__cancelled__"
                     continue
                 remove_partial()
                 return False, size_error
@@ -164,7 +189,9 @@ def download_asset_to_file(
                 return False, "__cancelled__"
             if attempt < max_retries - 1:
                 remove_partial()
-                time.sleep(2)
+                if not _wait_retry_delay(2, pause_event, cancel_event):
+                    remove_partial()
+                    return False, "__cancelled__"
             else:
                 remove_partial()
                 return False, str(exc)

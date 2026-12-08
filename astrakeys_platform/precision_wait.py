@@ -121,7 +121,7 @@ class PrecisionWaiter:
             duration = float(seconds)
         except (TypeError, ValueError, OverflowError):
             return
-        if duration <= 0:
+        if not math.isfinite(duration) or duration <= 0:
             return
 
         if self._handle is not None:
@@ -164,7 +164,7 @@ class PrecisionWaiter:
         while True:
             remaining = target - time.perf_counter()
             if remaining <= 0:
-                return True
+                return not (cancel_fn is not None and cancel_fn())
             if cancel_fn is not None and cancel_fn():
                 return False
 
@@ -176,16 +176,20 @@ class PrecisionWaiter:
             while True:
                 remaining = target - time.perf_counter()
                 if remaining <= 0:
-                    return True
+                    return not (cancel_fn is not None and cancel_fn())
                 if cancel_fn is not None and cancel_fn():
                     return False
 
     def close(self) -> None:
-        """Release the native timer handle, if one was created."""
-        handle, self._handle = self._handle, None
+        """Release the native timer handle, retaining it if OS cleanup fails."""
+        handle = self._handle
         if handle is None:
             return
         try:
-            self._kernel32.CloseHandle(handle)
-        except (OSError, AttributeError, TypeError):
-            pass
+            closed = self._kernel32.CloseHandle(handle)
+        except (OSError, AttributeError, TypeError) as exc:
+            raise OSError("Could not close the native precision timer handle.") from exc
+        if not closed:
+            raise OSError("Windows CloseHandle failed for the precision timer.")
+        self._handle = None
+        self._high_resolution_handle = False

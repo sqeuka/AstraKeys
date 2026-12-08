@@ -43,6 +43,9 @@ class KeyboardInputRouter:
         self.on_note_event = on_note_event
         self._windows = (os.name == "nt") if platform_name is None else platform_name == "nt"
         self._pressed: set[str] = set()
+        self._modifier_identities: dict[str, set[tuple[str, object]]] = {
+            name: set() for name in ("ctrl", "alt", "shift")
+        }
         self._held_key_state = KeyboardKeyState()
         self._suppressed_hotkey_releases: set[tuple[str, object]] = set()
 
@@ -50,7 +53,9 @@ class KeyboardInputRouter:
         virtual_key = getattr(key, "vk", None)
         try:
             if virtual_key is not None:
-                return ("vk", int(virtual_key))
+                normalized_vk = int(virtual_key)
+                if normalized_vk > 0:
+                    return ("vk", normalized_vk)
         except (TypeError, ValueError, OverflowError):
             pass
 
@@ -116,7 +121,11 @@ class KeyboardInputRouter:
         try:
             modifier = self._modifier_name(key)
             if modifier:
-                self._pressed.add(modifier)
+                identity = self._key_identity(key)
+                held = self._modifier_identities[modifier]
+                if identity not in held:
+                    held.add(identity)
+                    self._pressed.add(modifier)
                 return
 
             key_char = self._normalized_key_char(key)
@@ -125,7 +134,10 @@ class KeyboardInputRouter:
                 return
 
             identity = self._key_identity(key)
-            self._held_key_state.press(identity, key_char, base)
+            if not self._held_key_state.press(identity, key_char, base):
+                # OS key-repeat events are not new physical presses. Suppress
+                # them for notes and hotkeys alike until the matching key-up.
+                return
             self._pressed.add(base)
             matched_action = self._matched_hotkey(base)
             if matched_action is not None:
@@ -145,7 +157,11 @@ class KeyboardInputRouter:
         try:
             modifier = self._modifier_name(key)
             if modifier:
-                self._pressed.discard(modifier)
+                identity = self._key_identity(key)
+                held = self._modifier_identities[modifier]
+                held.discard(identity)
+                if not held:
+                    self._pressed.discard(modifier)
                 return
 
             identity = self._key_identity(key)

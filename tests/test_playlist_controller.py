@@ -36,6 +36,62 @@ def test_playlist_controller_uses_injected_backup_and_playlist_store():
     assert store.saved == [("Moonlight", "qwe")]
 
 
+def test_manual_playlist_save_reports_false_when_store_rejects_save(monkeypatch):
+    from types import SimpleNamespace
+
+    messages = {"success": [], "warning": [], "critical": []}
+    monkeypatch.setattr(
+        QtWidgets.QMessageBox,
+        "information",
+        lambda *args: messages["success"].append(args),
+    )
+    monkeypatch.setattr(
+        QtWidgets.QMessageBox,
+        "warning",
+        lambda *args: messages["warning"].append(args),
+    )
+    monkeypatch.setattr(
+        QtWidgets.QMessageBox,
+        "critical",
+        lambda *args: messages["critical"].append(args),
+    )
+    host = SimpleNamespace(_save_playlist_silent=lambda: False)
+    controller = PlaylistController(
+        host,
+        translate=lambda key, **values: key,
+        backup_playlist=lambda: None,
+        save_draft=lambda _value: None,
+        playlist_file="playlist.json",
+    )
+
+    assert controller.save_playlist() is False
+    assert messages["success"] == []
+    assert len(messages["warning"]) == 1
+    assert messages["critical"] == []
+
+
+def test_manual_playlist_save_reports_success_only_after_commit(monkeypatch):
+    from types import SimpleNamespace
+
+    messages = []
+    monkeypatch.setattr(
+        QtWidgets.QMessageBox,
+        "information",
+        lambda *args: messages.append(args),
+    )
+    host = SimpleNamespace(_save_playlist_silent=lambda: True)
+    controller = PlaylistController(
+        host,
+        translate=lambda key, **values: key,
+        backup_playlist=lambda: None,
+        save_draft=lambda _value: None,
+        playlist_file="playlist.json",
+    )
+
+    assert controller.save_playlist() is True
+    assert len(messages) == 1
+
+
 def test_playlist_controller_import_does_not_load_application_composition_root():
     import subprocess
     import sys

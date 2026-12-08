@@ -184,6 +184,25 @@ def test_midi_export_closes_unreleased_notes():
     assert notes == [(54, 0.0, 0.25, 100)]
 
 
+@pytest.mark.parametrize("event_time", [float("nan"), float("inf"), -float("inf")])
+def test_midi_export_ignores_non_finite_event_times(event_time):
+    notes = recording_events_to_midi_notes([
+        {"time": event_time, "key": "q", "action": "press"},
+        {"time": event_time, "key": "q", "action": "release"},
+    ])
+
+    assert notes == []
+
+
+@pytest.mark.parametrize("duration", [float("nan"), float("inf"), -float("inf")])
+def test_legacy_midi_export_uses_safe_duration_for_non_finite_values(duration):
+    notes = recording_events_to_midi_notes([
+        {"time": 1.0, "key": "q", "action": "release", "duration": duration},
+    ])
+
+    assert notes == [(53, 0.0, 0.2, 100)]
+
+
 def test_audio_synthesizer_returns_finite_stereo_samples():
     import numpy as np
 
@@ -206,6 +225,31 @@ def test_audio_synthesizer_returns_finite_stereo_samples():
     assert removed == []
 
 
+def test_audio_synthesizer_mutes_invalid_non_finite_volume():
+    import numpy as np
+
+    voices = {
+        69: {
+            "freq": 440.0,
+            "start_frame": 0,
+            "release_frame": None,
+            "velocity": 0.8,
+        }
+    }
+    block, removed = synthesize_audio_block(
+        voices,
+        current_frame=0,
+        frames=128,
+        sample_rate=44100,
+        volume=float("nan"),
+        np=np,
+    )
+
+    assert np.isfinite(block).all()
+    assert np.count_nonzero(block) == 0
+    assert removed == []
+
+
 def test_audio_synthesizer_marks_finished_release_voices():
     import numpy as np
 
@@ -222,6 +266,27 @@ def test_audio_synthesizer_marks_finished_release_voices():
     )
     assert np.isfinite(block).all()
     assert removed == [60]
+
+
+def test_bot_notifies_gui_once_when_recording_capture_limit_is_reached():
+    import AstraKeys
+    from astrakeys_core.recording_session import RecordingSession
+
+    bot = AstraKeys.RobloxPianoBot.__new__(AstraKeys.RobloxPianoBot)
+    session = RecordingSession(clock=lambda: 1.0)
+    session.MAX_EVENTS = 1
+    bot.recording_session = session
+    bot.song_name = "Limited capture"
+    updates = []
+    bot.gui_update_callback = lambda: updates.append(True)
+
+    assert bot.start_recording() is None
+    assert bot._append_recording_event("q", "press") is True
+    assert bot._append_recording_event("q", "release") is False
+    assert bot.recording_limit_reached is True
+    assert bot._append_recording_event("w", "press") is False
+
+    assert len(updates) == 2  # Start and the first rejected edge only.
 
 
 def test_application_module_imports_without_starting_gui():

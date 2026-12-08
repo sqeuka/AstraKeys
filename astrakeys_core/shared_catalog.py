@@ -132,6 +132,7 @@ class CatalogTooLargeError(ValueError):
 def load_shared_catalog(
     url: str | None = None,
     timeout: tuple[float, float] = (5.0, 12.0),
+    cancel_event=None,
 ) -> list[tuple[str, str]]:
     """Load the public catalogue, retrying independent CDNs if GitHub Raw fails."""
     urls = list(dict.fromkeys(([url] if url else [CATALOG_URL]) + list(CATALOG_MIRROR_URLS)))
@@ -144,6 +145,8 @@ def load_shared_catalog(
     }
 
     for candidate in urls:
+        if cancel_event is not None and cancel_event.is_set():
+            raise RuntimeError("__cancelled__")
         try:
             with requests.get(
                 candidate,
@@ -163,16 +166,22 @@ def load_shared_catalog(
 
                 payload = bytearray()
                 for chunk in response.iter_content(chunk_size=64 * 1024):
+                    if cancel_event is not None and cancel_event.is_set():
+                        raise RuntimeError("__cancelled__")
                     if not chunk:
                         continue
                     payload.extend(chunk)
                     if len(payload) > MAX_CATALOG_BYTES:
                         raise CatalogTooLargeError("Shared catalogue is too large to load safely.")
 
+            if cancel_event is not None and cancel_event.is_set():
+                raise RuntimeError("__cancelled__")
             return parse_catalog_payload(bytes(payload))
         except CatalogTooLargeError:
             raise
         except (requests.RequestException, ValueError) as exc:
+            if cancel_event is not None and cancel_event.is_set():
+                raise RuntimeError("__cancelled__") from exc
             failures.append(f"{candidate}: {exc}")
 
     raise RuntimeError(

@@ -87,6 +87,32 @@ class PlaybackTimelineTest {
     }
 
     @Test
+    fun plansLargeSequentialTracksWithoutDroppingOrDuplicatingNotes() {
+        val events = (0 until 40_000).map { index ->
+            NoteEvent(
+                startMs = index * 10L,
+                durationMs = 5L,
+                pitch = 36 + (index % 60)
+            )
+        }
+
+        val plan = PlaybackTimeline.build(
+            events = events,
+            speed = 1f,
+            maxGestureDurationMs = 400L,
+            maxStrokes = 10
+        )
+
+        val freshNotes = plan.segments.sumOf { segment ->
+            segment.strokes.count { stroke -> !stroke.isContinuation }
+        }
+        assertEquals(events.size, freshNotes + plan.omittedNotes)
+        assertEquals(0, plan.omittedNotes)
+        assertTrue(plan.segments.size >= 900)
+        assertTrue(plan.segments.all { it.strokes.size <= 10 })
+    }
+
+    @Test
     fun usesNormalSpeedWhenTheRequestedSpeedIsNotFinite() {
         val plan = PlaybackTimeline.build(
             listOf(NoteEvent(startMs = 25, durationMs = 125, pitch = 60)),
@@ -107,6 +133,53 @@ class PlaybackTimelineTest {
 
         assertTrue(plan.segments.isEmpty())
         assertEquals(0, plan.omittedNotes)
+    }
+
+    @Test
+    fun reportsEveryNoteAsOmittedWhenNoEventFitsThePlaybackWindow() {
+        val plan = PlaybackTimeline.build(
+            listOf(
+                NoteEvent(
+                    startMs = MAX_PLAYBACK_DURATION_MS,
+                    durationMs = 100,
+                    pitch = 60
+                ),
+                NoteEvent(
+                    startMs = MAX_PLAYBACK_DURATION_MS + 1_000,
+                    durationMs = 100,
+                    pitch = 64
+                )
+            ),
+            speed = 1f
+        )
+
+        assertTrue(plan.segments.isEmpty())
+        assertEquals(2, plan.omittedNotes)
+    }
+
+    @Test
+    fun reservesAStrokeForPedalOnlyWhenPedalIsEnabled() {
+        assertEquals(20, PlaybackTimeline.noteStrokeCapacity(20, pedalEnabled = false))
+        assertEquals(19, PlaybackTimeline.noteStrokeCapacity(20, pedalEnabled = true))
+        assertEquals(1, PlaybackTimeline.noteStrokeCapacity(0, pedalEnabled = true))
+    }
+
+    @Test
+    fun reportsNotesOutsideThePlaybackWindowAsOmitted() {
+        val plan = PlaybackTimeline.build(
+            listOf(
+                NoteEvent(startMs = 0, durationMs = 100, pitch = 60),
+                NoteEvent(
+                    startMs = MAX_PLAYBACK_DURATION_MS,
+                    durationMs = 100,
+                    pitch = 64
+                )
+            ),
+            speed = 1f
+        )
+
+        assertEquals(1, plan.segments.sumOf { it.strokes.count { stroke -> !stroke.isContinuation } })
+        assertEquals(1, plan.omittedNotes)
     }
 
     @Test

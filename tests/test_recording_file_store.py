@@ -51,6 +51,22 @@ def test_file_store_saves_midi_sidecar_through_injected_exporter(tmp_path):
     assert (directory / entry["midi_file"]).read_bytes() == b"midi"
 
 
+def test_file_store_keeps_json_recording_when_midi_exporter_raises(tmp_path):
+    store, index, directory = _make_store(tmp_path)
+
+    def broken_export(_events, _path):
+        raise RuntimeError("MIDI backend failed")
+
+    saved_name = store.save("Song", _events(), midi_exporter=broken_export)
+
+    assert saved_name == "Song"
+    assert len(index.entries) == 1
+    entry = index.entries[0]
+    assert entry["midi_file"] is None
+    assert (directory / entry["json_file"]).is_file()
+    assert not list(directory.glob("*.tmp"))
+
+
 def test_file_store_updates_recording_and_midi_sidecar_transaction(tmp_path):
     store, index, directory = _make_store(tmp_path)
 
@@ -123,6 +139,38 @@ def test_file_store_rolls_back_json_midi_and_index_if_index_save_fails(tmp_path)
     assert json_path.read_bytes() == original_json
     assert midi_path.read_bytes() == original_midi
     assert entry == original_entry
+
+
+def test_file_store_removes_orphaned_files_when_index_save_returns_false(tmp_path):
+    store, index, directory = _make_store(tmp_path)
+    index.save = lambda: False
+
+    def export(_events, path):
+        with open(path, "wb") as output:
+            output.write(b"midi")
+        return True
+
+    assert store.save("Unindexed", _events(), midi_exporter=export) is None
+    assert index.entries == []
+    assert list(directory.iterdir()) == []
+
+
+def test_file_store_removes_orphaned_files_when_index_save_raises(tmp_path):
+    store, index, directory = _make_store(tmp_path)
+
+    def fail_save():
+        raise OSError("disk became read-only")
+
+    index.save = fail_save
+
+    def export(_events, path):
+        with open(path, "wb") as output:
+            output.write(b"midi")
+        return True
+
+    assert store.save("Unindexed", _events(), midi_exporter=export) is None
+    assert index.entries == []
+    assert list(directory.iterdir()) == []
 
 
 def test_file_store_rejects_unsafe_and_missing_recording_names(tmp_path):

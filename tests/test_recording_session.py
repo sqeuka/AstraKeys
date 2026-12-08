@@ -99,6 +99,88 @@ def test_capture_snapshot_isolated_from_future_session_mutation():
     ]
 
 
+
+def test_recording_session_rejects_non_finite_clock_values():
+    clock = FakeClock(float("nan"))
+    session = RecordingSession(clock=clock)
+
+    assert not session.start("Invalid clock")
+    assert not session.is_recording
+
+    clock.value = 10.0
+    assert session.start("Song")
+    clock.value = float("inf")
+    assert not session.append("q", "press")
+    capture = session.stop()
+
+    assert capture is not None
+    assert capture.events == []
+    assert capture.end_time == 0.0
+
+
+def test_recording_session_rejects_invalid_keys_and_unhashable_actions():
+    session = RecordingSession(clock=FakeClock())
+    assert session.start("Song")
+
+    assert not session.append("💥", "press")
+    assert not session.append("q" * 65, "press")
+    assert not session.append("q", ["press"])
+    assert not session.append("q", {"press"})
+    assert session.events == []
+
+
+def test_recording_session_stops_accepting_events_at_its_capacity():
+    clock = FakeClock()
+    session = RecordingSession(clock=clock)
+    session.MAX_EVENTS = 2
+    assert session.start("Song")
+
+    assert session.append("q", "press")
+    assert session.append("q", "release")
+    assert not session.append("w", "press")
+    assert session.limit_reached
+    assert len(session.events) == 2
+
+
+def test_recording_session_bounds_capture_duration_to_one_day():
+    clock = FakeClock()
+    session = RecordingSession(clock=clock)
+    assert session.start("Long session")
+    clock.advance(session.MAX_DURATION_SECONDS + 1)
+
+    assert not session.append("q", "press")
+    capture = session.stop()
+
+    assert capture is not None
+    assert capture.end_time == session.MAX_DURATION_SECONDS
+
+
+def test_stop_duration_never_precedes_the_last_captured_event():
+    clock = FakeClock(10.0)
+    session = RecordingSession(clock=clock)
+    assert session.start("Song")
+
+    clock.advance(1.25)
+    assert session.append("q", "press")
+    clock.value = 10.5
+
+    capture = session.stop()
+
+    assert capture is not None
+    assert capture.events[0]["time"] == 1.25
+    assert capture.end_time == 1.25
+
+
+def test_duration_limit_sets_the_capture_limit_flag():
+    clock = FakeClock()
+    session = RecordingSession(clock=clock)
+    assert session.start("Song")
+    clock.advance(session.MAX_DURATION_SECONDS + 1)
+
+    assert not session.append("q", "press")
+    assert session.limit_reached
+
+
 def test_elapsed_time_never_goes_negative_when_clock_moves_backwards():
     clock = FakeClock(5.0)
     session = RecordingSession(clock=clock)

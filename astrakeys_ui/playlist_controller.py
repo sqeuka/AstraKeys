@@ -40,6 +40,7 @@ class PlaylistController(QtCore.QObject):
         self._bulk_import_thread = None
         self._bulk_import_worker = None
         self._bulk_import_dialog = None
+        self._bulk_import_cancelled = False
 
     def import_songs_bulk(self):
         """Import multiple playlist sources on a worker thread."""
@@ -53,6 +54,7 @@ class PlaylistController(QtCore.QObject):
         if self._bulk_worker_factory is None:
             raise RuntimeError("Bulk import worker is not configured")
 
+        self._bulk_import_cancelled = False
         paths, _selected = QtWidgets.QFileDialog.getOpenFileNames(
             host,
             self.translate("playlist.bulk_dialog_title"),
@@ -108,6 +110,13 @@ class PlaylistController(QtCore.QObject):
             )
         )
 
+    def cancel_bulk_import(self) -> None:
+        self._bulk_import_cancelled = True
+        worker = self._bulk_import_worker
+        cancel = getattr(worker, "cancel", None)
+        if callable(cancel):
+            cancel()
+
     @QtCore.pyqtSlot()
     def _bulk_import_thread_finished(self):
         self._bulk_import_thread = None
@@ -120,6 +129,9 @@ class PlaylistController(QtCore.QObject):
         if dialog is not None:
             dialog.close()
             self._bulk_import_dialog = None
+
+        if self._bulk_import_cancelled:
+            return False
 
         original_playlist = list(host.bot.playlist)
         valid_playlist = [
@@ -404,10 +416,27 @@ class PlaylistController(QtCore.QObject):
     def save_playlist(self):
         host = self.host
         try:
-            host._save_playlist_silent()
-            QtWidgets.QMessageBox.information(host, self.translate('ui.done'), self.playlist_file)
-        except Exception as e:  # noqa: BLE001 - show unexpected UI persistence errors to the user
-            QtWidgets.QMessageBox.critical(host, self.translate('ui.error'), str(e))
+            saved = bool(host._save_playlist_silent())
+        except Exception as exc:  # noqa: BLE001 - report unexpected persistence errors
+            QtWidgets.QMessageBox.critical(
+                host, self.translate("ui.error"), str(exc)
+            )
+            return False
+
+        if not saved:
+            QtWidgets.QMessageBox.warning(
+                host,
+                self.translate("ui.error"),
+                self.translate("playlist.save_failed"),
+            )
+            return False
+
+        QtWidgets.QMessageBox.information(
+            host,
+            self.translate("ui.done"),
+            self.playlist_file,
+        )
+        return True
 
 
     def _on_song_selected(self, row):

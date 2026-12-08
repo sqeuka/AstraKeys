@@ -114,9 +114,21 @@ def test_build_main_window_constructs_all_sections_and_major_controls():
 
     assert host.main_stack.count() == 4
     assert host.main_stack.currentIndex() == 0
+    assert set(host.theme_menu_actions) == {"original", "graphite", "light"}
+    assert host.theme_menu_actions["original"].isChecked()
     assert set(host.navigation_buttons) == {"converter", "autoplayer", "trainer", "editor"}
     assert host.navigation_buttons["autoplayer"].isChecked()
     assert host.playlist_tabs.count() == 2
+    assert host.playlist_tabs.objectName() == "playlist_tabs"
+    assert host.local_playlist_count is not None
+    assert host.current_song_label.text() == "player.no_track"
+    assert host.playback_progress_bar.value() == 0
+    assert host.playback_progress_bar.maximum() == 100
+    assert host.current_song_label.objectName() == "current_song_title"
+    assert host.main_splitter.count() == 2
+    assert not host.main_splitter.childrenCollapsible()
+    assert host.play_btn.text() == "▶ player.btn_play"
+    assert host.play_btn.minimumWidth() == 132
     assert host.shared_search_type.count() == 3
     assert host.lang_combo.count() == 2
     assert host.trainer_panel is not None

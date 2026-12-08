@@ -54,7 +54,11 @@ class KeyboardKeyState:
         self._held = {}
 
     def press(self, identity, char, base):
+        """Remember a new physical key-down; return False for OS auto-repeat."""
+        if identity in self._held:
+            return False
         self._held[identity] = (char, base)
+        return True
 
     def release(self, identity):
         return self._held.pop(identity, None)

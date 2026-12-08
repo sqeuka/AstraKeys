@@ -142,18 +142,17 @@ from astrakeys_ui.translations import (
 from astrakeys_ui.theme_engine import (
     THEMES,
     _lerp_rgba,
-    _mk_theme,
     _parse_color,
     _rgba_to_str,
     apply_theme,
     build_qss,
     get_current_theme_key,
     get_theme,
-    register_theme,
     set_current_theme_key,
 )
 from astrakeys_ui.playlist_controller import PlaylistController
 from astrakeys_ui.shared_catalog_controller import SharedCatalogController
+from astrakeys_ui.thread_lifecycle import ThreadShutdownGate
 from astrakeys_ui.status_display import build_status_metadata
 from astrakeys_ui.song_display import update_song_display
 from astrakeys_ui.overlay import NoteOverlayWindow as _NoteOverlayWindow
@@ -631,6 +630,7 @@ class RobloxPianoBot(QtCore.QObject):
         self.game_mistakes_enabled = False
         self.game_mistake_percent = 0
         self._mistake_key_map = {}
+        self._mistake_key_press_counts = {}
         self._mistake_key_ref_counts = {}
         self._mistake_stale_releases = {}
         self._mistake_lock = threading.RLock()
@@ -980,14 +980,27 @@ class RobloxPianoBot(QtCore.QObject):
             return
 
         with self._mistake_lock:
-            if key in self._mistake_key_map:
+            targets = self._mistake_key_map.get(key)
+            if targets is not None:
+                # The same source key may be pressed again before its previous
+                # key-up (e.g. overlapping MIDI voices). Keep a per-source
+                # reference count and balance every matching output reference.
+                self._mistake_key_press_counts[key] = (
+                    self._mistake_key_press_counts.get(key, 1) + 1
+                )
+                for target in targets:
+                    self._mistake_key_ref_counts[target] = (
+                        self._mistake_key_ref_counts.get(target, 0) + 1
+                    )
                 return
+
             targets = choose_keyboard_mistake_keys(
                 key,
                 self.game_mistake_percent,
                 enabled=self.game_mistakes_enabled,
             )
             self._mistake_key_map[key] = targets
+            self._mistake_key_press_counts[key] = 1
             for target in targets:
                 references = self._mistake_key_ref_counts.get(target, 0)
                 self._mistake_key_ref_counts[target] = references + 1
@@ -1285,14 +1298,24 @@ class RobloxPianoBot(QtCore.QObject):
                 else:
                     self._mistake_stale_releases[key] = stale_releases - 1
                 return
-            targets = self._mistake_key_map.pop(key, (key,))
+            targets = self._mistake_key_map.get(key)
+            if targets is None:
+                return
+
+            source_references = self._mistake_key_press_counts.get(key, 1)
+            if source_references > 1:
+                self._mistake_key_press_counts[key] = source_references - 1
+            else:
+                self._mistake_key_map.pop(key, None)
+                self._mistake_key_press_counts.pop(key, None)
+
             for target in targets:
                 references = self._mistake_key_ref_counts.get(target, 0)
                 if references > 1:
                     self._mistake_key_ref_counts[target] = references - 1
-                    continue
-                self._mistake_key_ref_counts.pop(target, None)
-                self._release_key_direct(target)
+                elif references == 1:
+                    self._mistake_key_ref_counts.pop(target, None)
+                    self._release_key_direct(target)
 
     def _release_key_direct(self, key):
         """Release one actual key after the mistake router has resolved it."""
@@ -1345,6 +1368,7 @@ class RobloxPianoBot(QtCore.QObject):
                 pass
         with self._mistake_lock:
             self._mistake_key_map.clear()
+            self._mistake_key_press_counts.clear()
             self._mistake_key_ref_counts.clear()
             self._mistake_stale_releases.clear()
         with self.lock:
@@ -1475,10 +1499,12 @@ class RobloxPianoBot(QtCore.QObject):
         self._ctrl_active = False
         with self._mistake_lock:
             for source_key in self._mistake_key_map:
+                outstanding = self._mistake_key_press_counts.get(source_key, 1)
                 self._mistake_stale_releases[source_key] = (
-                    self._mistake_stale_releases.get(source_key, 0) + 1
+                    self._mistake_stale_releases.get(source_key, 0) + outstanding
                 )
             self._mistake_key_map.clear()
+            self._mistake_key_press_counts.clear()
             self._mistake_key_ref_counts.clear()
         with self.lock:
             for k in list(self.active_keys.keys()):
@@ -1631,13 +1657,28 @@ class RobloxPianoBot(QtCore.QObject):
     def recording_song_name(self):
         return self.recording_session.song_name
 
+    @property
+    def recording_limit_reached(self):
+        return self.recording_session.limit_reached
+
     def start_recording(self):
         if not self.recording_session.start(self.song_name):
             return
         self._gui_update()
 
     def _append_recording_event(self, key, action, ctrl=False):
-        return self.recording_session.append(key, action, ctrl=ctrl)
+        was_limited = self.recording_session.limit_reached
+        accepted = self.recording_session.append(key, action, ctrl=ctrl)
+        if (
+            not accepted
+            and not was_limited
+            and self.recording_session.limit_reached
+        ):
+            # This callback is a queued Qt signal in the GUI composition root,
+            # so the first rejected event can update the status from the
+            # keyboard-listener thread without flooding the event queue.
+            self._gui_update()
+        return accepted
 
     def stop_recording(self, custom_name=None):
         capture = self.recording_session.stop()
@@ -2142,11 +2183,11 @@ class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
         )
         max_width = max(1, screen.width() - 24)
         max_height = max(1, screen.height() - 24)
-        minimum_width = min(440, max_width)
-        minimum_height = min(560, max_height)
+        minimum_width = min(760, max_width)
+        minimum_height = min(620, max_height)
         self.setMinimumSize(minimum_width, minimum_height)
-        width = min(560, max_width)
-        height = min(720, max_height)
+        width = min(1040, max_width)
+        height = min(760, max_height)
         self.setGeometry(
             screen.x() + max(0, (screen.width() - width) // 2),
             screen.y() + max(0, (screen.height() - height) // 2),
@@ -2160,7 +2201,7 @@ class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
         current = self.geometry()
         width = min(
             max(minimum_width, current.width()),
-            min(680, max_width),
+            min(1180, max_width),
         )
         height = min(max(minimum_height, current.height()), max_height)
         x = min(
@@ -2277,6 +2318,8 @@ class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
         from_theme = dict(get_theme())
         to_theme = dict(THEMES[target_key])
         set_current_theme_key(target_key)
+        for theme_key, action in getattr(self, "theme_menu_actions", {}).items():
+            action.setChecked(theme_key == target_key)
         color_keys = [k for k, v in to_theme.items()
                         if isinstance(v, str) and (v.startswith('#') or v.startswith('rgb'))]
         from_parsed = {k: _parse_color(from_theme.get(k, to_theme[k])) for k in color_keys}
@@ -2340,7 +2383,6 @@ class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
         if BUILD_FLAVOR != "lite":
             return
 
-        self.theme_menu_actions["custom"].setVisible(False)
         self.more_menu_actions["log"].setVisible(False)
         self.converter_nav_btn.hide()
         if self.playlist_tabs.count() > 1:
@@ -2399,8 +2441,34 @@ class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
         if section != "trainer" and hasattr(self, "trainer_panel"):
             self.trainer_panel.deactivate()
         elif section == "trainer" and hasattr(self, "trainer_panel"):
+            # The trainer needs clean physical input; autoplay output must not
+            # be mistaken for the learner's own key presses.
+            self.bot.stop_transport()
             self.trainer_panel.refresh_songs()
-        self.main_stack.setCurrentIndex(indexes[section])
+        target_index = indexes[section]
+        if self.main_stack.currentIndex() != target_index:
+            effect = self.main_stack.graphicsEffect()
+            if not isinstance(effect, QtWidgets.QGraphicsOpacityEffect):
+                effect = QtWidgets.QGraphicsOpacityEffect(self.main_stack)
+                self.main_stack.setGraphicsEffect(effect)
+
+            previous_animation = getattr(self, "_section_transition_animation", None)
+            if previous_animation is not None:
+                previous_animation.stop()
+
+            self.main_stack.setCurrentIndex(target_index)
+            effect.setOpacity(0.76)
+            animation = QtCore.QPropertyAnimation(effect, b"opacity", self)
+            animation.setDuration(170)
+            animation.setStartValue(0.76)
+            animation.setEndValue(1.0)
+            animation.setEasingCurve(QtCore.QEasingCurve.Type.OutCubic)
+            self._section_transition_animation = animation
+            animation.finished.connect(lambda: effect.setOpacity(1.0))
+            animation.start()
+        else:
+            self.main_stack.setCurrentIndex(target_index)
+
         for name, button in self.navigation_buttons.items():
             active = name == section
             button.setChecked(active)
@@ -2483,27 +2551,6 @@ class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
         self.bot.save_app_settings()
         self._retranslate_ui()
 
-    def _cycle_theme(self):
-        keys = list(THEMES.keys())
-        i = keys.index(get_current_theme_key())
-        self._animate_theme(keys[(i + 1) % len(keys)], duration=260)
-
-    def _open_custom_theme(self):
-        dlg = CustomThemeDialog(self)
-        if dlg.exec() == QtWidgets.QDialog.DialogCode.Accepted:
-            accent, bg, text = dlg.get_colors()
-            is_dark = QtGui.QColor(bg).lightness() < 128
-            panel = QtGui.QColor(bg).lighter(115).name() if is_dark else QtGui.QColor(bg).darker(105).name()
-            panel_alt = QtGui.QColor(bg).lighter(125).name() if is_dark else QtGui.QColor(bg).darker(110).name()
-            inp = QtGui.QColor(bg).lighter(110).name() if is_dark else QtGui.QColor(bg).darker(103).name()
-            border = QtGui.QColor(bg).lighter(150).name() if is_dark else QtGui.QColor(bg).darker(130).name()
-            text_muted = QtGui.QColor(text).darker(140).name() if is_dark else QtGui.QColor(text).lighter(140).name()
-            text_dim = QtGui.QColor(text).darker(180).name() if is_dark else QtGui.QColor(text).lighter(180).name()
-            register_theme(_mk_theme(
-                "custom", "theme_custom.title", is_dark,
-                bg, panel_alt, panel, panel_alt, inp, text, text_muted, text_dim,
-                accent, accent, accent, text if is_dark else bg, border))
-            self._animate_theme("custom", duration=200)
 
     def toggle_play(self):
         self.bot.transport_controller.toggle_play()
@@ -2688,8 +2735,13 @@ class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
 
     def open_converter(self):
         dialog = ConverterDialog(self)
+        self._converter_dialog = dialog
         dialog.add_to_player.connect(self._add_converted_song)
-        dialog.exec()
+        try:
+            dialog.exec()
+        finally:
+            if getattr(self, "_converter_dialog", None) is dialog:
+                self._converter_dialog = None
 
     def _export_composition_to_midi(self, notes, bpm, filename):
         """Write a visual composition as a standard beat-based MIDI file."""
@@ -2991,10 +3043,15 @@ class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
         return self.playlist_controller._rebuild_playlist_from_list()
     def refresh(self):
         song_is_timed = bool(self.bot.song) and self.bot.song.startswith(TIMED_MARKER)
-        if self.bot.is_recording: st = tr('status.recording')
+        if self.bot.is_recording and self.bot.recording_limit_reached:
+            st = tr("recording.limit_reached")
+        elif self.bot.is_recording:
+            st = tr('status.recording')
         elif self.bot.is_playback and self.bot._preview_active: st = tr('status.preview')
         elif self.bot.is_playback: st = tr('status.playback')
         elif self.bot.playing: st = tr('status.playing')
+        elif self.bot.recording_limit_reached:
+            st = tr("recording.limit_reached")
         else: st = tr('status.idle')
         if self.bot.playback_paused: st += " ⏸"
         if self.bot.freeze_note: st += " · " + tr("player.frozen")
@@ -3058,7 +3115,21 @@ class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
                 if self.bot.freeze_note else tr("player.freeze_label")
             )
         )
-        self.playback_btn.setText("🎵 " + tr("player.btn_playback"))
+        self.current_song_label.setText(
+            str(self.bot.song_name or tr("player.no_track"))
+        )
+        self.current_song_label.setToolTip(str(self.bot.song_name or ""))
+        try:
+            progress_value = int(float(self.bot.progress))
+        except (TypeError, ValueError, OverflowError):
+            progress_value = 0
+        self.playback_progress_bar.setValue(
+            max(0, min(100, progress_value))
+        )
+        self.playback_progress_bar.setAccessibleName(
+            tr("player.progress_accessible")
+        )
+        self.playback_btn.setText("▤ " + tr("player.btn_playback"))
         self.stop_btn.setText("■ " + tr("player.btn_stop_playback"))
         self.freeze_btn.setToolTip(tr("player.freeze_tooltip"))
         self.freeze_btn.setStatusTip(tr("player.freeze_tooltip"))
@@ -3202,7 +3273,99 @@ class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
             pass
 
     
+    def _application_background_threads(self):
+        """Return every owned QThread that must finish before this window dies."""
+        playlist_controller = getattr(self, "playlist_controller", None)
+        candidates = (
+            getattr(self, "_shared_catalog_thread", None),
+            getattr(playlist_controller, "_bulk_import_thread", None),
+            getattr(self, "_release_lookup_thread", None),
+            getattr(self, "_update_download_thread", None),
+            getattr(getattr(self, "_converter_dialog", None), "_thread", None),
+        )
+        return tuple(
+            thread
+            for thread in candidates
+            if isinstance(thread, QtCore.QThread)
+        )
+
+    @staticmethod
+    def _qt_thread_is_running(thread):
+        try:
+            return bool(thread.isRunning())
+        except RuntimeError:
+            # A QThread wrapper can be deleted by Qt between queued callbacks.
+            return False
+
+    def _close_converter_dialog_for_shutdown(self):
+        dialog = getattr(self, "_converter_dialog", None)
+        if dialog is None:
+            return
+        try:
+            dialog.close()
+        except RuntimeError:
+            logger.debug("Converter dialog was already destroyed", exc_info=True)
+
+    def _cancel_application_background_workers(self):
+        """Signal cancellable workers before waiting for their QThreads to stop."""
+        cancel_download = getattr(self, "cancel_update_download", None)
+        if callable(cancel_download):
+            try:
+                cancel_download()
+            except Exception:
+                logger.exception("Could not cancel the update download during shutdown")
+
+        pause_event = getattr(self, "_update_pause_event", None)
+        if pause_event is not None:
+            pause_event.set()
+
+        playlist_controller = getattr(self, "playlist_controller", None)
+        cancel_bulk = getattr(playlist_controller, "cancel_bulk_import", None)
+        if callable(cancel_bulk):
+            try:
+                cancel_bulk()
+            except Exception:
+                logger.exception("Could not cancel the bulk import during shutdown")
+
+        workers = (
+            getattr(self, "_shared_catalog_worker", None),
+            getattr(self, "_release_lookup_worker", None),
+        )
+        for worker in workers:
+            cancel = getattr(worker, "cancel", None)
+            if callable(cancel):
+                try:
+                    cancel()
+                except Exception:
+                    logger.exception("Could not cancel a background worker during shutdown")
+
     def closeEvent(self, event):
+        threads = self._application_background_threads()
+        if any(self._qt_thread_is_running(thread) for thread in threads):
+            # A paused download must be resumed before cancellation can be
+            # observed. Other bounded workers finish naturally; the window
+            # remains alive until their queued completion handlers are safe.
+            self._cancel_application_background_workers()
+
+            status_label = getattr(self, "status_label", None)
+            if status_label is not None:
+                status_label.setText(tr("status.finishing_background_tasks"))
+            self.setEnabled(False)
+
+            gate = getattr(self, "_thread_shutdown_gate", None)
+            if gate is None:
+                gate = ThreadShutdownGate(self, self.close)
+                self._thread_shutdown_gate = gate
+            if gate.defer(event, threads):
+                return
+
+            self.setEnabled(True)
+
+        # The converter is a modal child window. Close it explicitly so
+        # QApplication is not kept alive by a still-visible dialog after the
+        # main window has completed shutdown.
+        self._close_converter_dialog_for_shutdown()
+
         try:
             self.bot.note_input_callback = None
             self.trainer_panel.deactivate()
@@ -3421,9 +3584,8 @@ def main(argv=None):
 
     try:
         try:
-            _t = get_settings_store(SETTINGS_FILE).load().get('theme', 'gold')
-            if _t in THEMES:
-                set_current_theme_key(_t)
+            _t = get_settings_store(SETTINGS_FILE).load().get('theme', 'original')
+            set_current_theme_key(_t)
         except Exception:
             logger.exception("Could not load the saved application theme")
 

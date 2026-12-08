@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import logging
+
 from PyQt6 import QtCore, QtWidgets
 
 from astrakeys_core.trainer import TrainerSession, extract_practice_notes
+
+logger = logging.getLogger("AstraKeys.trainer")
 
 
 class TrainerPanel(QtWidgets.QWidget):
@@ -21,8 +25,8 @@ class TrainerPanel(QtWidgets.QWidget):
 
     def _build_ui(self):
         root = QtWidgets.QVBoxLayout(self)
-        root.setContentsMargins(12, 8, 12, 12)
-        root.setSpacing(10)
+        root.setContentsMargins(16, 12, 16, 16)
+        root.setSpacing(12)
 
         self.heading_label = QtWidgets.QLabel(self._tr("trainer.title"))
         self.heading_label.setObjectName("section_label")
@@ -137,13 +141,6 @@ class TrainerPanel(QtWidgets.QWidget):
         root.addLayout(controls)
         root.addStretch(1)
 
-        self.setStyleSheet(
-            "#trainer_card { border: 1px solid palette(mid); border-radius: 10px; }"
-            "#trainer_target { border: 1px solid palette(highlight); border-radius: 14px; }"
-            "#trainer_target_note { font-size: 30pt; font-weight: 700; }"
-            "#status_success { color: #43b581; font-weight: 600; }"
-            "#status_error { color: #e06b6b; font-weight: 600; }"
-        )
 
     def refresh_songs(self):
         selected = self.song_combo.currentData()
@@ -193,9 +190,33 @@ class TrainerPanel(QtWidgets.QWidget):
                 self._tr("trainer.song_ready", count=len(notes))
             )
 
+    def _stop_competing_playback(self) -> bool:
+        """Ensure autoplay cannot consume keys intended for the trainer."""
+        if not (
+            bool(getattr(self.bot, "playing", False))
+            or bool(getattr(self.bot, "is_playback", False))
+        ):
+            return True
+
+        stop_transport = getattr(self.bot, "stop_transport", None)
+        if not callable(stop_transport):
+            return False
+        try:
+            stop_transport()
+        except Exception:
+            logger.exception("Could not stop playback before trainer input")
+            return False
+        return not (
+            bool(getattr(self.bot, "playing", False))
+            or bool(getattr(self.bot, "is_playback", False))
+        )
+
     def toggle_training(self):
         if self._active:
             self.stop_training()
+            return
+        if not self._stop_competing_playback():
+            self.feedback_label.setText(self._tr("trainer.stop_playback_first"))
             return
         notes = extract_practice_notes(
             self.song_combo.currentData() or "",
@@ -222,8 +243,17 @@ class TrainerPanel(QtWidgets.QWidget):
         if self._active:
             self.stop_training()
 
+    def _show_playback_conflict(self):
+        """Stop claiming to listen when another playback engine owns input."""
+        self._active = False
+        self.start_btn.setText(self._tr("trainer.start"))
+        self.feedback_label.setText(self._tr("trainer.stop_playback_first"))
+
     def restart_training(self):
         if self._session is None:
+            return
+        if not self._stop_competing_playback():
+            self._show_playback_conflict()
             return
         self._session.restart()
         self._active = True
@@ -238,6 +268,7 @@ class TrainerPanel(QtWidgets.QWidget):
         if not self._active or action != "press" or self._session is None:
             return
         if self.bot.playing or self.bot.is_playback:
+            self._show_playback_conflict()
             return
         result = self._session.press(key, timestamp=timestamp)
         if result == "partial":

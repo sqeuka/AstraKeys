@@ -124,6 +124,109 @@ class MidiParserTest {
         assertEquals(500L, notes[1].durationMs)
     }
 
+    @Test
+    fun allNotesOffClosesActiveNotesAtItsEventTime() {
+        val midi = midiFile(
+            track(
+                0, 0x90, 60, 100,
+                0x83, 0x60, 0xB0, 123, 0,
+                0, 0xFF, 0x2F, 0
+            )
+        )
+
+        val notes = MidiParser.parse(midi)
+
+        assertEquals(1, notes.size)
+        assertEquals(60, notes.single().pitch)
+        assertEquals(500L, notes.single().durationMs)
+    }
+
+    @Test
+    fun allNotesOffStillHonorsTheSustainPedal() {
+        val midi = midiFile(
+            track(
+                0, 0xB0, 64, 127,
+                0, 0x90, 60, 100,
+                0x83, 0x60, 0xB0, 123, 0,
+                0x83, 0x60, 0xB0, 64, 0,
+                0, 0xFF, 0x2F, 0
+            )
+        )
+
+        val notes = MidiParser.parse(midi)
+
+        assertEquals(1, notes.size)
+        assertEquals(1_000L, notes.single().durationMs)
+    }
+
+    @Test
+    fun allSoundOffImmediatelyClosesSustainHeldNotes() {
+        val midi = midiFile(
+            track(
+                0, 0xB0, 64, 127,
+                0, 0x90, 60, 100,
+                0x83, 0x60, 0x80, 60, 0,
+                0x83, 0x60, 0xB0, 120, 0,
+                0, 0xFF, 0x2F, 0
+            )
+        )
+
+        val notes = MidiParser.parse(midi)
+
+        assertEquals(1, notes.size)
+        assertEquals(1_000L, notes.single().durationMs)
+    }
+
+    @Test
+    fun resetAllControllersReleasesSustainHeldNotes() {
+        val midi = midiFile(
+            track(
+                0, 0xB0, 64, 127,
+                0, 0x90, 60, 100,
+                0x83, 0x60, 0x80, 60, 0,
+                0x83, 0x60, 0xB0, 121, 0,
+                0, 0xFF, 0x2F, 0
+            )
+        )
+
+        val notes = MidiParser.parse(midi)
+
+        assertEquals(1, notes.size)
+        assertEquals(1_000L, notes.single().durationMs)
+    }
+
+
+    @Test
+    fun readsMidiInputStreamsWithinTheConfiguredLimit() {
+        val bytes = byteArrayOf(1, 2, 3, 4)
+        val decoded = MidiParser.readLimited(bytes.inputStream(), maxBytes = 4)
+        assertTrue(bytes.contentEquals(decoded))
+    }
+
+    @Test
+    fun retriesAStreamThatTemporarilyReturnsZeroBytes() {
+        val source = byteArrayOf(1, 2, 3)
+        val stream = object : java.io.ByteArrayInputStream(source) {
+            private var returnZero = true
+
+            override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+                if (returnZero) {
+                    returnZero = false
+                    return 0
+                }
+                return super.read(buffer, offset, length)
+            }
+        }
+
+        assertTrue(source.contentEquals(MidiParser.readLimited(stream, maxBytes = 3)))
+    }
+
+
+    @Test(expected = IllegalArgumentException::class)
+    fun rejectsMidiInputStreamsThatExceedTheirLimit() {
+        MidiParser.readLimited(byteArrayOf(1, 2, 3, 4, 5).inputStream(), maxBytes = 4)
+    }
+
     @Test(expected = IllegalArgumentException::class)
     fun rejectsAnUnexpectedEndOfMidiData() {
         MidiParser.parse(byteArrayOf())

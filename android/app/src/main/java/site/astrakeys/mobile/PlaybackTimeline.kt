@@ -38,6 +38,9 @@ internal data class PlaybackPlan(
 internal const val MAX_PLAYBACK_DURATION_MS = 24L * 60L * 60L * 1000L
 
 internal object PlaybackTimeline {
+    fun noteStrokeCapacity(platformStrokeLimit: Int, pedalEnabled: Boolean): Int =
+        (platformStrokeLimit - if (pedalEnabled) 1 else 0).coerceAtLeast(1)
+
     fun build(
         events: List<NoteEvent>,
         speed: Float,
@@ -48,11 +51,15 @@ internal object PlaybackTimeline {
         require(maxStrokes > 0) { "Stroke limit must be positive." }
 
         val safeSpeed = (if (speed.isFinite()) speed else 1f).coerceIn(0.1f, 5f).toDouble()
+        var notesBeyondPlaybackWindow = 0
         val notes = events.mapIndexedNotNull { index, event ->
             val sourceStart = event.startMs.coerceAtLeast(0L)
             val sourceDuration = event.durationMs.coerceAtLeast(1L)
             val start = (sourceStart / safeSpeed).roundToLong().coerceAtLeast(0L)
-            if (start >= MAX_PLAYBACK_DURATION_MS) return@mapIndexedNotNull null
+            if (start >= MAX_PLAYBACK_DURATION_MS) {
+                notesBeyondPlaybackWindow += 1
+                return@mapIndexedNotNull null
+            }
 
             val scaledDuration = (sourceDuration.toDouble() / safeSpeed).roundToLong().coerceAtLeast(1L)
             val duration = scaledDuration.coerceAtMost(MAX_PLAYBACK_DURATION_MS - start)
@@ -65,42 +72,50 @@ internal object PlaybackTimeline {
             )
         }.sortedWith(compareBy<TimedTouchNote> { it.startMs }.thenBy { it.pitch }.thenBy { it.id })
 
-        if (notes.isEmpty()) return PlaybackPlan(emptyList(), 0)
+        if (notes.isEmpty()) {
+            return PlaybackPlan(emptyList(), notesBeyondPlaybackWindow)
+        }
 
         val songEnd = notes.maxOf { it.endMs }
-        val includedIds = mutableSetOf<Int>()
-        val droppedIds = mutableSetOf<Int>()
+        val activeNotes = mutableListOf<TimedTouchNote>()
         val result = mutableListOf<TouchGestureSlice>()
+        var droppedCount = notesBeyondPlaybackWindow
+        var nextStartIndex = 0
         var cursor = 0L
 
+        // Notes are already sorted by start time. Advance one cursor through
+        // their onset groups and retain only notes crossing the current segment
+        // boundary, rather than filtering/grouping the entire song each time.
         while (cursor < songEnd) {
-            val active = notes.filter {
-                it.id in includedIds && it.startMs < cursor && it.endMs > cursor
-            }
+            activeNotes.removeAll { it.endMs <= cursor }
+            val active = activeNotes.toList()
             val hardEnd = cursor + minOf(songEnd - cursor, maxGestureDurationMs)
             val capacity = (maxStrokes - active.size).coerceAtLeast(0)
-            val startGroups = notes.asSequence()
-                .filter {
-                    it.id !in includedIds &&
-                        it.id !in droppedIds &&
-                        it.startMs >= cursor &&
-                        it.startMs < hardEnd
-                }
-                .groupBy { it.startMs }
-                .toSortedMap()
-
             val accepted = mutableListOf<TimedTouchNote>()
             var segmentEnd = hardEnd
             var available = capacity
 
-            for ((groupStart, group) in startGroups) {
+            while (
+                nextStartIndex < notes.size &&
+                notes[nextStartIndex].startMs < hardEnd
+            ) {
+                val groupStart = notes[nextStartIndex].startMs
+                var groupEnd = nextStartIndex + 1
+                while (
+                    groupEnd < notes.size &&
+                    notes[groupEnd].startMs == groupStart
+                ) {
+                    groupEnd += 1
+                }
+                val group = notes.subList(nextStartIndex, groupEnd)
+
                 if (group.size <= available) {
-                    accepted += group
-                    includedIds += group.map { it.id }
+                    accepted.addAll(group)
                     available -= group.size
+                    nextStartIndex = groupEnd
                 } else if (groupStart > cursor) {
-                    // Start a new gesture at this onset so earlier notes can
-                    // finish and release stroke slots before this chord begins.
+                    // Defer this complete onset group to the next gesture.
+                    // Earlier accepted notes may continue into that segment.
                     segmentEnd = groupStart
                     break
                 } else {
@@ -108,11 +123,13 @@ internal object PlaybackTimeline {
                     // capacity cannot be sent as one touch gesture. Keep the
                     // notes that fit and report the rest instead of shifting
                     // their timing or silently truncating them.
-                    val fitting = group.take(available)
-                    accepted += fitting
-                    includedIds += fitting.map { it.id }
-                    group.drop(fitting.size).forEach { droppedIds += it.id }
+                    val fittingCount = available.coerceIn(0, group.size)
+                    for (index in 0 until fittingCount) {
+                        accepted.add(group[index])
+                    }
+                    droppedCount += group.size - fittingCount
                     available = 0
+                    nextStartIndex = groupEnd
                 }
             }
 
@@ -121,8 +138,7 @@ internal object PlaybackTimeline {
                 segmentEnd = cursor + minOf(songEnd - cursor, maxGestureDurationMs)
             }
 
-            val activeAndNew = (active + accepted).distinctBy { it.id }
-            val strokes = activeAndNew.mapNotNull { note ->
+            val strokes = (active + accepted).mapNotNull { note ->
                 val effectiveStart = max(note.startMs, cursor)
                 val effectiveEnd = minOf(note.endMs, segmentEnd)
                 if (effectiveEnd <= effectiveStart) return@mapNotNull null
@@ -139,9 +155,14 @@ internal object PlaybackTimeline {
             if (strokes.isNotEmpty()) {
                 result += TouchGestureSlice(cursor, segmentEnd, strokes)
             }
+
+            // Only voices crossing this boundary need to be revisited.
+            activeNotes.clear()
+            activeNotes.addAll(active.filter { it.endMs > segmentEnd })
+            activeNotes.addAll(accepted.filter { it.endMs > segmentEnd })
             cursor = segmentEnd
         }
 
-        return PlaybackPlan(result, droppedIds.size)
+        return PlaybackPlan(result, droppedCount)
     }
 }

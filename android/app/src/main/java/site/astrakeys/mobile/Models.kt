@@ -47,6 +47,7 @@ object MobileStore {
     private const val SELECTED = "selected_track"
     private const val SPEED = "playback_speed"
     private const val PEDAL_MODE = "pedal_mode"
+    private const val PALETTE = "color_palette"
 
     fun savePlaylist(context: android.content.Context, tracks: List<PlaylistTrack>) {
         val array = JSONArray()
@@ -205,6 +206,16 @@ object MobileStore {
 
     fun setPedalMode(context: android.content.Context, value: Boolean) {
         prefs(context).edit().putBoolean(PEDAL_MODE, value).apply()
+    }
+
+    fun palette(context: android.content.Context): String {
+        val stored = prefs(context).getString(PALETTE, "original") ?: "original"
+        return stored.takeIf { it in setOf("original", "graphite", "light") } ?: "original"
+    }
+
+    fun setPalette(context: android.content.Context, value: String) {
+        val safeValue = value.takeIf { it in setOf("original", "graphite", "light") } ?: "original"
+        prefs(context).edit().putString(PALETTE, safeValue).apply()
     }
 
     private fun prefs(context: android.content.Context) =

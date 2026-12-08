@@ -29,10 +29,10 @@ def test_builtin_palettes_have_a_complete_stylesheet_contract():
         "success", "selection", "scrollbar", "scrollbar_hover",
     }
 
-    assert set(THEMES) >= {
-        "gold", "sand", "blue", "purple", "green", "pink", "red",
-        "cyan", "orange", "mono",
-    }
+    from astrakeys_ui.theme_engine import _BUILTIN_THEME_KEYS
+
+    assert _BUILTIN_THEME_KEYS == {"original", "graphite", "light"}
+    assert set(THEMES) == {"original", "graphite", "light"}
     for theme in THEMES.values():
         assert required.issubset(theme)
         stylesheet = build_qss(theme)
@@ -40,15 +40,56 @@ def test_builtin_palettes_have_a_complete_stylesheet_contract():
         assert theme["accent"] in stylesheet
 
 
+def test_three_builtin_palettes_match_the_requested_color_directions():
+    original = THEMES["original"]
+    assert original["bg"] == "#000000"
+    assert original["accent"] == "#d4af37"
+    assert original["is_dark"] is True
+
+    graphite = THEMES["graphite"]
+    assert graphite["bg"] == "#17191c"
+    assert graphite["accent"] == "#c49a6c"
+    assert graphite["is_dark"] is True
+
+    light = THEMES["light"]
+    assert light["bg"] == "#f5f2ea"
+    assert light["accent"] == "#4f8d7e"
+    assert light["is_dark"] is False
+    for theme in (original, graphite, light):
+        stylesheet = build_qss(theme)
+        assert theme["accent"] in stylesheet
+        assert "QWidget {" in stylesheet
+
+
+@pytest.mark.parametrize(
+    ("legacy_key", "expected"),
+    [
+        ("gold", "original"),
+        ("mono", "original"),
+        ("sand", "light"),
+        ("blue", "graphite"),
+        ("purple", "graphite"),
+        ("custom", "graphite"),
+    ],
+)
+def test_legacy_saved_palette_names_migrate_to_one_of_three_themes(legacy_key, expected):
+    previous = get_current_theme_key()
+    try:
+        assert set_current_theme_key(legacy_key) == expected
+        assert get_current_theme_key() == expected
+        assert get_theme() is THEMES[expected]
+    finally:
+        set_current_theme_key(previous)
+
 def test_theme_selection_rejects_unknown_keys_and_restores_previous_theme():
     previous = get_current_theme_key()
     with pytest.raises(ValueError):
         set_current_theme_key("missing-theme")
 
     try:
-        assert set_current_theme_key("blue") == "blue"
-        assert get_current_theme_key() == "blue"
-        assert get_theme() is THEMES["blue"]
+        assert set_current_theme_key("graphite") == "graphite"
+        assert get_current_theme_key() == "graphite"
+        assert get_theme() is THEMES["graphite"]
     finally:
         set_current_theme_key(previous)
 
@@ -101,6 +142,23 @@ def test_rgba_helpers_clamp_alpha_and_interpolation_progress():
     assert _rgba_to_str((255, 128, 0, 128)) == "rgba(255,128,0,0.502)"
 
 
+def test_stylesheet_contains_quiet_navigation_and_player_surface_states():
+    stylesheet = build_qss(get_theme())
+
+    assert 'QPushButton[role="navigation"]' in stylesheet
+    assert 'QPushButton[role="navigation"]:checked' in stylesheet
+    assert 'QPushButton[role="secondary"]:checked' in stylesheet
+    assert "QFrame#transport_panel" in stylesheet
+    assert "QProgressBar#playback_progress" in stylesheet
+    assert "QWidget#player_content" in stylesheet
+    assert "QFrame#trainer_card" in stylesheet
+    assert "QFrame#trainer_target" in stylesheet
+    assert "QLabel#trainer_target_note" in stylesheet
+    assert "QLabel#status_success" in stylesheet
+    assert "QLabel#status_error" in stylesheet
+    assert "QFrame#statusbar" in stylesheet
+
+
 def test_stylesheet_contains_only_one_menu_rule_set():
     stylesheet = build_qss(get_theme())
     assert stylesheet.count("QMenu {") == 1
@@ -134,16 +192,16 @@ def test_theme_engine_imports_without_qt_or_application_composition():
 
 
 def test_custom_theme_registration_cannot_overwrite_builtin_palettes():
-    original = dict(THEMES["gold"])
+    original = dict(THEMES["original"])
     replacement = _mk_theme(
-        "gold", "theme.gold", True,
+        "original", "theme.original", True,
         "#000000", "#111111", "#222222", "#333333", "#444444",
         "#ffffff", "#bbbbbb", "#888888",
         "#ff00ff", "#ff55ff", "#cc00cc", "#000000", "#555555",
     )
     with pytest.raises(ValueError, match="built-in"):
         register_theme(replacement)
-    assert THEMES["gold"] == original
+    assert THEMES["original"] == original
 
 
 @pytest.mark.parametrize(
