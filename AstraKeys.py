@@ -3115,7 +3115,18 @@ class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
                 if self.bot.freeze_note else tr("player.freeze_label")
             )
         )
-        self.playback_btn.setText("🎵 " + tr("player.btn_playback"))
+        self.current_song_label.setText(
+            str(self.bot.song_name or tr("player.no_track"))
+        )
+        self.current_song_label.setToolTip(str(self.bot.song_name or ""))
+        try:
+            progress_value = int(float(self.bot.progress))
+        except (TypeError, ValueError, OverflowError):
+            progress_value = 0
+        self.playback_progress_bar.setValue(
+            max(0, min(100, progress_value))
+        )
+        self.playback_btn.setText("▤ " + tr("player.btn_playback"))
         self.stop_btn.setText("■ " + tr("player.btn_stop_playback"))
         self.freeze_btn.setToolTip(tr("player.freeze_tooltip"))
         self.freeze_btn.setStatusTip(tr("player.freeze_tooltip"))
