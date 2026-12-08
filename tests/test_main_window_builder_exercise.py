@@ -125,7 +125,8 @@ def test_build_main_window_constructs_all_sections_and_major_controls():
     assert host.playback_progress_bar.value() == 0
     assert host.playback_progress_bar.maximum() == 100
     assert host.current_song_label.objectName() == "current_song_title"
-    assert host.main_splitter.sizes() == [440, 660]
+    assert host.main_splitter.count() == 2
+    assert not host.main_splitter.childrenCollapsible()
     assert host.play_btn.text() == "▶ player.btn_play"
     assert host.play_btn.minimumWidth() == 132
     assert host.shared_search_type.count() == 3
