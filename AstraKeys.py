@@ -2142,11 +2142,11 @@ class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
         )
         max_width = max(1, screen.width() - 24)
         max_height = max(1, screen.height() - 24)
-        minimum_width = min(440, max_width)
-        minimum_height = min(560, max_height)
+        minimum_width = min(760, max_width)
+        minimum_height = min(620, max_height)
         self.setMinimumSize(minimum_width, minimum_height)
-        width = min(560, max_width)
-        height = min(720, max_height)
+        width = min(1040, max_width)
+        height = min(760, max_height)
         self.setGeometry(
             screen.x() + max(0, (screen.width() - width) // 2),
             screen.y() + max(0, (screen.height() - height) // 2),
@@ -2160,7 +2160,7 @@ class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
         current = self.geometry()
         width = min(
             max(minimum_width, current.width()),
-            min(680, max_width),
+            min(1180, max_width),
         )
         height = min(max(minimum_height, current.height()), max_height)
         x = min(
@@ -2404,7 +2404,7 @@ class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
         for name, button in self.navigation_buttons.items():
             active = name == section
             button.setChecked(active)
-            button.setProperty("role", "primary" if active else "icon")
+            button.setProperty("role", "nav_active" if active else "nav")
             button.style().unpolish(button)
             button.style().polish(button)
         if section == "editor":
