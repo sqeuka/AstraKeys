@@ -92,7 +92,7 @@ def test_linux_command_creates_desktop_entry_without_windows_options(tmp_path):
     assert "--noinclude-dlls=*.dll" in command
     assert "--noinclude-data-files=*.dll" in command
     assert not any("windows-" in option or "macos-" in option for option in command)
-    assert "--include-package=astrakeys_platform" in command
+    assert "--include-package=astrakeys_platform" not in command
 
 
 def test_lite_command_excludes_webengine_and_full_command_keeps_catalog(tmp_path, monkeypatch):
