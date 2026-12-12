@@ -53,7 +53,15 @@ def test_nuitka_command_includes_the_application_services_package(tmp_path):
         exe_file,
     )
 
-    assert "--include-package=astrakeys_app" in command
+    assert "--include-package=astrakeys_app" not in command
+    assert "--include-package=astrakeys_core" not in command
+    assert "--include-package=astrakeys_platform" not in command
+    assert "--include-package=astrakeys_ui" not in command
+    assert "--include-package=pynput" not in command
+    assert "--include-package=mido" not in command
+    assert "--include-module=pynput.keyboard._win32" in command
+    assert "--include-module=pynput.mouse._win32" in command
+    assert "--include-module=mido.backends.rtmidi" in command
     assert "--noinclude-qt-translations" in command
 
 

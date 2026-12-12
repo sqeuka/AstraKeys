@@ -72,7 +72,13 @@ def test_macos_command_uses_app_bundle_without_windows_options(tmp_path):
     assert "--noinclude-data-files=*.dll" in command
     assert not any("macos-app-mode" in option for option in command)
     assert not any("windows-" in option for option in command)
-    assert "--include-package=astrakeys_app" in command
+    assert "--include-package=astrakeys_app" not in command
+    assert "--include-package=astrakeys_core" not in command
+    assert "--include-package=astrakeys_platform" not in command
+    assert "--include-package=astrakeys_ui" not in command
+    assert "--include-package=mido" not in command
+    assert "--include-package=pynput" in command
+    assert "--include-module=mido.backends.rtmidi" in command
 
 
 def test_linux_command_creates_desktop_entry_without_windows_options(tmp_path):
