@@ -112,8 +112,14 @@ def test_build_main_window_constructs_all_sections_and_major_controls():
 
     _build(host)
 
+    assert host.root_view_stack.currentWidget() is host.home_page
     assert host.main_stack.count() == 4
     assert host.main_stack.currentIndex() == 0
+    assert list(host.home_cards) == [
+        "autoplayer", "trainer", "editor", "converter"
+    ]
+    assert host.home_title_label.text() == "AstraKeys"
+    assert host.findChild(QtWidgets.QLabel, "app_title").isHidden()
     assert list(host.navigation_buttons) == [
         "converter", "autoplayer", "trainer", "editor"
     ]
@@ -157,6 +163,21 @@ def test_navigation_buttons_switch_the_main_stack_and_selected_state():
     assert host.main_stack.currentIndex() == 2
     assert host.navigation_buttons["editor"].isChecked()
     assert not host.publish_song_btn.isVisible()
+
+    host.home_cards["autoplayer"].click()
+    assert host.root_view_stack.currentWidget() is host.workspace_page
+    assert host.main_stack.currentIndex() == 0
+    assert host.findChild(QtWidgets.QLabel, "app_title").isVisible()
+    assert host.back_to_menu_btn.text() == "navigation.back_to_menu"
+
+    host.home_cards["trainer"].click()
+    assert host.root_view_stack.currentWidget() is host.workspace_page
+    assert host.main_stack.currentIndex() == 1
+    assert host.workspace_section_label.text() == "navigation.trainer"
+
+    host.back_to_menu_btn.click()
+    assert host.root_view_stack.currentWidget() is host.home_page
+    assert host.findChild(QtWidgets.QLabel, "app_title").isHidden()
 
     host.theme_menu_actions["cycle"].trigger()
     assert host.calls[-1][0] == "_cycle_theme"
