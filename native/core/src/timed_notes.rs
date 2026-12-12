@@ -414,8 +414,8 @@ mod tests {
                 ("q".to_owned(), 0.0),
                 ("w".to_owned(), 0.15),
                 ("e".to_owned(), 0.3),
-                ("r".to_owned(), 0.5),
-                ("u".to_owned(), 1.1),
+                ("r".to_owned(), 0.6),
+                ("u".to_owned(), 1.2),
             ]
         );
         assert!(events.iter().any(|event| {
