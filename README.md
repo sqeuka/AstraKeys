@@ -30,7 +30,7 @@
 
 <sub>
 <!-- ASTRAKEYS:VERSION:START -->
-<img src="https://img.shields.io/badge/version-v1.5.6-d4af37?style=flat-square&labelColor=0a0a0a" alt="Version v1.5.6">
+<img src="https://img.shields.io/badge/version-v1.5.7-d4af37?style=flat-square&labelColor=0a0a0a" alt="Version v1.5.7">
 <!-- ASTRAKEYS:VERSION:END -->
 <img src="https://img.shields.io/badge/Windows_10/11-0078D6?style=flat-square&logo=windows11&logoColor=white&labelColor=0a0a0a" alt="Windows 10/11">
 <img src="https://img.shields.io/badge/Python_3.10+-3776AB?style=flat-square&logo=python&logoColor=white&labelColor=0a0a0a" alt="Python 3.10+">
@@ -72,9 +72,9 @@
 ## 🆕 What's new
 
 <!-- ASTRAKEYS:CHANGELOG:START -->
-<p><strong>Current version: <code>v1.5.6</code></strong> · <a href="CHANGELOG.md">Full changelog</a></p>
+<p><strong>Current version: <code>v1.5.7</code></strong> · <a href="CHANGELOG.md">Full changelog</a></p>
 
-### v1.5.6
+### v1.5.7
 
 - Include the native Android companion as one APK alongside the Windows Full and Lite builds in this release.
 <!-- ASTRAKEYS:CHANGELOG:END -->
