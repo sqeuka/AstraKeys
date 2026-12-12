@@ -1,0 +1,21 @@
+[package]
+name = "astrakeys-native-spike"
+version = "0.1.0"
+edition = "2024"
+description = "Experimental native AstraKeys desktop shell"
+license = "MIT"
+publish = false
+build = "build.rs"
+
+[dependencies]
+slint = { version = "=1.19.1", default-features = false, features = ["std", "backend-winit", "renderer-software", "accessibility", "compat-1-2"] }
+
+[build-dependencies]
+slint-build = "=1.19.1"
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"

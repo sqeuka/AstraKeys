@@ -1,0 +1,553 @@
+import { HorizontalBox, VerticalBox } from "std-widgets.slint";
+
+component NavItem inherits Rectangle {
+    in property <string> caption;
+    in property <bool> selected: false;
+    callback chosen();
+
+    height: 42px;
+    border-radius: 9px;
+    background: selected ? #2a2418 : #151b23;
+
+    HorizontalBox {
+        padding-left: 12px;
+        padding-right: 12px;
+        spacing: 11px;
+        alignment: center;
+
+        Rectangle {
+            width: 4px;
+            height: 18px;
+            border-radius: 2px;
+            background: selected ? #e2b95c : #151b23;
+        }
+
+        Text {
+            text: caption;
+            color: selected ? #f3d58c : #9aa8b8;
+            font-size: 13px;
+            font-weight: selected ? 650 : 450;
+            vertical-alignment: center;
+        }
+    }
+
+    TouchArea {
+        clicked => { root.chosen(); }
+    }
+}
+
+component ActionButton inherits Rectangle {
+    in property <string> caption;
+    in property <bool> primary: false;
+    callback clicked();
+
+    height: 40px;
+    border-radius: 9px;
+    background: primary ? #d9b45f : #202a36;
+    border-width: primary ? 0px : 1px;
+    border-color: #344252;
+
+    Text {
+        text: caption;
+        color: primary ? #17140e : #e6edf5;
+        font-size: 13px;
+        font-weight: 650;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+
+    TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
+component SongRow inherits Rectangle {
+    in property <string> song-title;
+    in property <string> detail;
+    in property <bool> active: false;
+    callback chosen();
+
+    height: 56px;
+    border-radius: 8px;
+    background: active ? #292419 : #171e27;
+    border-width: active ? 1px : 0px;
+    border-color: #66532d;
+
+    HorizontalBox {
+        padding-left: 12px;
+        padding-right: 12px;
+        spacing: 10px;
+        alignment: center;
+
+        Rectangle {
+            width: 3px;
+            height: 28px;
+            border-radius: 2px;
+            background: active ? #e0b85d : #354353;
+        }
+
+        VerticalBox {
+            spacing: 3px;
+            Text {
+                text: song-title;
+                color: #e9edf3;
+                font-size: 13px;
+                font-weight: 600;
+            }
+            Text {
+                text: detail;
+                color: #8493a4;
+                font-size: 10px;
+            }
+        }
+
+        Rectangle {
+            horizontal-stretch: 1;
+        }
+
+        Text {
+            text: active ? "PLAYING" : "···";
+            color: active ? #e2bd69 : #6f7d8c;
+            font-size: 9px;
+            font-weight: 700;
+        }
+    }
+
+    TouchArea {
+        clicked => { root.chosen(); }
+    }
+}
+
+export component MainWindow inherits Window {
+    title: "AstraKeys · Native Prototype";
+    preferred-width: 1180px;
+    preferred-height: 760px;
+    min-width: 940px;
+    min-height: 640px;
+    background: #0b0f14;
+
+    in-out property <string> active-section: "player";
+    in-out property <string> status: "Native shell prototype · production player is unchanged";
+
+    callback section-selected(string);
+    callback play-requested();
+    callback add-song-requested();
+    callback about-requested();
+
+    VerticalBox {
+        spacing: 0px;
+
+        Rectangle {
+            height: 66px;
+            background: #111820;
+            border-color: #26313e;
+            border-width: 0px;
+
+            HorizontalBox {
+                padding-left: 24px;
+                padding-right: 22px;
+                spacing: 14px;
+                alignment: center;
+
+                Rectangle {
+                    width: 32px;
+                    height: 32px;
+                    border-radius: 9px;
+                    background: #d9b45f;
+                    Text {
+                        text: "A";
+                        color: #17140e;
+                        font-size: 19px;
+                        font-weight: 800;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+
+                VerticalBox {
+                    spacing: 1px;
+                    Text {
+                        text: "AstraKeys";
+                        color: #f0f3f6;
+                        font-size: 16px;
+                        font-weight: 700;
+                    }
+                    Text {
+                        text: "NATIVE DESKTOP EXPERIMENT";
+                        color: #8795a5;
+                        font-size: 9px;
+                        letter-spacing: 1.1px;
+                    }
+                }
+
+                Rectangle { horizontal-stretch: 1; }
+
+                Text {
+                    text: "RUST  ·  SLINT 1.19.1";
+                    color: #b7a16d;
+                    font-size: 10px;
+                    font-weight: 650;
+                }
+
+                ActionButton {
+                    caption: "About";
+                    clicked => { root.about-requested(); }
+                }
+            }
+        }
+
+        HorizontalBox {
+            spacing: 0px;
+
+            Rectangle {
+                width: 226px;
+                background: #10161e;
+
+                VerticalBox {
+                    padding: 18px;
+                    spacing: 9px;
+
+                    Text {
+                        text: "WORKSPACES";
+                        color: #6f8092;
+                        font-size: 10px;
+                        font-weight: 700;
+                        letter-spacing: 1.2px;
+                    }
+
+                    NavItem {
+                        caption: "Player";
+                        selected: root.active-section == "player";
+                        chosen => {
+                            root.active-section = "player";
+                            root.section-selected("player");
+                        }
+                    }
+                    NavItem {
+                        caption: "Trainer";
+                        selected: root.active-section == "trainer";
+                        chosen => {
+                            root.active-section = "trainer";
+                            root.section-selected("trainer");
+                        }
+                    }
+                    NavItem {
+                        caption: "Editor";
+                        selected: root.active-section == "editor";
+                        chosen => {
+                            root.active-section = "editor";
+                            root.section-selected("editor");
+                        }
+                    }
+                    NavItem {
+                        caption: "Converter";
+                        selected: root.active-section == "converter";
+                        chosen => {
+                            root.active-section = "converter";
+                            root.section-selected("converter");
+                        }
+                    }
+
+                    Rectangle {
+                        height: 1px;
+                        background: #27323f;
+                    }
+
+                    Text {
+                        text: "CURRENT BUILD";
+                        color: #6f8092;
+                        font-size: 10px;
+                        font-weight: 700;
+                        letter-spacing: 1.2px;
+                    }
+
+                    Rectangle {
+                        background: #17212b;
+                        border-radius: 8px;
+                        VerticalBox {
+                            padding: 11px;
+                            spacing: 5px;
+                            Text {
+                                text: "Prototype mode";
+                                color: #e4c57f;
+                                font-size: 12px;
+                                font-weight: 650;
+                            }
+                            Text {
+                                text: "No production files or settings are read or changed.";
+                                color: #8d9bab;
+                                font-size: 10px;
+                                wrap: word-wrap;
+                            }
+                        }
+                    }
+
+                    Rectangle { vertical-stretch: 1; }
+
+                    Text {
+                        text: "AstraKeys · experimental";
+                        color: #657487;
+                        font-size: 10px;
+                    }
+                }
+            }
+
+            Rectangle {
+                horizontal-stretch: 1;
+                background: #0b1016;
+
+                VerticalBox {
+                    padding: 26px;
+                    spacing: 18px;
+
+                    HorizontalBox {
+                        spacing: 10px;
+                        alignment: center;
+
+                        VerticalBox {
+                            spacing: 4px;
+                            Text {
+                                text: root.active-section == "player" ? "Player workspace" : root.active-section == "trainer" ? "Trainer workspace" : root.active-section == "editor" ? "Composition editor" : "MIDI converter";
+                                color: #edf1f5;
+                                font-size: 23px;
+                                font-weight: 700;
+                            }
+                            Text {
+                                text: "A cleaner native shell, designed to keep the workspace focused.";
+                                color: #8492a2;
+                                font-size: 11px;
+                            }
+                        }
+
+                        Rectangle { horizontal-stretch: 1; }
+
+                        ActionButton {
+                            caption: "＋  Add song";
+                            primary: true;
+                            clicked => { root.add-song-requested(); }
+                        }
+                    }
+
+                    HorizontalBox {
+                        spacing: 15px;
+                        vertical-stretch: 1;
+
+                        Rectangle {
+                            horizontal-stretch: 7;
+                            background: #121a23;
+                            border-radius: 13px;
+                            border-width: 1px;
+                            border-color: #25313f;
+
+                            VerticalBox {
+                                padding: 19px;
+                                spacing: 14px;
+
+                                HorizontalBox {
+                                    spacing: 8px;
+                                    alignment: center;
+                                    Text {
+                                        text: "NOW PLAYING";
+                                        color: #d8b45e;
+                                        font-size: 10px;
+                                        font-weight: 750;
+                                        letter-spacing: 1.3px;
+                                    }
+                                    Rectangle { horizontal-stretch: 1; }
+                                    Text {
+                                        text: "DEMO DATA";
+                                        color: #7d8b9b;
+                                        font-size: 9px;
+                                        font-weight: 650;
+                                    }
+                                }
+
+                                Text {
+                                    text: "Clair de Lune";
+                                    color: #f0f2f5;
+                                    font-size: 21px;
+                                    font-weight: 700;
+                                }
+                                Text {
+                                    text: "Claude Debussy  ·  arranged for Virtual Piano";
+                                    color: #8493a4;
+                                    font-size: 11px;
+                                }
+
+                                Rectangle {
+                                    vertical-stretch: 1;
+                                    min-height: 180px;
+                                    background: #0d131a;
+                                    border-radius: 9px;
+                                    border-width: 1px;
+                                    border-color: #202c38;
+
+                                    VerticalBox {
+                                        padding: 15px;
+                                        spacing: 8px;
+                                        Text {
+                                            text: "q   w   e      [qwe]        r   t   y";
+                                            color: #e4c57f;
+                                            font-size: 16px;
+                                            font-weight: 650;
+                                        }
+                                        Text {
+                                            text: "      [asd]     f    g    h       [jkl]";
+                                            color: #95a4b4;
+                                            font-size: 13px;
+                                        }
+                                        Rectangle { vertical-stretch: 1; }
+                                        Text {
+                                            text: "NOTATION PREVIEW  ·  SAMPLE ONLY";
+                                            color: #657688;
+                                            font-size: 9px;
+                                            letter-spacing: 0.8px;
+                                        }
+                                    }
+                                }
+
+                                HorizontalBox {
+                                    spacing: 10px;
+                                    alignment: center;
+                                    Text {
+                                        text: "00:42";
+                                        color: #d6dfe8;
+                                        font-size: 10px;
+                                    }
+                                    Rectangle {
+                                        horizontal-stretch: 1;
+                                        height: 4px;
+                                        border-radius: 2px;
+                                        background: #2b3744;
+                                        Rectangle {
+                                            width: 38%;
+                                            height: 4px;
+                                            border-radius: 2px;
+                                            background: #d9b45f;
+                                        }
+                                    }
+                                    Text {
+                                        text: "03:18";
+                                        color: #8493a4;
+                                        font-size: 10px;
+                                    }
+                                }
+
+                                HorizontalBox {
+                                    spacing: 10px;
+                                    alignment: center;
+                                    ActionButton {
+                                        caption: "Previous";
+                                    }
+                                    ActionButton {
+                                        caption: "▶  Play";
+                                        primary: true;
+                                        clicked => { root.play-requested(); }
+                                    }
+                                    ActionButton {
+                                        caption: "Stop";
+                                    }
+                                    Rectangle { horizontal-stretch: 1; }
+                                    Text {
+                                        text: "PEDAL MODE";
+                                        color: #9baa9d;
+                                        font-size: 9px;
+                                        font-weight: 700;
+                                    }
+                                }
+                            }
+                        }
+
+                        Rectangle {
+                            horizontal-stretch: 5;
+                            background: #121a23;
+                            border-radius: 13px;
+                            border-width: 1px;
+                            border-color: #25313f;
+
+                            VerticalBox {
+                                padding: 17px;
+                                spacing: 10px;
+
+                                HorizontalBox {
+                                    alignment: center;
+                                    Text {
+                                        text: "PLAYLIST";
+                                        color: #e9edf2;
+                                        font-size: 12px;
+                                        font-weight: 750;
+                                        letter-spacing: 1px;
+                                    }
+                                    Rectangle { horizontal-stretch: 1; }
+                                    Text {
+                                        text: "3 DEMO SONGS";
+                                        color: #778799;
+                                        font-size: 9px;
+                                    }
+                                }
+
+                                SongRow {
+                                    song-title: "Clair de Lune";
+                                    detail: "Debussy  ·  3:18";
+                                    active: true;
+                                }
+                                SongRow {
+                                    song-title: "Gymnopédie No. 1";
+                                    detail: "Erik Satie  ·  2:57";
+                                }
+                                SongRow {
+                                    song-title: "Moonlight Sonata";
+                                    detail: "Beethoven  ·  5:06";
+                                }
+
+                                Rectangle { vertical-stretch: 1; }
+
+                                Text {
+                                    text: "PLAYLIST STORAGE IS NOT CONNECTED";
+                                    color: #718094;
+                                    font-size: 9px;
+                                    letter-spacing: 0.5px;
+                                    wrap: word-wrap;
+                                }
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        height: 50px;
+                        background: #121a23;
+                        border-radius: 10px;
+                        border-width: 1px;
+                        border-color: #25313f;
+
+                        HorizontalBox {
+                            padding-left: 14px;
+                            padding-right: 14px;
+                            spacing: 10px;
+                            alignment: center;
+                            Rectangle {
+                                width: 6px;
+                                height: 6px;
+                                border-radius: 3px;
+                                background: #d9b45f;
+                            }
+                            Text {
+                                text: root.status;
+                                color: #a7b3c1;
+                                font-size: 10px;
+                                vertical-alignment: center;
+                                wrap: word-wrap;
+                            }
+                        }
+                    }
+
+                    Text {
+                        text: "Prototype only · The production AstraKeys application and release pipeline are untouched.";
+                        color: #657487;
+                        font-size: 9px;
+                    }
+                }
+            }
+        }
+    }
+}
