@@ -1,6 +1,8 @@
 from __future__ import annotations
+
 import subprocess
 import sys
+
 
 def test_platform_package_exports_are_lazy_and_legacy_names_remain_available():
     script = (

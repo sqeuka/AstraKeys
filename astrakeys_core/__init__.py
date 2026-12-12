@@ -5,6 +5,7 @@ submodule does not eagerly import converter, MIDI, recording or audio modules.
 """
 
 from __future__ import annotations
+
 from importlib import import_module
 
 _EXPORT_MODULES = {
@@ -40,13 +41,6 @@ _EXPORT_MODULES = {
 }
 
 __all__ = [
-    "synthesize_audio_block",
-    "ConversionOptions",
-    "ConversionResult",
-    "convert_midi_file",
-    "convert_notes",
-    "read_midi",
-    "recording_events_to_midi_notes",
     "KEY_TO_MIDI",
     "MIXED_TOKEN_RE",
     "ROBLOX_KEYS",
@@ -57,18 +51,25 @@ __all__ = [
     "TRANSPOSE_END",
     "TRANSPOSE_RE",
     "TRANSPOSE_START",
+    "ConversionOptions",
+    "ConversionResult",
+    "_allocate_import_filename",
+    "_read_recordings_archive",
+    "_safe_archive_filename",
     "analyze_song_range",
+    "convert_midi_file",
+    "convert_notes",
     "get_keyboard_parts",
     "is_timed_note_text",
     "is_valid_key",
     "key_to_midi",
     "parse_timed_note_text",
     "preprocess_song_text",
+    "read_midi",
+    "recording_events_to_midi_notes",
     "sanitize_note_text",
     "suggest_transpose",
-    "_allocate_import_filename",
-    "_read_recordings_archive",
-    "_safe_archive_filename"
+    "synthesize_audio_block"
 ]
 
 def __getattr__(name: str):

@@ -5,6 +5,7 @@ when a caller needs only one adapter.
 """
 
 from __future__ import annotations
+
 from importlib import import_module
 
 _EXPORT_MODULES = {
@@ -30,19 +31,19 @@ __all__ = [
     "AUDIO_AVAILABLE",
     "AudioNotePlayer",
     "KeyboardBackend",
-    "PynputKeyboardBackend",
     "KeyboardPermissionReport",
-    "inspect_keyboard_permissions",
-    "MidiOutputService",
-    "RecordingFileStore",
-    "RecordingIndexStore",
     "LinuxX11WindowBackend",
     "MacOSWindowBackend",
+    "MidiOutputService",
+    "PynputKeyboardBackend",
+    "RecordingFileStore",
+    "RecordingIndexStore",
     "UnavailableWindowBackend",
-    "create_window_backend",
-    "WindowsKeyStateBackend",
     "WindowState",
-    "WindowsWindowBackend"
+    "WindowsKeyStateBackend",
+    "WindowsWindowBackend",
+    "create_window_backend",
+    "inspect_keyboard_permissions"
 ]
 
 def __getattr__(name: str):
