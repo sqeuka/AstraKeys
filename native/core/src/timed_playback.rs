@@ -124,10 +124,7 @@ pub fn should_wait_for_timed_event(
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        build_timed_playback_schedule, should_wait_for_timed_event,
-        TimedPlaybackError,
-    };
+    use super::{build_timed_playback_schedule, should_wait_for_timed_event, TimedPlaybackError};
     use crate::{TimedNoteAction, TimedNoteEvent};
 
     fn event(time: f64, key: &str, action: TimedNoteAction) -> TimedNoteEvent {
@@ -150,14 +147,20 @@ mod tests {
         let schedule = build_timed_playback_schedule(&events, 2.0, 1, 0.0).unwrap();
 
         assert_eq!(
-            schedule.iter().map(|item| (item.key.as_str(), item.action)).collect::<Vec<_>>(),
+            schedule
+                .iter()
+                .map(|item| (item.key.as_str(), item.action))
+                .collect::<Vec<_>>(),
             vec![
                 ("q", TimedNoteAction::Release),
                 ("w", TimedNoteAction::Press),
             ]
         );
         assert_eq!(
-            schedule.iter().map(|item| item.deadline_seconds).collect::<Vec<_>>(),
+            schedule
+                .iter()
+                .map(|item| item.deadline_seconds)
+                .collect::<Vec<_>>(),
             vec![0.0, 0.25]
         );
     }
@@ -173,7 +176,10 @@ mod tests {
         let schedule = build_timed_playback_schedule(&events, 1.0, 0, 0.0).unwrap();
 
         assert_eq!(
-            schedule.iter().map(|item| (item.key.as_str(), item.action)).collect::<Vec<_>>(),
+            schedule
+                .iter()
+                .map(|item| (item.key.as_str(), item.action))
+                .collect::<Vec<_>>(),
             vec![
                 ("w", TimedNoteAction::Press),
                 ("q", TimedNoteAction::Press),
@@ -181,7 +187,10 @@ mod tests {
             ]
         );
         assert_eq!(
-            schedule.iter().map(|item| item.deadline_seconds).collect::<Vec<_>>(),
+            schedule
+                .iter()
+                .map(|item| item.deadline_seconds)
+                .collect::<Vec<_>>(),
             vec![0.0, 0.0, 0.1]
         );
     }
@@ -197,7 +206,10 @@ mod tests {
         let schedule = build_timed_playback_schedule(&events, 2.0, 0, 0.3).unwrap();
 
         assert_eq!(
-            schedule.iter().map(|item| (item.key.as_str(), item.action)).collect::<Vec<_>>(),
+            schedule
+                .iter()
+                .map(|item| (item.key.as_str(), item.action))
+                .collect::<Vec<_>>(),
             vec![
                 ("q", TimedNoteAction::Press),
                 ("q", TimedNoteAction::Release),
@@ -265,21 +277,11 @@ mod tests {
             Err(TimedPlaybackError::InvalidEventTime)
         );
         assert_eq!(
-            build_timed_playback_schedule(
-                &[event(-0.1, "q", TimedNoteAction::Press)],
-                1.0,
-                0,
-                0.0,
-            ),
+            build_timed_playback_schedule(&[event(-0.1, "q", TimedNoteAction::Press)], 1.0, 0, 0.0,),
             Err(TimedPlaybackError::InvalidEventTime)
         );
         assert_eq!(
-            build_timed_playback_schedule(
-                &[event(0.0, " ", TimedNoteAction::Press)],
-                1.0,
-                0,
-                0.0,
-            ),
+            build_timed_playback_schedule(&[event(0.0, " ", TimedNoteAction::Press)], 1.0, 0, 0.0,),
             Err(TimedPlaybackError::EmptyKey)
         );
     }
@@ -297,12 +299,54 @@ mod tests {
 
     #[test]
     fn pedal_and_transport_waiting_matches_existing_behavior() {
-        assert!(should_wait_for_timed_event(TimedNoteAction::Press, false, false, false, false));
-        assert!(!should_wait_for_timed_event(TimedNoteAction::Press, false, true, false, false));
-        assert!(should_wait_for_timed_event(TimedNoteAction::Release, false, true, false, false));
-        assert!(!should_wait_for_timed_event(TimedNoteAction::Release, false, false, false, false));
-        assert!(!should_wait_for_timed_event(TimedNoteAction::Press, true, false, false, false));
-        assert!(should_wait_for_timed_event(TimedNoteAction::Release, true, false, true, false));
-        assert!(should_wait_for_timed_event(TimedNoteAction::Press, true, true, false, true));
+        assert!(should_wait_for_timed_event(
+            TimedNoteAction::Press,
+            false,
+            false,
+            false,
+            false
+        ));
+        assert!(!should_wait_for_timed_event(
+            TimedNoteAction::Press,
+            false,
+            true,
+            false,
+            false
+        ));
+        assert!(should_wait_for_timed_event(
+            TimedNoteAction::Release,
+            false,
+            true,
+            false,
+            false
+        ));
+        assert!(!should_wait_for_timed_event(
+            TimedNoteAction::Release,
+            false,
+            false,
+            false,
+            false
+        ));
+        assert!(!should_wait_for_timed_event(
+            TimedNoteAction::Press,
+            true,
+            false,
+            false,
+            false
+        ));
+        assert!(should_wait_for_timed_event(
+            TimedNoteAction::Release,
+            true,
+            false,
+            true,
+            false
+        ));
+        assert!(should_wait_for_timed_event(
+            TimedNoteAction::Press,
+            true,
+            true,
+            false,
+            true
+        ));
     }
 }
