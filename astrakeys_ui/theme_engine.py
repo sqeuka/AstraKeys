@@ -97,7 +97,8 @@ THEMES = {
         "#d0d0d0", "#ffffff", "#a8a8a8", "#0a0a0a", "#282828"),
 }
 
-_BUILTIN_THEME_KEYS = frozenset(THEMES)
+BUILTIN_THEME_KEYS = tuple(THEMES)
+_BUILTIN_THEME_KEYS = frozenset(BUILTIN_THEME_KEYS)
 
 _current_theme_key = "gold"
 
@@ -360,14 +361,14 @@ def build_qss(t):
         border: 1px solid {t['danger']};
     }}
     QPushButton[role="danger"]:hover {{ background: {t['danger']}; color: #ffffff; }}
-    QPushButton[role="icon"] {{
+    QPushButton[role="icon"], QToolButton[role="icon"] {{
         background: transparent;
         border: 1px solid transparent;
         border-radius: 8px;
         padding: 0 7px;
         font-size: 11pt;
     }}
-    QPushButton[role="icon"]:hover {{
+    QPushButton[role="icon"]:hover, QToolButton[role="icon"]:hover {{
         background: {t['accent_soft']};
         border-color: {t['border_accent']};
     }}
@@ -568,6 +569,7 @@ def apply_theme(app):
 
 __all__ = [
     "THEMES",
+    "BUILTIN_THEME_KEYS",
     "apply_theme",
     "build_qss",
     "get_current_theme_key",
