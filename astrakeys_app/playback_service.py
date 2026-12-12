@@ -167,23 +167,51 @@ class TimedPlaybackService:
                 chord_str = scheduled.key
                 if action == "press":
                     ctrl_event = scheduled.ctrl
-                    if ctrl_event:
-                        if host.keyboard:
-                            try:
-                                host.keyboard.press(host.keyboard_backend.key.ctrl_l)
-                                host._ctrl_active = True
-                            except Exception as exc:  # noqa: BLE001 - platform hooks vary
-                                host._ctrl_active = False
-                                logger.error("Playback Ctrl press error: %s", exc)
-                        else:
-                            host._ctrl_active = True
-
-                    try:
-                        for key in chord_str:
-                            host.press_key(key)
-                    finally:
+                    delayed_pedal_press = (
+                        pedal_mode
+                        and getattr(host, "mode", 0) == 2
+                        and callable(getattr(host, "_press_chord_with_delays", None))
+                    )
+                    if delayed_pedal_press:
+                        # The recorded event clock is ignored while the pedal
+                        # is authoritative. When randomization is enabled,
+                        # keep only its per-note start offsets inside this chord.
+                        press_with_delays = host._press_chord_with_delays
+                        press_with_delays(
+                            [] if ctrl_event else list(chord_str),
+                            list(chord_str) if ctrl_event else [],
+                            pedal_bound=True,
+                            press_origin=time.perf_counter(),
+                            cancel_fn=lambda: (
+                                host.playback_stop
+                                or bool(getattr(host, "restart", False))
+                                or not bool(getattr(host, "hold_star", False))
+                            ),
+                        )
+                        if callable(consume_restart) and consume_restart():
+                            host.release_all()
+                            host.playback_elapsed = 0.0
+                            start = time.perf_counter()
+                            event_index = 0
+                            continue
+                    else:
                         if ctrl_event:
-                            host._release_ctrl()
+                            if host.keyboard:
+                                try:
+                                    host.keyboard.press(host.keyboard_backend.key.ctrl_l)
+                                    host._ctrl_active = True
+                                except Exception as exc:  # noqa: BLE001 - platform hooks vary
+                                    host._ctrl_active = False
+                                    logger.error("Playback Ctrl press error: %s", exc)
+                            else:
+                                host._ctrl_active = True
+
+                        try:
+                            for key in chord_str:
+                                host.press_key(key)
+                        finally:
+                            if ctrl_event:
+                                host._release_ctrl()
                 elif action == "release":
                     for key in chord_str:
                         host.release_key(key)

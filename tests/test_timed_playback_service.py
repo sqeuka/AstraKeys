@@ -31,6 +31,20 @@ class FakePlaybackHost:
         self.gui_updates = 0
         self.restart_requested = False
         self.request_restart_on_first_press = False
+        self.mode = 0
+        self.min_note_delay = 0
+        self.max_note_delay = 0
+        self.delay_calls = []
+
+    def _press_chord_with_delays(
+        self, no_ctrl, with_ctrl, *, pedal_bound, press_origin, cancel_fn
+    ):
+        self.delay_calls.append(
+            (tuple(no_ctrl), tuple(with_ctrl), pedal_bound, press_origin)
+        )
+        if not cancel_fn():
+            for key in (*no_ctrl, *with_ctrl):
+                self.press_key(key)
 
     def _consume_restart_request(self):
         requested, self.restart_requested = self.restart_requested, False
@@ -122,3 +136,37 @@ def test_timed_playback_f2_request_restarts_the_selected_event_sequence():
     assert host.released == ["q"]
     assert host.release_all_calls == 2
     assert host.is_playback is False
+
+
+
+def test_timed_pedal_mode_keeps_randomized_note_starts_without_using_recorded_times(
+    monkeypatch,
+):
+    from astrakeys_app import playback_service
+
+    host = FakePlaybackHost()
+    host.auto_play_no_pedal = False
+    host.hold_star = True
+    host.mode = 2
+    host.min_note_delay = 12
+    host.max_note_delay = 35
+    host.playback_events = [
+        {"time": 70.0, "key": "qw", "action": "press"},
+        {"time": 120.0, "key": "qw", "action": "release"},
+    ]
+
+    def pedal_up(_seconds):
+        host.hold_star = False
+
+    monkeypatch.setattr(playback_service.time, "sleep", pedal_up)
+
+    TimedPlaybackService.run(host)
+
+    assert host.delay_calls
+    notes, ctrl_notes, pedal_bound, press_origin = host.delay_calls[0]
+    assert notes == ("q", "w")
+    assert ctrl_notes == ()
+    assert pedal_bound is True
+    assert isinstance(press_origin, float)
+    assert host.pressed == ["q", "w"]
+    assert host.released == ["q", "w"]
