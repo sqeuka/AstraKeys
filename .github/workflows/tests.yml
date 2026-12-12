@@ -147,6 +147,19 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+      - name: Upload Windows GUI smoke-test evidence
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: AstraKeys-gui-smoke-Windows
+          path: |
+            build/nuitka/full/packaged-self-test.json
+            build/nuitka/full/gui-screenshots/*.png
+            build/nuitka/lite/packaged-self-test.json
+            build/nuitka/lite/gui-screenshots/*.png
+          if-no-files-found: warn
+          retention-days: 7
+
   package-unix:
     name: Build macOS/Linux app artifacts
     if: github.event_name == 'pull_request'
@@ -241,4 +254,16 @@ jobs:
           name: AstraKeys-linux-${{ runner.arch }}-lite
           path: dist/AstraKeys-lite-linux-*
           if-no-files-found: error
+          retention-days: 7
+      - name: Upload Unix GUI smoke-test evidence
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: AstraKeys-gui-smoke-${{ runner.os }}
+          path: |
+            build/nuitka-unix/full/packaged-self-test.json
+            build/nuitka-unix/full/gui-screenshots/*.png
+            build/nuitka-unix/lite/packaged-self-test.json
+            build/nuitka-unix/lite/gui-screenshots/*.png
+          if-no-files-found: warn
           retention-days: 7

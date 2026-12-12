@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 SCRIPTS_DIR = Path(__file__).resolve().parents[1] / "scripts"
 sys.path.insert(0, str(SCRIPTS_DIR))
@@ -165,3 +167,46 @@ def test_macos_executable_resolution_does_not_rename_unrelated_bundles(
         raise AssertionError("bundle without the requested edition binary must fail")
 
     assert unrelated_bundle.exists()
+
+
+
+def test_packaged_smoke_test_runs_gui_and_requires_screenshot_evidence(
+    tmp_path, monkeypatch
+):
+    executable = tmp_path / "AstraKeys-full"
+    executable.write_bytes(b"packaged executable")
+    build_dir = tmp_path / "build"
+    build_dir.mkdir()
+    captured = {}
+
+    def fake_run(command, *, cwd, timeout, check):
+        captured["command"] = command
+        report_index = command.index("--self-test-report")
+        report_path = Path(command[report_index + 1])
+        screenshot_index = command.index("--self-test-screenshot-dir")
+        screenshot_dir = Path(command[screenshot_index + 1])
+        screenshot_dir.mkdir(parents=True, exist_ok=True)
+        screenshot_names = [f"full-screen-{index}.png" for index in range(6)]
+        for name in screenshot_names:
+            (screenshot_dir / name).write_bytes(b"\x89PNG\r\n\x1a\n" + b"test")
+        report_path.write_text(
+            json.dumps({
+                "ok": True,
+                "flavor": "full",
+                "gui_screenshots": screenshot_names,
+            }),
+            encoding="utf-8",
+        )
+        return SimpleNamespace(returncode=0)
+
+    monkeypatch.setattr(build_unix.subprocess, "run", fake_run)
+    report = build_unix._smoke_test(executable, "full", build_dir)
+
+    assert report["ok"] is True
+    assert "--self-test-gui" in captured["command"]
+    assert "--self-test" not in captured["command"]
+    screenshot_index = captured["command"].index("--self-test-screenshot-dir")
+    assert Path(captured["command"][screenshot_index + 1]) == (
+        build_dir / "gui-screenshots"
+    )
+    assert len(report["gui_screenshots"]) == 6

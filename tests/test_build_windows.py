@@ -68,8 +68,18 @@ def test_packaged_smoke_test_runs_real_gui_startup_mode(tmp_path, monkeypatch):
         captured["command"] = command
         report_index = command.index("--self-test-report")
         report_path = Path(command[report_index + 1])
+        screenshot_index = command.index("--self-test-screenshot-dir")
+        screenshot_dir = Path(command[screenshot_index + 1])
+        screenshot_dir.mkdir(parents=True, exist_ok=True)
+        screenshot_names = [f"full-screen-{index}.png" for index in range(6)]
+        for name in screenshot_names:
+            (screenshot_dir / name).write_bytes(b"\x89PNG\r\n\x1a\n" + b"test")
         report_path.write_text(
-            json.dumps({"ok": True, "flavor": "full"}),
+            json.dumps({
+                "ok": True,
+                "flavor": "full",
+                "gui_screenshots": screenshot_names,
+            }),
             encoding="utf-8",
         )
         return SimpleNamespace(returncode=0)
@@ -81,3 +91,8 @@ def test_packaged_smoke_test_runs_real_gui_startup_mode(tmp_path, monkeypatch):
     assert report["ok"] is True
     assert "--self-test-gui" in captured["command"]
     assert "--self-test" not in captured["command"]
+    screenshot_index = captured["command"].index("--self-test-screenshot-dir")
+    assert Path(captured["command"][screenshot_index + 1]) == (
+        build_dir / "gui-screenshots"
+    )
+    assert len(report["gui_screenshots"]) == 6

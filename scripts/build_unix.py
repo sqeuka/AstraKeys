@@ -198,13 +198,17 @@ def _sha256_file(path: Path) -> str:
 
 def _smoke_test(executable: Path, flavor: str, build_dir: Path) -> dict:
     report_file = build_dir / "packaged-self-test.json"
+    screenshot_dir = build_dir / "gui-screenshots"
     report_file.unlink(missing_ok=True)
+    shutil.rmtree(screenshot_dir, ignore_errors=True)
     result = subprocess.run(
         [
             str(executable),
-            "--self-test",
+            "--self-test-gui",
             "--self-test-report",
             str(report_file),
+            "--self-test-screenshot-dir",
+            str(screenshot_dir),
         ],
         cwd=ROOT,
         timeout=300,
@@ -216,10 +220,28 @@ def _smoke_test(executable: Path, flavor: str, build_dir: Path) -> dict:
             report = json.loads(report_file.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError):
             report = {}
+    screenshot_names = report.get("gui_screenshots", [])
+    invalid_screenshots = []
+    if isinstance(screenshot_names, list):
+        for name in screenshot_names:
+            screenshot_path = screenshot_dir / str(name)
+            try:
+                with screenshot_path.open("rb") as stream:
+                    valid_png = stream.read(8) == b"\x89PNG\r\n\x1a\n"
+            except OSError:
+                valid_png = False
+            if Path(str(name)).name != str(name) or not valid_png:
+                invalid_screenshots.append(str(name))
+    else:
+        invalid_screenshots = ["invalid screenshot manifest"]
+        screenshot_names = []
+
     if (
         result.returncode != 0
         or not report.get("ok")
         or report.get("flavor") != flavor
+        or len(screenshot_names) < 6
+        or invalid_screenshots
     ):
         details = json.dumps(report, ensure_ascii=False, indent=2)
         raise SystemExit(

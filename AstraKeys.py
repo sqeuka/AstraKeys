@@ -3225,8 +3225,10 @@ class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
 
 
 
-def _run_packaged_self_test(report_path=None, *, include_gui=False):
-    """Check that the frozen application contains the runtime modules it needs."""
+def _run_packaged_self_test(
+    report_path=None, *, include_gui=False, screenshot_dir=None
+):
+    """Validate packaged capabilities and, optionally, exercise the real GUI."""
     keyboard_backend = PynputKeyboardBackend()
     checks = {
         "frozen_runtime": IS_PACKAGED_EXECUTABLE,
@@ -3266,7 +3268,6 @@ def _run_packaged_self_test(report_path=None, *, include_gui=False):
     }
     if sys.platform == "win32":
         checks["windows_api"] = WINDOWS_BACKEND.available
-    keyboard_capabilities = keyboard_backend.permission_status().as_dict()
     report = {
         "application": "AstraKeys",
         "version": CURRENT_VERSION,
@@ -3274,7 +3275,7 @@ def _run_packaged_self_test(report_path=None, *, include_gui=False):
         "ok": all(checks.values()),
         "checks": checks,
         "capabilities": {
-            "keyboard": keyboard_capabilities,
+            "keyboard": keyboard_backend.permission_status().as_dict(),
             "window_backend": {
                 "available": WINDOW_BACKEND.available,
                 "platform": platform.system(),
@@ -3282,20 +3283,40 @@ def _run_packaged_self_test(report_path=None, *, include_gui=False):
         },
     }
 
-    # The legacy package self-test validates imports and bundled capabilities,
-    # but does not construct the real desktop window. Release builds opt into
-    # this integration check so startup regressions cannot pass unnoticed.
     if include_gui:
         gui_checks = {
             "main_window_constructed": False,
             "main_window_visible": False,
+            "home_menu_visible": False,
+            "workspace_sections_opened": False,
+            "menu_return_verified": False,
+            "theme_cycle_applies": False,
             "gui_event_loop": False,
         }
-        app = None
-        gui = None
-        runtime = None
+        if screenshot_dir:
+            gui_checks["screenshots_captured"] = False
+        screenshots = []
+        app = gui = runtime = None
         gui_stage = "construct bot"
         gui_error = None
+
+        def capture_gui_state(name):
+            if not screenshot_dir:
+                return
+            os.makedirs(screenshot_dir, exist_ok=True)
+            safe_name = re.sub(r"[^a-z0-9_-]+", "-", name.lower()).strip("-")
+            image_name = f"{BUILD_FLAVOR}-{safe_name}.png"
+            image_path = os.path.join(screenshot_dir, image_name)
+            app.processEvents()
+            pixmap = gui.grab()
+            if pixmap.isNull() or pixmap.width() < 1 or pixmap.height() < 1:
+                raise RuntimeError(f"Qt returned an empty screenshot for {name}")
+            if not pixmap.save(image_path, "PNG"):
+                raise OSError(f"Could not save GUI screenshot: {image_path}")
+            if not os.path.isfile(image_path) or os.path.getsize(image_path) < 512:
+                raise RuntimeError(f"GUI screenshot is missing or incomplete: {image_path}")
+            screenshots.append(image_name)
+
         try:
             bot = RobloxPianoBot([])
             gui_stage = "create Qt application"
@@ -3312,15 +3333,86 @@ def _run_packaged_self_test(report_path=None, *, include_gui=False):
             runtime = bot.application_runtime
             app.aboutToQuit.connect(runtime.stop)
             runtime.start()
+
             gui_stage = "show main window"
             gui.show()
             app.processEvents()
             gui_checks["main_window_visible"] = bool(
                 gui.isVisible() and gui.windowHandle() is not None
             )
+            if not gui_checks["main_window_visible"]:
+                raise RuntimeError("The AstraKeys main window did not become visible")
 
-            # Exercise the real Qt event loop briefly. This also allows the
-            # startup timers (fade-in, titlebar setup, draft restore) to run.
+            gui_stage = "verify home menu"
+            gui_checks["home_menu_visible"] = (
+                gui.root_view_stack.currentWidget() is gui.home_page
+            )
+            if not gui_checks["home_menu_visible"]:
+                raise RuntimeError("The application did not open on the AstraKeys home menu")
+            capture_gui_state("home")
+
+            section_indexes = {
+                "autoplayer": 0, "trainer": 1, "editor": 2, "converter": 3,
+            }
+            completed_sections = []
+            successful_returns = 0
+            for section, expected_index in section_indexes.items():
+                gui_stage = f"open {section} section"
+                card = gui.home_cards.get(section)
+                if card is None:
+                    raise RuntimeError(f"The home menu is missing the {section} card")
+                card.click()
+                app.processEvents()
+                is_open = (
+                    gui.root_view_stack.currentWidget() is gui.workspace_page
+                    and gui.main_stack.currentIndex() == expected_index
+                    and getattr(gui, "current_main_section", None) == section
+                )
+                if not is_open:
+                    raise RuntimeError(f"The {section} card did not open its workspace")
+                completed_sections.append(section)
+                capture_gui_state(f"section-{section}")
+
+                gui_stage = f"return from {section}"
+                gui.back_to_menu_btn.click()
+                app.processEvents()
+                if gui.root_view_stack.currentWidget() is not gui.home_page:
+                    raise RuntimeError(f"Returning from {section} did not restore the home menu")
+                successful_returns += 1
+
+            gui_checks["workspace_sections_opened"] = (
+                completed_sections == list(section_indexes)
+            )
+            gui_checks["menu_return_verified"] = (
+                successful_returns == len(section_indexes)
+            )
+
+            gui_stage = "cycle built-in theme"
+            previous_theme_key = get_current_theme_key()
+            expected_theme = (
+                BUILTIN_THEME_KEYS[
+                    (BUILTIN_THEME_KEYS.index(previous_theme_key) + 1)
+                    % len(BUILTIN_THEME_KEYS)
+                ]
+                if previous_theme_key in BUILTIN_THEME_KEYS
+                else BUILTIN_THEME_KEYS[0]
+            )
+            try:
+                gui.theme_menu_actions["cycle"].trigger()
+                app.processEvents()
+                actual_theme = get_current_theme_key()
+                if actual_theme != expected_theme:
+                    raise RuntimeError(
+                        f"Theme cycle selected {actual_theme!r}; expected {expected_theme!r}"
+                    )
+                gui_checks["theme_cycle_applies"] = True
+                capture_gui_state(f"theme-{actual_theme}")
+            finally:
+                # Restore the original palette so Full/Lite runs are deterministic.
+                if previous_theme_key in THEMES:
+                    gui._apply_theme(previous_theme_key)
+                    app.processEvents()
+
             gui_stage = "run Qt event loop"
             QtCore.QTimer.singleShot(500, app.quit)
             exit_code = app.exec()
@@ -3331,7 +3423,7 @@ def _run_packaged_self_test(report_path=None, *, include_gui=False):
                 "type": type(exc).__name__,
                 "message": str(exc),
             }
-            logger.exception("Packaged GUI startup self-test failed at %s", gui_stage)
+            logger.exception("Packaged GUI integration test failed at %s", gui_stage)
         finally:
             if runtime is not None:
                 try:
@@ -3342,15 +3434,18 @@ def _run_packaged_self_test(report_path=None, *, include_gui=False):
                 try:
                     gui.close()
                 except Exception:
-                    logger.exception("Could not close GUI after startup self-test")
+                    logger.exception("Could not close GUI after GUI self-test")
             if app is not None:
                 try:
                     app.quit()
                 except Exception:
                     pass
 
+        if screenshot_dir:
+            gui_checks["screenshots_captured"] = len(screenshots) >= 6
         checks.update(gui_checks)
         report["gui_startup"] = all(gui_checks.values())
+        report["gui_screenshots"] = screenshots
         if gui_error is not None:
             report["gui_error"] = gui_error
         report["ok"] = all(checks.values())
@@ -3376,7 +3471,6 @@ def _run_packaged_self_test(report_path=None, *, include_gui=False):
         return 0
     return 1
 
-
 def main(argv=None):
     """Run the desktop application or one of its packaged command modes."""
     
@@ -3396,9 +3490,16 @@ def main(argv=None):
             if report_index + 1 >= len(arguments):
                 raise SystemExit("--self-test-report requires a file path")
             report_path = arguments[report_index + 1]
+        screenshot_dir = None
+        if "--self-test-screenshot-dir" in arguments:
+            screenshot_index = arguments.index("--self-test-screenshot-dir")
+            if screenshot_index + 1 >= len(arguments):
+                raise SystemExit("--self-test-screenshot-dir requires a directory path")
+            screenshot_dir = arguments[screenshot_index + 1]
         return _run_packaged_self_test(
             report_path,
             include_gui="--self-test-gui" in arguments,
+            screenshot_dir=screenshot_dir,
         )
 
     # Пустой плейлист по умолчанию — никаких демок, Play на пустой песне ничего не делает.
