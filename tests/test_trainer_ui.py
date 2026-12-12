@@ -214,3 +214,34 @@ def test_trainer_selection_change_clears_previous_session_results():
     assert panel.feedback_label.text() == "trainer.song_ready"
 
     _dispose(panel)
+
+
+
+def test_trainer_floating_overlay_tracks_modifier_groups_and_hides_on_finish():
+    panel = _panel(FakeBot(playlist=[
+        ("Modifier chord", "[d~sJG]"),
+    ]))
+
+    panel.toggle_training()
+
+    assert panel.notes_overlay.isWindow()
+    assert panel.notes_overlay.current_label.text() == "Ctrl+s  →  Shift+JG  →  d"
+    assert panel.notes_overlay.isVisible()
+
+    panel.handle_keyboard_event("d", "press", 1.0, frozenset())
+    assert panel._session.wrong == 1
+
+    panel.handle_keyboard_event("s", "press", 1.1, frozenset({"ctrl"}))
+    assert panel._session.current_group == (
+        frozenset({"shift"}), ("J", "G")
+    )
+
+    panel.handle_keyboard_event("J", "press", 1.2, frozenset({"shift"}))
+    panel.handle_keyboard_event("G", "press", 1.3, frozenset({"shift"}))
+    assert panel._session.current_group == (frozenset(), ("d",))
+
+    panel.handle_keyboard_event("d", "press", 1.4, frozenset())
+    assert panel._session.completed
+    assert not panel.notes_overlay.isVisible()
+
+    _dispose(panel)

@@ -178,6 +178,8 @@ def test_home_cards_are_the_only_section_navigation():
     assert host.main_stack.currentIndex() == 2
     assert not host.publish_song_btn.isVisible()
 
+    host.back_to_menu_btn.click()
+    assert host.root_view_stack.currentWidget() is host.home_page
     host.home_cards["autoplayer"].click()
     assert host.root_view_stack.currentWidget() is host.workspace_page
     assert host.main_stack.currentIndex() == 0
