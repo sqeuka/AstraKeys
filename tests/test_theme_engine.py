@@ -6,6 +6,7 @@ import sys
 import pytest
 
 from astrakeys_ui.theme_engine import (
+    BUILTIN_THEME_KEYS,
     THEMES,
     _lerp_rgba,
     _mk_theme,
@@ -33,6 +34,10 @@ def test_builtin_palettes_have_a_complete_stylesheet_contract():
         "gold", "sand", "blue", "purple", "green", "pink", "red",
         "cyan", "orange", "mono",
     }
+    assert BUILTIN_THEME_KEYS == (
+        "gold", "sand", "blue", "purple", "green", "pink", "red",
+        "cyan", "orange", "mono",
+    )
     for theme in THEMES.values():
         assert required.issubset(theme)
         stylesheet = build_qss(theme)
@@ -190,3 +195,9 @@ def test_custom_theme_registration_accepts_updates_to_user_palette_but_not_inval
             THEMES.pop("custom", None)
         else:
             THEMES["custom"] = previous
+
+
+
+def test_custom_theme_is_not_added_to_the_builtin_cycle():
+    assert "custom" not in BUILTIN_THEME_KEYS
+    assert "gold" in BUILTIN_THEME_KEYS
