@@ -452,9 +452,7 @@ mod tests {
     #[test]
     fn caps_implicit_release_at_the_supported_time_limit() {
         let text = format!("q {{{MAX_TIMED_EVENT_MS:.0}ms press}}");
-        let events = parse_timed_note_text(&text, 150.0, 120.0)
-            .unwrap()
-            .unwrap();
+        let events = parse_timed_note_text(&text, 150.0, 120.0).unwrap().unwrap();
 
         assert_eq!(
             compact(&events),
