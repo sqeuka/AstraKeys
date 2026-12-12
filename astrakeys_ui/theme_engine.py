@@ -587,8 +587,8 @@ def apply_theme(app):
     app.setStyleSheet(build_qss(get_theme()))
 
 __all__ = [
-    "THEMES",
     "BUILTIN_THEME_KEYS",
+    "THEMES",
     "apply_theme",
     "build_qss",
     "get_current_theme_key",
