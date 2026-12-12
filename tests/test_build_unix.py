@@ -178,9 +178,11 @@ def test_packaged_smoke_test_runs_gui_and_requires_screenshot_evidence(
     build_dir = tmp_path / "build"
     build_dir.mkdir()
     captured = {}
+    monkeypatch.setattr(build_unix.platform, "system", lambda: "Linux")
 
-    def fake_run(command, *, cwd, timeout, check):
+    def fake_run(command, *, cwd, timeout, check, env=None):
         captured["command"] = command
+        captured["env"] = env
         report_index = command.index("--self-test-report")
         report_path = Path(command[report_index + 1])
         screenshot_index = command.index("--self-test-screenshot-dir")
@@ -210,3 +212,4 @@ def test_packaged_smoke_test_runs_gui_and_requires_screenshot_evidence(
         build_dir / "gui-screenshots"
     )
     assert len(report["gui_screenshots"]) == 6
+    assert captured["env"]["QT_QPA_PLATFORM"] == "offscreen"
