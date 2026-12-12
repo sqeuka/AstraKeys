@@ -231,7 +231,6 @@ class SongPlaybackService:
 
                 pedal_was_down = bool(host.hold_star)
                 pedal_generation = host._pedal_generation
-                pedal_cycle_generation = host._pedal_pressed_generation if pedal_was_down else None
                 no_pedal_deadline = None
                 no_pedal_tap_seconds = None
                 if host.auto_play_no_pedal and not pedal_was_down:
@@ -292,7 +291,6 @@ class SongPlaybackService:
                     pedal_was_down and host._pedal_generation != pedal_generation
                 ):
                     if not pedal_was_down:
-                        pedal_cycle_generation = host._pedal_pressed_generation
                     pedal_was_down = True
                     host._wait_pedal_release(timeout=10.0)
                 elif host.auto_play_no_pedal and not pedal_was_down:
@@ -311,14 +309,12 @@ class SongPlaybackService:
                     host._wait_until(tap_deadline, wait_cancelled)
 
                     if host.hold_star:
-                        pedal_cycle_generation = host._pedal_pressed_generation
                         pedal_was_down = True
                         host._wait_pedal_release(timeout=10.0)
                     elif (
                         host._pedal_generation != pedal_generation
                         and host._pedal_released_at is not None
                     ):
-                        pedal_cycle_generation = host._pedal_pressed_generation
                         pedal_was_down = True
                     else:
                         if current_chord:
