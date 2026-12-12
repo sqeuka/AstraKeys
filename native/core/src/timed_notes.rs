@@ -14,7 +14,7 @@ static MIXED_TOKEN_RE: OnceLock<Regex> = OnceLock::new();
 fn mixed_token_regex() -> &'static Regex {
     MIXED_TOKEN_RE.get_or_init(|| {
         Regex::new(
-            r"(\[[^\]]+\]|[^\s{}]+)(?:\s*\{\s*(\d+(?:\.\d+)?)\s*(ms|g)\s+(press|release)\s*\})?",
+            r"(\[[^\]]+\]|[^\s{}]+)(?:\s*\{\s*(\d+(?:\.\d+)?)\s*(?i:ms|g)\s+(?i:press|release)\s*\})?",
         )
         .expect("the built-in timed-note token expression is valid")
     })
