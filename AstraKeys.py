@@ -1077,7 +1077,7 @@ class RobloxPianoBot(QtCore.QObject):
         self, no_ctrl, with_ctrl, pedal_bound=None, press_origin=None,
         cancel_fn=None,
     ):
-        """Press notes at x ms and release them at pedal-up + x/2."""
+        """Press notes with optional random starts; pedal-up owns all releases."""
         notes = [
             *((key, False) for key in no_ctrl if isinstance(key, str) and len(key) == 1),
             *((key, True) for key in with_ctrl if isinstance(key, str) and len(key) == 1),
@@ -1090,7 +1090,10 @@ class RobloxPianoBot(QtCore.QObject):
 
         if pedal_bound is None:
             pedal_bound = bool(self.hold_star)
-        pedal_generation = self._pedal_pressed_generation if pedal_bound else None
+        if pedal_bound and not self.hold_star:
+            return {}
+
+        pedal_generation = self._pedal_generation if pedal_bound else None
         if press_origin is None:
             press_origin = (
                 self._pedal_pressed_at
@@ -1104,92 +1107,34 @@ class RobloxPianoBot(QtCore.QObject):
         )
         active_delays = {}
 
-        def release_due_notes():
-            if not pedal_bound:
-                return
-            release_origin = self._get_pedal_release_time(pedal_generation)
-            if release_origin is None:
-                return
-            now = time.perf_counter()
-            for active_key, delay in list(active_delays.items()):
-                timing = delayed_note_deadlines(
-                    press_origin, delay, release_origin
+        def pedal_cycle_active() -> bool:
+            return (
+                not pedal_bound
+                or (
+                    self.hold_star
+                    and self._pedal_generation == pedal_generation
                 )
-                release_deadline = (
-                    timing[1] if timing is not None
-                    else release_origin + delay / 2.0
-                )
-                if release_deadline <= now:
-                    self._record_event([active_key], "release")
-                    self.release_key(active_key)
-                    active_delays.pop(active_key, None)
+            )
 
-        cancelled = False
         for (key, needs_ctrl), offset in schedule:
             press_deadline = press_origin + offset
-            skip_current = False
-
-            # Poll briefly while waiting. If the pedal is released while later
-            # notes are pending, earlier notes still receive their own key-up
-            # at pedal-up + x/2 instead of being held until this loop finishes.
-            while True:
-                if should_cancel():
-                    cancelled = True
-                    break
-
-                release_due_notes()
-                release_origin = (
-                    self._get_pedal_release_time(pedal_generation)
-                    if pedal_bound else None
-                )
-                if (
-                    release_origin is not None
-                    and delayed_note_deadlines(
-                        press_origin, offset, release_origin
-                    ) is None
+            while time.perf_counter() < press_deadline:
+                if should_cancel() or not pedal_cycle_active():
+                    self._release_ctrl()
+                    return active_delays
+                wake_deadline = min(press_deadline, time.perf_counter() + 0.002)
+                if not self._wait_until(
+                    wake_deadline,
+                    lambda: should_cancel() or not pedal_cycle_active(),
                 ):
-                    skip_current = True
-                    break
+                    self._release_ctrl()
+                    return active_delays
 
-                now = time.perf_counter()
-                if now >= press_deadline:
-                    break
-
-                wake_deadline = min(press_deadline, now + 0.002)
-                release_origin = (
-                    self._get_pedal_release_time(pedal_generation)
-                    if pedal_bound else None
-                )
-                if release_origin is not None:
-                    for active_delay in active_delays.values():
-                        timing = delayed_note_deadlines(
-                            press_origin, active_delay, release_origin
-                        )
-                        if timing is not None and timing[1] is not None:
-                            wake_deadline = min(wake_deadline, timing[1])
-
-                if not self._wait_until(wake_deadline, should_cancel):
-                    cancelled = True
-                    break
-
-            if cancelled:
+            # A pedal-up during random staggering cancels pending starts, but
+            # never converts a note into a time-limited tap. The playback
+            # service releases all notes already started on that pedal edge.
+            if should_cancel() or not pedal_cycle_active():
                 break
-            if skip_current:
-                continue
-
-            release_origin = (
-                self._get_pedal_release_time(pedal_generation)
-                if pedal_bound else None
-            )
-            timing = delayed_note_deadlines(
-                press_origin, offset, release_origin
-            )
-            if timing is None:
-                # The note's scheduled key-up is already due; do not emit a
-                # late tap after the pedal cycle has effectively ended.
-                continue
-            if timing[1] is not None and timing[1] <= time.perf_counter():
-                continue
 
             if needs_ctrl:
                 if self.keyboard:
@@ -1209,10 +1154,6 @@ class RobloxPianoBot(QtCore.QObject):
             self._record_event([key], "press", ctrl=needs_ctrl)
             if needs_ctrl:
                 self._release_ctrl()
-
-            # A very short pedal cycle can make this note's release due before
-            # the next delayed note starts.
-            release_due_notes()
 
         self._release_ctrl()
         return active_delays
@@ -1895,13 +1836,16 @@ class RobloxPianoBot(QtCore.QObject):
                 exc,
             )
 
-    def _handle_physical_note_event(self, key, action):
+    def _handle_physical_note_event(self, key, action, modifiers=frozenset()):
         """Keep recording behaviour and forward accepted keys to the trainer."""
-        self._append_recording_event(key, action)
+        modifiers = frozenset(modifiers or ())
+        self._append_recording_event(
+            key, action, ctrl=("ctrl" in modifiers)
+        )
         callback = self.note_input_callback
         if callable(callback):
             try:
-                callback(key, action, time.perf_counter())
+                callback(key, action, time.perf_counter(), modifiers)
             except RuntimeError:
                 # The owning Qt window may already be closing.
                 self.note_input_callback = None
@@ -2025,7 +1969,7 @@ class SongNotesEditorDialog(_SongNotesEditorDialog):
 
 class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
     _update_requested = QtCore.pyqtSignal()
-    _training_note_event = QtCore.pyqtSignal(str, str, float)
+    _training_note_event = QtCore.pyqtSignal(str, str, float, object)
 
 
     def _fill_shared_search_types(self):

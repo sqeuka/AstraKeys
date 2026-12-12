@@ -346,17 +346,12 @@ class SongPlaybackService:
                     host._force_release_all = False
 
                 if current_chord:
-                    if host.mode == 2:
-                        release_origin = (
-                            host._get_pedal_release_time(pedal_cycle_generation)
-                            if pedal_was_down and pedal_cycle_generation is not None
-                            else None
-                        )
-                        if release_origin is None:
-                            release_origin = time.perf_counter()
+                    if host.mode == 2 and not pedal_was_down:
+                        # Randomized key-up offsets belong only to no-pedal mode.
+                        # With a pedal, pedal-up is the sole release authority.
                         host._release_chord_with_delays(
                             current_note_delays,
-                            release_origin=release_origin,
+                            release_origin=time.perf_counter(),
                             cancel_fn=wait_cancelled,
                         )
                     else:

@@ -91,76 +91,76 @@ class TimedPlaybackService:
         waiter = PrecisionWaiter()
 
         try:
-            for scheduled in scheduled_events:
-                if host.playback_stop:
-                    break
+            event_index = 0
+            while event_index < len(scheduled_events) and not host.playback_stop:
+                consume_restart = getattr(host, "_consume_restart_request", None)
+                if callable(consume_restart) and consume_restart():
+                    host.release_all()
+                    host.playback_elapsed = 0.0
+                    start = time.perf_counter()
+                    event_index = 0
+                    continue
 
+                scheduled = scheduled_events[event_index]
                 action = scheduled.action
-                target = start + scheduled.deadline_seconds + host.playback_elapsed
+                pedal_mode = not bool(getattr(host, "auto_play_no_pedal", True))
+                target = (
+                    start + scheduled.deadline_seconds + host.playback_elapsed
+                    if not pedal_mode
+                    else None
+                )
+                restarted = False
+
                 while not host.playback_stop:
+                    if callable(consume_restart) and consume_restart():
+                        host.release_all()
+                        host.playback_elapsed = 0.0
+                        start = time.perf_counter()
+                        event_index = 0
+                        restarted = True
+                        break
+
+                    paused_or_frozen = bool(
+                        getattr(host, "playback_paused", False)
+                        or getattr(host, "freeze_note", False)
+                    )
                     must_wait = should_wait_for_timed_event(
                         action,
-                        auto_play_no_pedal=bool(
-                            getattr(host, "auto_play_no_pedal", True)
-                        ),
+                        auto_play_no_pedal=not pedal_mode,
                         pedal_down=bool(getattr(host, "hold_star", False)),
-                        playback_paused=bool(
-                            getattr(host, "playback_paused", False)
+                        playback_paused=paused_or_frozen and (
+                            action not in {"press", "release"}
+                            or pedal_mode
                         ),
                         frozen=bool(getattr(host, "freeze_note", False)),
                     )
-                    if must_wait:
+                    # Pedal mode deliberately ignores the recording's timeline:
+                    # press events wait only for pedal-down, releases only for
+                    # pedal-up. Pause/freeze still suspend the stream.
+                    if paused_or_frozen or must_wait:
                         wait_started = time.perf_counter()
-                        while (
-                            not host.playback_stop
-                            and should_wait_for_timed_event(
-                                action,
-                                auto_play_no_pedal=bool(
-                                    getattr(host, "auto_play_no_pedal", True)
-                                ),
-                                pedal_down=bool(getattr(host, "hold_star", False)),
-                                playback_paused=bool(
-                                    getattr(host, "playback_paused", False)
-                                ),
-                                frozen=bool(getattr(host, "freeze_note", False)),
-                            )
-                        ):
-                            time.sleep(0.01)
-
+                        time.sleep(0.01)
                         waited = max(0.0, time.perf_counter() - wait_started)
-                        host.playback_elapsed += waited
-                        target += waited
+                        if target is not None:
+                            host.playback_elapsed += waited
+                            target += waited
                         continue
+
+                    if target is None:
+                        break
 
                     remaining = target - time.perf_counter()
                     if remaining <= 0:
                         break
                     if remaining > 0.003:
-                        # Windows' regular sleep can overshoot short note gaps.
-                        # Use a high-resolution waitable timer when available,
-                        # then spin only for the final 2 ms of each deadline.
                         waiter.wait(min(0.005, remaining - 0.002))
                         continue
 
-                    # Normal sleep granularity can exceed the remaining MIDI event
-                    # interval on Windows. Spin only for this short final window
-                    # and keep checking pause/pedal/freeze controls.
-                    must_wait = should_wait_for_timed_event(
-                        action,
-                        auto_play_no_pedal=bool(
-                            getattr(host, "auto_play_no_pedal", True)
-                        ),
-                        pedal_down=bool(getattr(host, "hold_star", False)),
-                        playback_paused=bool(
-                            getattr(host, "playback_paused", False)
-                        ),
-                        frozen=bool(getattr(host, "freeze_note", False)),
-                    )
-                    if must_wait:
-                        continue
                     if time.perf_counter() >= target:
                         break
 
+                if restarted:
+                    continue
                 if host.playback_stop:
                     break
 
@@ -172,7 +172,7 @@ class TimedPlaybackService:
                             try:
                                 host.keyboard.press(host.keyboard_backend.key.ctrl_l)
                                 host._ctrl_active = True
-                            except Exception as exc:  # noqa: BLE001 - keyboard backend exceptions vary by OS
+                            except Exception as exc:  # noqa: BLE001 - platform hooks vary
                                 host._ctrl_active = False
                                 logger.error("Playback Ctrl press error: %s", exc)
                         else:
@@ -182,13 +182,13 @@ class TimedPlaybackService:
                         for key in chord_str:
                             host.press_key(key)
                     finally:
-                        # Ctrl modifies the key-down event only and must not
-                        # affect later notes in the timeline.
                         if ctrl_event:
                             host._release_ctrl()
                 elif action == "release":
                     for key in chord_str:
                         host.release_key(key)
+
+                event_index += 1
 
         except Exception:
             logger.exception("Timed playback worker failed while sending a key event")
