@@ -7,6 +7,7 @@ This isolated migration prototype is not the shipped AstraKeys app and does not 
 - Tauri hosts the UI in the operating system WebView: WebView2 on Windows, WKWebView on macOS, WebKitGTK on Linux.
 - Static HTML/CSS/JavaScript is used for the UI; no Node runtime is shipped.
 - The current Python/Qt app remains production until the replacement reaches tested feature parity.
+- The first Windows platform adapter uses Win32 `SendInput` and `VkKeyScanExW` for active-layout mapping; Tauri exposes key-down, key-up, release-all and backend capability commands. It is not yet a complete global input listener or game-window targeting implementation.
 
 ## First vertical slice
 A Tauri shell and Rust notation preview validate the build/runtime footprint and establish the native core boundary. The independent Rust core now handles untimed notation, timed-note anchors, press/release pairing, interpolation, implicit release generation, grid timing, Ctrl markers and construction of speed-adjusted playback deadlines. The desktop preview can display parsed timed events and the resulting schedule. This still does not claim real keyboard output, pedal polling, MIDI I/O or trainer parity.
