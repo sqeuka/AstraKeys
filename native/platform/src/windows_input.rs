@@ -163,7 +163,9 @@ impl WindowsKeyboardOutput {
         }
 
         let result = send_inputs(&inputs);
-        pressed.clear();
+        if result.is_ok() {
+            pressed.clear();
+        }
         result
     }
 }
