@@ -32,6 +32,9 @@ const copy = {
     parserLabel: "Текст нот",
     parseButton: "Разобрать ноты",
     parseTimedButton: "Разобрать таймлайн",
+    scheduleButton: "Построить расписание",
+    scheduleParsing: "Строю расписание воспроизведения…",
+    scheduleParsed: "Событий в расписании: ",
     parseTimedParsing: "Разбираю временные события…",
     parseTimedParsed: "Временных событий: ",
     parseReady: "Результат обрабатывается Rust-функцией",
@@ -75,6 +78,9 @@ const copy = {
     parserLabel: "Note text",
     parseButton: "Parse notes",
     parseTimedButton: "Parse timed notes",
+    scheduleButton: "Build playback schedule",
+    scheduleParsing: "Building playback schedule…",
+    scheduleParsed: "Scheduled events: ",
     parseTimedParsing: "Parsing timed events…",
     parseTimedParsed: "Timed events: ",
     parseReady: "The result is processed by a Rust function",
@@ -142,6 +148,7 @@ function applyLanguage() {
   byId("parser-label").textContent = text.parserLabel;
   byId("parse-button").textContent = text.parseButton;
   byId("parse-timed-button").textContent = text.parseTimedButton;
+  byId("schedule-button").textContent = text.scheduleButton;
   byId("footer-label").textContent = text.footer;
 
   document.querySelectorAll(".nav").forEach((button) => {
@@ -192,6 +199,34 @@ byId("parse-timed-button").addEventListener("click", async () => {
     byId("parse-output").textContent = JSON.stringify(result, null, 2);
     byId("parse-output").dataset.hasResult = "true";
     byId("parse-status").textContent = text.parseTimedParsed + (result ? result.length : 0);
+  } catch (error) {
+    byId("parse-output").textContent = String(error);
+    byId("parse-output").dataset.hasResult = "true";
+    byId("parse-status").textContent = text.parseError;
+  }
+});
+
+byId("schedule-button").addEventListener("click", async () => {
+  const text = copy[language];
+  byId("parse-status").textContent = text.scheduleParsing;
+
+  try {
+    if (!invoke) {
+      throw new Error("Tauri bridge is unavailable");
+    }
+
+    const result = await invoke("build_timed_schedule_preview", {
+      text: byId("song-input").value,
+      defaultGapMs: 150,
+      holdMs: 120,
+      speed: 1.0,
+      startIndex: 0,
+      limitSeconds: 0
+    });
+
+    byId("parse-output").textContent = JSON.stringify(result, null, 2);
+    byId("parse-output").dataset.hasResult = "true";
+    byId("parse-status").textContent = text.scheduleParsed + (result ? result.length : 0);
   } catch (error) {
     byId("parse-output").textContent = String(error);
     byId("parse-output").dataset.hasResult = "true";
