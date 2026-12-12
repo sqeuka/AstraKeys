@@ -128,9 +128,8 @@ def test_build_main_window_constructs_all_sections_and_major_controls():
     ]
     assert host.home_title_label.text() == "AstraKeys"
     assert host.findChild(QtWidgets.QLabel, "app_title").isHidden()
-    assert list(host.navigation_buttons) == [
-        "converter", "autoplayer", "trainer", "editor"
-    ]
+    assert host.navigation_buttons == {}
+    assert host.findChild(QtWidgets.QFrame, "main_navigation") is None
     assert host.findChild(QtWidgets.QLabel, "app_title").text() == "AstraKeys"
     assert isinstance(host.theme_btn, QtWidgets.QToolButton)
     assert (
@@ -140,7 +139,6 @@ def test_build_main_window_constructs_all_sections_and_major_controls():
     assert [action.text() for action in host.theme_btn.menu().actions()] == [
         "titlebar.theme_tooltip", "titlebar.custom_theme"
     ]
-    assert host.navigation_buttons["autoplayer"].isChecked()
     assert host.playlist_tabs.count() == 2
     assert host.shared_search_type.count() == 3
     assert host.lang_combo.count() == 2
@@ -150,10 +148,6 @@ def test_build_main_window_constructs_all_sections_and_major_controls():
     assert host.main_splitter.orientation() == QtCore.Qt.Orientation.Horizontal
     assert host.main_splitter.widget(0).objectName() == "playlist_panel"
     assert host.main_splitter.widget(1).widget().objectName() == "player_panel"
-    assert all(
-        button.property("role") == "nav"
-        for button in host.navigation_buttons.values()
-    )
     assert host.calls[-2:] == ["configure_edition", ("section", "autoplayer")]
     for section, card in host.home_cards.items():
         assert card.minimumHeight() >= 126, section
@@ -163,7 +157,7 @@ def test_build_main_window_constructs_all_sections_and_major_controls():
         assert description is not None and description.text(), section
 
 
-def test_navigation_buttons_switch_the_main_stack_and_selected_state():
+def test_home_cards_are_the_only_section_navigation():
     _app()
     host = BuilderHost()
 
@@ -172,17 +166,17 @@ def test_navigation_buttons_switch_the_main_stack_and_selected_state():
     host.home_cards["autoplayer"].click()
     assert host.root_view_stack.currentWidget() is host.workspace_page
 
-    host.navigation_buttons["trainer"].click()
-    assert host.main_stack.currentIndex() == 1
-    assert host.navigation_buttons["trainer"].isChecked()
-
-    host.navigation_buttons["editor"].click()
-    assert host.main_stack.currentIndex() == 2
-    assert host.navigation_buttons["editor"].isChecked()
-    assert not host.publish_song_btn.isVisible()
-
     host.back_to_menu_btn.click()
     assert host.root_view_stack.currentWidget() is host.home_page
+
+    host.home_cards["trainer"].click()
+    assert host.main_stack.currentIndex() == 1
+    assert host.root_view_stack.currentWidget() is host.workspace_page
+
+    host.back_to_menu_btn.click()
+    host.home_cards["editor"].click()
+    assert host.main_stack.currentIndex() == 2
+    assert not host.publish_song_btn.isVisible()
 
     host.home_cards["autoplayer"].click()
     assert host.root_view_stack.currentWidget() is host.workspace_page

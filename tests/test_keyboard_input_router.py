@@ -41,7 +41,9 @@ def make_router(*, hotkeys=None, pedal_keys=(), platform_name="posix"):
         get_pedal_keys=lambda: pedal_keys,
         on_hotkey=actions.append,
         on_pedal_state=pedals.append,
-        on_note_event=lambda key, action: notes.append((key, action)),
+        on_note_event=lambda key, action, modifiers: notes.append(
+            (key, action, modifiers)
+        ),
         platform_name=platform_name,
     )
     assert router.run() is True
@@ -101,7 +103,10 @@ def test_router_dispatches_manual_notes_and_pedal_edges():
 
     assert actions == []
     assert pedals == [True, False]
-    assert notes == [("q", "press"), ("q", "release")]
+    assert notes == [
+        ("q", "press", frozenset()),
+        ("q", "release", frozenset()),
+    ]
 
 
 def test_router_pairs_shifted_physical_key_release_after_shift_is_released():
@@ -115,7 +120,10 @@ def test_router_pairs_shifted_physical_key_release_after_shift_is_released():
 
     assert actions == []
     assert pedals == []
-    assert notes == [("!", "press"), ("!", "release")]
+    assert notes == [
+        ("!", "press", frozenset({"shift"})),
+        ("!", "release", frozenset({"shift"})),
+    ]
 
 
 def test_keyboard_router_import_does_not_load_qt_or_main_module():
@@ -127,3 +135,58 @@ def test_keyboard_router_import_does_not_load_qt_or_main_module():
         "for name in sys.modules)"
     )
     subprocess.run([sys.executable, "-c", script], check=True)
+
+
+def test_router_dispatches_f2_restart_hotkey_without_leaking_a_note():
+    backend, actions, pedals, notes = make_router(
+        hotkeys={"restart": "f2"}
+    )
+
+    backend.on_press(key_event(name="f2"))
+    backend.on_release(key_event(name="f2"))
+
+    assert actions == ["restart"]
+    assert pedals == []
+    assert notes == []
+
+
+def test_router_recognizes_f2_from_key_string_when_name_is_missing():
+    class SpecialKey:
+        char = None
+        name = None
+        vk = None
+
+        def __str__(self):
+            return "Key.f2"
+
+    backend, actions, pedals, notes = make_router(
+        hotkeys={"restart": "f2"}
+    )
+    key = SpecialKey()
+    backend.on_press(key)
+    backend.on_release(key)
+
+    assert actions == ["restart"]
+    assert pedals == []
+    assert notes == []
+
+
+def test_router_captures_ctrl_and_shift_for_trainer_notes():
+    backend, _actions, _pedals, notes = make_router()
+
+    backend.on_press(backend.key.ctrl_l)
+    backend.on_press(key_event(char="s"))
+    backend.on_release(key_event(char="s"))
+    backend.on_release(backend.key.ctrl_l)
+
+    backend.on_press(backend.key.shift_l)
+    backend.on_press(key_event(char="J"))
+    backend.on_release(key_event(char="J"))
+    backend.on_release(backend.key.shift_l)
+
+    assert notes == [
+        ("s", "press", frozenset({"ctrl"})),
+        ("s", "release", frozenset({"ctrl"})),
+        ("J", "press", frozenset({"shift"})),
+        ("J", "release", frozenset({"shift"})),
+    ]

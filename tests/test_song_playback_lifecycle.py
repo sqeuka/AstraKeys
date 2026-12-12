@@ -272,3 +272,18 @@ def test_playback_loop_recovers_from_overlay_error_and_releases_controls(monkeyp
 
     assert host.calls.count(("release_ctrl",)) >= 2
     assert ("release_all",) in host.calls
+
+
+def test_delayed_mode_pedal_release_ignores_randomized_key_up_timing(monkeypatch):
+    stop_event = _event()
+    host = FakeHost(stop_event=stop_event)
+    host.mode = 2
+    host.stop_on_pedal_wait = True
+
+    playback.SongPlaybackService.run(host, stop_event=stop_event)
+
+    assert ("press", ("q",), (), True) in host.calls
+    assert any(call[0] == "wait_pedal" for call in host.calls)
+    assert any(call[0] == "release_chord" for call in host.calls)
+    assert not any(call[0] == "release_delays" for call in host.calls)
+    assert not any(call[0] == "wait_until" for call in host.calls)

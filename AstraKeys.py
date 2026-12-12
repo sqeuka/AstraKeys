@@ -1366,28 +1366,16 @@ class RobloxPianoBot(QtCore.QObject):
                 # Finish that old cycle before reacting to a quick new press.
                 if self._pedal_generation != press_generation:
                     if active_delays:
-                        if self.mode == 2:
-                            self._release_chord_with_delays(
-                                active_delays,
-                                release_origin=self._get_pedal_release_time(press_generation),
-                            )
-                        else:
-                            self._release_active_chord(
-                                list(active_delays), ctrl=bool(with_ctrl)
-                            )
+                        self._release_active_chord(
+                            list(active_delays), ctrl=bool(with_ctrl)
+                        )
                     active_delays = {}
                     _was_holding = False
                     continue
             elif not self.hold_star and _was_holding and active_delays:
-                if self.mode == 2:
-                    self._release_chord_with_delays(
-                        active_delays,
-                        release_origin=self._get_pedal_release_time(press_generation),
-                    )
-                else:
-                    self._record_event(chord, "release", ctrl=bool(with_ctrl))
-                    for _key in active_delays:
-                        self.release_key(_key)
+                self._release_active_chord(
+                    list(active_delays), ctrl=bool(with_ctrl)
+                )
                 active_delays = {}
                 _was_holding = False
                 continue

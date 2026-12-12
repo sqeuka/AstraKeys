@@ -390,8 +390,18 @@ class TrainerPanel(QtWidgets.QWidget):
         )
         if result == "partial":
             entered = "".join(self._session.pending_keys)
+            required_modifiers, required_keys = self._session.current_group
+            modifier_prefix = "+".join(
+                name.title()
+                for name in ("ctrl", "shift", "alt")
+                if name in required_modifiers
+            )
+            expected_group = "".join(required_keys)
+            if modifier_prefix:
+                expected_group = f"{modifier_prefix}+{expected_group}"
+            detail = entered or expected_group
             self.partial_label.setText(
-                self._tr("trainer.chord_partial", keys=entered)
+                self._tr("trainer.chord_partial", keys=detail)
             )
         elif result == "wrong":
             self.partial_label.clear()
@@ -432,6 +442,10 @@ class TrainerPanel(QtWidgets.QWidget):
         elif self._session is None:
             self._selection_changed()
         self._render_session() if self._session is not None else None
+
+    def closeEvent(self, event):
+        self.notes_overlay.hide()
+        super().closeEvent(event)
 
     def _render_session(self):
         session = self._session

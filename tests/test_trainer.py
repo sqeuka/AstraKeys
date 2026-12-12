@@ -164,3 +164,49 @@ def test_single_timed_note_is_a_baseline_not_a_perfect_rhythm_score():
     assert session.timing_scored == 0
     assert session.timing_accuracy is None
     assert session.last_timing_error_ms is None
+
+
+def test_modifier_chord_is_split_into_ctrl_shift_then_plain_groups():
+    note = extract_practice_notes("[d~sJG]")[0]
+
+    assert note.keys == ("s", "J", "G", "d")
+    assert note.modifier_groups == (
+        (frozenset({"ctrl"}), ("s",)),
+        (frozenset({"shift"}), ("J", "G")),
+        (frozenset(), ("d",)),
+    )
+
+
+def test_trainer_requires_modifier_groups_in_sequence_for_impossible_chord():
+    session = TrainerSession(extract_practice_notes("[d~sJG]"))
+
+    # An unmodified note cannot be started together with Ctrl/Shift groups.
+    assert session.press("d", modifiers=frozenset()) == "wrong"
+    assert session.current_group == (frozenset({"ctrl"}), ("s",))
+
+    assert session.press("s", modifiers=frozenset({"ctrl"})) == "partial"
+    assert session.current_group == (frozenset({"shift"}), ("J", "G"))
+    assert session.press("J", modifiers=frozenset({"shift"})) == "partial"
+    assert session.press("G", modifiers=frozenset({"shift"})) == "partial"
+    assert session.current_group == (frozenset(), ("d",))
+    assert session.press("d", modifiers=frozenset()) == "completed"
+
+    assert session.correct == 1
+    assert session.wrong == 1
+
+
+def test_trainer_rejects_correct_key_with_wrong_modifier_state():
+    session = TrainerSession(extract_practice_notes("~s"))
+
+    assert session.press("s", modifiers=frozenset()) == "wrong"
+    assert session.press("s", modifiers=frozenset({"ctrl"})) == "completed"
+
+
+def test_plain_uppercase_note_requires_shift_modifier():
+    session = TrainerSession(extract_practice_notes("J"))
+
+    assert session.current.modifier_groups == (
+        (frozenset({"shift"}), ("J",)),
+    )
+    assert session.press("J", modifiers=frozenset()) == "wrong"
+    assert session.press("J", modifiers=frozenset({"shift"})) == "completed"
