@@ -1,4 +1,4 @@
-use astrakeys_core::{parse_song_text, NoteToken};
+use astrakeys_core::{parse_song_text, parse_timed_note_text, NoteToken, TimedNoteEvent};
 use serde::Serialize;
 
 #[derive(Serialize)]
@@ -11,6 +11,20 @@ struct NativeAppInfo {
 #[tauri::command]
 fn parse_song_text_preview(text: String) -> Vec<NoteToken> {
     parse_song_text(&text)
+}
+
+#[tauri::command]
+fn parse_timed_song_text_preview(
+    text: String,
+    default_gap_ms: Option<f64>,
+    hold_ms: Option<f64>,
+) -> Result<Option<Vec<TimedNoteEvent>>, String> {
+    parse_timed_note_text(
+        &text,
+        default_gap_ms.unwrap_or(150.0),
+        hold_ms.unwrap_or(120.0),
+    )
+    .map_err(|error| error.to_string())
 }
 
 #[tauri::command]
@@ -33,6 +47,7 @@ pub fn run() {
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
             parse_song_text_preview,
+            parse_timed_song_text_preview,
             native_app_info
         ])
         .run(tauri::generate_context!())
