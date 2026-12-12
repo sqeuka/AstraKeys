@@ -98,10 +98,7 @@ fn parse_anchor_time(captures: &Captures<'_>) -> Option<Option<f64>> {
         parsed
     };
 
-    if !milliseconds.is_finite()
-        || milliseconds < 0.0
-        || milliseconds > MAX_TIMED_EVENT_MS
-    {
+    if !milliseconds.is_finite() || milliseconds < 0.0 || milliseconds > MAX_TIMED_EVENT_MS {
         return None;
     }
 
@@ -136,10 +133,7 @@ pub fn parse_timed_note_text(
     if text.is_empty() {
         return Ok(None);
     }
-    if !default_gap_ms.is_finite()
-        || default_gap_ms <= 0.0
-        || default_gap_ms > MAX_TIMED_EVENT_MS
-    {
+    if !default_gap_ms.is_finite() || default_gap_ms <= 0.0 || default_gap_ms > MAX_TIMED_EVENT_MS {
         return Err(TimedNotesError::InvalidDefaultGap);
     }
     if !hold_ms.is_finite() || hold_ms <= 0.0 || hold_ms > MAX_TIMED_EVENT_MS {
@@ -300,9 +294,7 @@ pub fn parse_timed_note_text(
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        parse_timed_note_text, TimedNoteAction, TimedNotesError, MAX_TIMED_EVENT_MS,
-    };
+    use super::{parse_timed_note_text, TimedNoteAction, TimedNotesError, MAX_TIMED_EVENT_MS};
 
     fn compact(events: &[super::TimedNoteEvent]) -> Vec<(String, TimedNoteAction, f64, bool)> {
         events
@@ -313,11 +305,9 @@ mod tests {
 
     #[test]
     fn emits_explicit_press_and_release_once() {
-        let events = parse_timed_note_text(
-            "q {0ms press} q {300ms release}", 150.0, 120.0,
-        )
-        .unwrap()
-        .unwrap();
+        let events = parse_timed_note_text("q {0ms press} q {300ms release}", 150.0, 120.0)
+            .unwrap()
+            .unwrap();
 
         assert_eq!(
             compact(&events),
@@ -330,11 +320,9 @@ mod tests {
 
     #[test]
     fn matches_only_a_whole_chord_release() {
-        let events = parse_timed_note_text(
-            "[qwe] {0ms press} [qwe] {300ms release}", 150.0, 120.0,
-        )
-        .unwrap()
-        .unwrap();
+        let events = parse_timed_note_text("[qwe] {0ms press} [qwe] {300ms release}", 150.0, 120.0)
+            .unwrap()
+            .unwrap();
 
         assert_eq!(
             compact(&events),
@@ -347,11 +335,9 @@ mod tests {
 
     #[test]
     fn partial_release_does_not_close_the_original_chord() {
-        let events = parse_timed_note_text(
-            "[qwe] {0ms press} [qw] {300ms release}", 150.0, 120.0,
-        )
-        .unwrap()
-        .unwrap();
+        let events = parse_timed_note_text("[qwe] {0ms press} [qw] {300ms release}", 150.0, 120.0)
+            .unwrap()
+            .unwrap();
 
         assert_eq!(
             compact(&events),
@@ -396,11 +382,10 @@ mod tests {
 
     #[test]
     fn interpolates_before_between_and_after_anchors() {
-        let events = parse_timed_note_text(
-            "q w e {300ms press} r t {900ms release} u", 150.0, 120.0,
-        )
-        .unwrap()
-        .unwrap();
+        let events =
+            parse_timed_note_text("q w e {300ms press} r t {900ms release} u", 150.0, 120.0)
+                .unwrap()
+                .unwrap();
 
         let press_times: Vec<(String, f64)> = events
             .iter()
@@ -440,11 +425,9 @@ mod tests {
 
     #[test]
     fn ctrl_markers_are_consumed_by_the_next_valid_token() {
-        let events = parse_timed_note_text(
-            "~q {0ms press} [~w] {150ms press}", 150.0, 120.0,
-        )
-        .unwrap()
-        .unwrap();
+        let events = parse_timed_note_text("~q {0ms press} [~w] {150ms press}", 150.0, 120.0)
+            .unwrap()
+            .unwrap();
 
         assert!(events.iter().any(|event| {
             event.key == "q" && event.action == TimedNoteAction::Press && event.ctrl
@@ -458,9 +441,7 @@ mod tests {
     fn invalid_timed_tokens_do_not_consume_a_pending_ctrl_marker() {
         let huge = "9".repeat(400);
         let text = format!("~q {{{huge}ms press}} w {{100ms press}}");
-        let events = parse_timed_note_text(&text, 150.0, 120.0)
-            .unwrap()
-            .unwrap();
+        let events = parse_timed_note_text(&text, 150.0, 120.0).unwrap().unwrap();
 
         assert!(events.iter().any(|event| {
             event.key == "w" && event.action == TimedNoteAction::Press && event.ctrl
@@ -515,8 +496,8 @@ mod tests {
             .unwrap();
 
         assert!(events.iter().all(|event| event.key != "q"));
-        assert!(events.iter().any(|event| {
-            event.key == "w" && event.action == TimedNoteAction::Press
-        }));
+        assert!(events
+            .iter()
+            .any(|event| { event.key == "w" && event.action == TimedNoteAction::Press }));
     }
 }
