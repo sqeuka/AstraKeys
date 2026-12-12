@@ -201,6 +201,12 @@ def _smoke_test(executable: Path, flavor: str, build_dir: Path) -> dict:
     screenshot_dir = build_dir / "gui-screenshots"
     report_file.unlink(missing_ok=True)
     shutil.rmtree(screenshot_dir, ignore_errors=True)
+    test_environment = os.environ.copy()
+    if platform.system() == "Linux":
+        # The packaged Qt xcb plugin can depend on host libraries that are
+        # not included in the one-file bundle. The offscreen Qt plugin still
+        # exercises real widgets and renders screenshots without XCB.
+        test_environment["QT_QPA_PLATFORM"] = "offscreen"
     result = subprocess.run(
         [
             str(executable),
@@ -211,6 +217,7 @@ def _smoke_test(executable: Path, flavor: str, build_dir: Path) -> dict:
             str(screenshot_dir),
         ],
         cwd=ROOT,
+        env=test_environment,
         timeout=300,
         check=False,
     )

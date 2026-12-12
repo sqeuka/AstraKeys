@@ -561,6 +561,8 @@ def build_qss(t):
         border-radius: 15px;
         text-align: left;
         padding: 0;
+        min-width: 270px;
+        min-height: 126px;
     }}
     QPushButton[role="home_card"]:hover {{
         background: {t['panel_alt']};

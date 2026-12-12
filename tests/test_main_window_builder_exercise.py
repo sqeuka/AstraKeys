@@ -155,10 +155,12 @@ def test_build_main_window_constructs_all_sections_and_major_controls():
         for button in host.navigation_buttons.values()
     )
     assert host.calls[-2:] == ["configure_edition", ("section", "autoplayer")]
-    assert host.home_cards["autoplayer"].minimumHeight() >= 120
-    assert host.home_cards["trainer"].minimumHeight() >= 120
-    assert host.home_cards["editor"].minimumHeight() >= 120
-    assert host.home_cards["converter"].minimumHeight() >= 120
+    for section, card in host.home_cards.items():
+        assert card.minimumHeight() >= 126, section
+        heading = card.findChild(QtWidgets.QLabel, "home_card_title")
+        description = card.findChild(QtWidgets.QLabel, "home_card_description")
+        assert heading is not None and heading.text(), section
+        assert description is not None and description.text(), section
 
 
 def test_navigation_buttons_switch_the_main_stack_and_selected_state():

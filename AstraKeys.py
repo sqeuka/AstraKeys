@@ -3288,6 +3288,7 @@ def _run_packaged_self_test(
             "main_window_constructed": False,
             "main_window_visible": False,
             "home_menu_visible": False,
+            "home_cards_rendered": False,
             "workspace_sections_opened": False,
             "menu_return_verified": False,
             "theme_cycle_applies": False,
@@ -3349,6 +3350,26 @@ def _run_packaged_self_test(
             )
             if not gui_checks["home_menu_visible"]:
                 raise RuntimeError("The application did not open on the AstraKeys home menu")
+
+            gui_stage = "verify home card rendering"
+            for section, card in gui.home_cards.items():
+                heading = card.findChild(QtWidgets.QLabel, "home_card_title")
+                description = card.findChild(
+                    QtWidgets.QLabel, "home_card_description"
+                )
+                if (
+                    card.width() < 270
+                    or card.height() < 126
+                    or heading is None
+                    or description is None
+                    or not heading.text().strip()
+                    or not description.text().strip()
+                ):
+                    raise RuntimeError(
+                        f"The {section} home card is clipped or has missing text "
+                        f"(size={card.width()}x{card.height()})"
+                    )
+            gui_checks["home_cards_rendered"] = True
             capture_gui_state("home")
 
             section_indexes = {

@@ -47,6 +47,9 @@ def test_builtin_palettes_have_a_complete_stylesheet_contract():
         assert 'QPushButton[role="nav_active"]' in stylesheet
         assert "QWidget#playlist_panel" in stylesheet
         assert "QWidget#player_panel" in stylesheet
+        assert 'QPushButton[role="home_card"]' in stylesheet
+        assert "min-height: 126px;" in stylesheet
+        assert "min-width: 270px;" in stylesheet
         assert theme["accent"] in stylesheet
 
 
