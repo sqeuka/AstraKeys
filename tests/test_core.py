@@ -224,6 +224,18 @@ def test_audio_synthesizer_marks_finished_release_voices():
     assert removed == [60]
 
 
+def test_core_package_exports_are_lazy_and_legacy_names_remain_available():
+    import subprocess
+    import sys
+    script = (
+        "import sys; import astrakeys_core; "
+        "assert 'astrakeys_core.converter' not in sys.modules; "
+        "from astrakeys_core import sanitize_note_text, convert_notes; "
+        "assert callable(sanitize_note_text) and callable(convert_notes)"
+    )
+    subprocess.run([sys.executable, "-c", script], check=True)
+
+
 def test_application_module_imports_without_starting_gui():
     import AstraKeys
 
