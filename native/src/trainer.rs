@@ -1,0 +1,815 @@
+//! Pure practice-mode extraction and scoring for the native trainer.
+
+use std::collections::HashSet;
+
+use crate::notation::{
+    get_keyboard_parts, is_valid_key, parse_timed_note_text, TimedAction,
+    TRANSPOSE_END, TRANSPOSE_START, TIMED_MARKER,
+};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub struct ModifierMask(u8);
+
+impl ModifierMask {
+    pub const CTRL: Self = Self(1);
+    pub const SHIFT: Self = Self(2);
+    pub const ALT: Self = Self(4);
+
+    pub fn contains(self, modifier: Self) -> bool {
+        self.0 & modifier.0 == modifier.0
+    }
+
+    pub fn is_empty(self) -> bool {
+        self.0 == 0
+    }
+
+    pub fn with(self, modifier: Self) -> Self {
+        Self(self.0 | modifier.0)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModifierGroup {
+    pub modifiers: ModifierMask,
+    pub keys: Vec<char>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct PracticeNote {
+    pub keys: Vec<char>,
+    pub time_seconds: Option<f64>,
+    pub key_modifiers: Vec<ModifierMask>,
+}
+
+impl PracticeNote {
+    pub fn modifier_groups(&self) -> Vec<ModifierGroup> {
+        let mut groups: Vec<ModifierGroup> = Vec::new();
+        for (index, key) in self.keys.iter().copied().enumerate() {
+            let modifiers = self
+                .key_modifiers
+                .get(index)
+                .copied()
+                .unwrap_or_else(|| inferred_modifiers(key));
+            if let Some(last) = groups.last_mut() {
+                if last.modifiers == modifiers {
+                    last.keys.push(key);
+                    continue;
+                }
+            }
+            groups.push(ModifierGroup {
+                modifiers,
+                keys: vec![key],
+            });
+        }
+        groups
+    }
+
+    pub fn label(&self) -> String {
+        let groups = self.modifier_groups();
+        if groups.iter().all(|group| group.modifiers.is_empty()) {
+            return self.keys.iter().collect();
+        }
+
+        groups
+            .iter()
+            .map(|group| {
+                let mut prefixes = Vec::new();
+                if group.modifiers.contains(ModifierMask::CTRL) {
+                    prefixes.push("Ctrl");
+                }
+                if group.modifiers.contains(ModifierMask::SHIFT) {
+                    prefixes.push("Shift");
+                }
+                if group.modifiers.contains(ModifierMask::ALT) {
+                    prefixes.push("Alt");
+                }
+                let keys: String = group.keys.iter().collect();
+                if prefixes.is_empty() {
+                    keys
+                } else {
+                    format!("{}+{}", prefixes.join("+"), keys)
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("  →  ")
+    }
+}
+
+fn inferred_modifiers(key: char) -> ModifierMask {
+    let (_, shifted) = get_keyboard_parts(key);
+    if shifted {
+        ModifierMask::SHIFT
+    } else {
+        ModifierMask::default()
+    }
+}
+
+fn practice_note_from_token(
+    token: &str,
+    time_seconds: Option<f64>,
+    ctrl_all: bool,
+) -> Option<PracticeNote> {
+    let mut entries: Vec<(char, ModifierMask)> = Vec::new();
+    let mut seen = HashSet::new();
+    let mut ctrl_pending = false;
+
+    for character in token.chars() {
+        if character == '[' || character == ']' {
+            continue;
+        }
+        if character == '~' && !ctrl_all {
+            ctrl_pending = true;
+            continue;
+        }
+        if !is_valid_key(character) || !seen.insert(character) {
+            continue;
+        }
+
+        let mut modifiers = ModifierMask::default();
+        if ctrl_all || ctrl_pending {
+            modifiers = modifiers.with(ModifierMask::CTRL);
+        }
+        if inferred_modifiers(character).contains(ModifierMask::SHIFT) {
+            modifiers = modifiers.with(ModifierMask::SHIFT);
+        }
+        entries.push((character, modifiers));
+        if !ctrl_all {
+            ctrl_pending = false;
+        }
+    }
+
+    // Modified keys are processed first; sort_by_key is stable, so source
+    // order is retained inside each class.
+    entries.sort_by_key(|(_, modifiers)| modifiers.is_empty());
+    if entries.is_empty() {
+        return None;
+    }
+
+    Some(PracticeNote {
+        keys: entries.iter().map(|(key, _)| *key).collect(),
+        time_seconds,
+        key_modifiers: entries.iter().map(|(_, modifiers)| *modifiers).collect(),
+    })
+}
+
+/// Extract notes and modifier requirements from ordinary or timed song text.
+pub fn extract_practice_notes(
+    song: &str,
+    start: i64,
+    count: Option<i64>,
+) -> Vec<PracticeNote> {
+    let source = song.strip_prefix(TIMED_MARKER).unwrap_or(song);
+    let mut notes = Vec::new();
+
+    if song.starts_with(TIMED_MARKER) {
+        if let Ok(Some(events)) = parse_timed_note_text(source, 150.0, 120.0) {
+            for event in events {
+                if event.action != TimedAction::Press {
+                    continue;
+                }
+                if let Some(note) = practice_note_from_token(
+                    &event.key,
+                    Some(event.time_seconds),
+                    event.ctrl,
+                ) {
+                    notes.push(note);
+                }
+            }
+        }
+    } else {
+        let chars: Vec<char> = source.chars().collect();
+        let mut index = 0;
+        let mut ctrl_pending = false;
+
+        while index < chars.len() {
+            let current = chars[index];
+            if current.is_whitespace() {
+                index += 1;
+                continue;
+            }
+            if current == '~' {
+                ctrl_pending = true;
+                index += 1;
+                continue;
+            }
+            if current == TRANSPOSE_START {
+                if let Some(end_offset) = chars[index + 1..]
+                    .iter()
+                    .position(|value| *value == TRANSPOSE_END)
+                {
+                    index += end_offset + 2;
+                } else {
+                    index += 1;
+                }
+                continue;
+            }
+
+            let note = if current == '[' {
+                let close = chars[index + 1..]
+                    .iter()
+                    .position(|value| *value == ']');
+                if let Some(end_offset) = close {
+                    let end = index + 1 + end_offset;
+                    let token: String = chars[index + 1..end].iter().collect();
+                    let note = practice_note_from_token(&token, None, ctrl_pending);
+                    ctrl_pending = false;
+                    index = end + 1;
+                    note
+                } else {
+                    index += 1;
+                    None
+                }
+            } else {
+                let note = practice_note_from_token(
+                    &current.to_string(),
+                    None,
+                    ctrl_pending,
+                );
+                ctrl_pending = false;
+                index += 1;
+                note
+            };
+
+            if let Some(note) = note {
+                notes.push(note);
+            }
+        }
+    }
+
+    let offset = usize::try_from(start.max(0)).unwrap_or(usize::MAX);
+    if offset >= notes.len() {
+        return Vec::new();
+    }
+    let remaining = &notes[offset..];
+    if let Some(count) = count {
+        let limit = usize::try_from(count.max(0)).unwrap_or(usize::MAX);
+        remaining.iter().take(limit).cloned().collect()
+    } else {
+        remaining.to_vec()
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PracticeResult {
+    Ignored,
+    Duplicate,
+    Wrong,
+    Partial,
+    Correct,
+    Completed,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TrainerInputModifiers {
+    InferFromKey,
+    Explicit(ModifierMask),
+}
+
+#[derive(Debug, Clone)]
+pub struct TrainerSession {
+    notes: Vec<PracticeNote>,
+    timing_tolerance_ms: f64,
+    index: usize,
+    correct: usize,
+    wrong: usize,
+    pending: HashSet<char>,
+    group_index: usize,
+    pending_started_at: Option<f64>,
+    first_actual_time: Option<f64>,
+    first_expected_time: Option<f64>,
+    timing_errors_ms: Vec<f64>,
+    timing_scores: Vec<i32>,
+    last_timing_error_ms: Option<f64>,
+    last_result: PracticeResult,
+}
+
+impl TrainerSession {
+    pub fn new(notes: Vec<PracticeNote>, timing_tolerance_ms: f64) -> Self {
+        let mut session = Self {
+            notes,
+            timing_tolerance_ms: timing_tolerance_ms.max(1.0),
+            index: 0,
+            correct: 0,
+            wrong: 0,
+            pending: HashSet::new(),
+            group_index: 0,
+            pending_started_at: None,
+            first_actual_time: None,
+            first_expected_time: None,
+            timing_errors_ms: Vec::new(),
+            timing_scores: Vec::new(),
+            last_timing_error_ms: None,
+            last_result: PracticeResult::Ignored,
+        };
+        session.restart();
+        session
+    }
+
+    pub fn restart(&mut self) {
+        self.index = 0;
+        self.correct = 0;
+        self.wrong = 0;
+        self.pending.clear();
+        self.group_index = 0;
+        self.pending_started_at = None;
+        self.first_actual_time = None;
+        self.first_expected_time = None;
+        self.timing_errors_ms.clear();
+        self.timing_scores.clear();
+        self.last_timing_error_ms = None;
+        self.last_result = PracticeResult::Ignored;
+    }
+
+    pub fn current(&self) -> Option<&PracticeNote> {
+        self.notes.get(self.index)
+    }
+
+    pub fn upcoming(&self) -> &[PracticeNote] {
+        let end = (self.index + 6).min(self.notes.len());
+        &self.notes[self.index..end]
+    }
+
+    pub fn pending_keys(&self) -> Vec<char> {
+        self.current_group()
+            .keys
+            .into_iter()
+            .filter(|key| self.pending.contains(key))
+            .collect()
+    }
+
+    pub fn current_group_index(&self) -> usize {
+        self.group_index
+    }
+
+    pub fn current_group(&self) -> ModifierGroup {
+        self.current()
+            .and_then(|note| note.modifier_groups().get(self.group_index).cloned())
+            .unwrap_or_default()
+    }
+
+    pub fn completed(&self) -> bool {
+        self.index >= self.notes.len()
+    }
+
+    pub fn progress(&self) -> i32 {
+        if self.notes.is_empty() {
+            return 0;
+        }
+        round_ties_even(self.index as f64 * 100.0 / self.notes.len() as f64)
+    }
+
+    pub fn accuracy(&self) -> Option<i32> {
+        let attempts = self.correct + self.wrong;
+        if attempts == 0 {
+            None
+        } else {
+            Some(round_ties_even(self.correct as f64 * 100.0 / attempts as f64))
+        }
+    }
+
+    pub fn timing_accuracy(&self) -> Option<i32> {
+        if self.timing_scores.is_empty() {
+            None
+        } else {
+            let average = self.timing_scores.iter().sum::<i32>() as f64
+                / self.timing_scores.len() as f64;
+            Some(round_ties_even(average))
+        }
+    }
+
+    pub fn timing_scored(&self) -> usize {
+        self.timing_scores.len()
+    }
+
+    pub fn timing_errors_ms(&self) -> &[f64] {
+        &self.timing_errors_ms
+    }
+
+    pub fn last_timing_error_ms(&self) -> Option<f64> {
+        self.last_timing_error_ms
+    }
+
+    pub fn correct(&self) -> usize {
+        self.correct
+    }
+
+    pub fn wrong(&self) -> usize {
+        self.wrong
+    }
+
+    pub fn index(&self) -> usize {
+        self.index
+    }
+
+    pub fn last_result(&self) -> PracticeResult {
+        self.last_result
+    }
+
+    /// Register a key-down. A missing modifier mask infers Shift from the key.
+    pub fn press(
+        &mut self,
+        key: char,
+        timestamp: f64,
+        modifiers: TrainerInputModifiers,
+    ) -> PracticeResult {
+        if self.completed() {
+            self.last_result = PracticeResult::Completed;
+            return self.last_result;
+        }
+        if !timestamp.is_finite() || timestamp < 0.0 {
+            return PracticeResult::Ignored;
+        }
+
+        let group = self.current_group();
+        let actual_modifiers = match modifiers {
+            TrainerInputModifiers::InferFromKey => inferred_modifiers(key),
+            TrainerInputModifiers::Explicit(mask) => mask,
+        };
+
+        if self.pending.contains(&key) {
+            self.last_result = PracticeResult::Duplicate;
+            return self.last_result;
+        }
+        if !group.keys.contains(&key) || actual_modifiers != group.modifiers {
+            self.wrong += 1;
+            self.pending.clear();
+            self.pending_started_at = None;
+            self.last_result = PracticeResult::Wrong;
+            return self.last_result;
+        }
+
+        if self.pending.is_empty() {
+            self.pending_started_at = Some(timestamp);
+        }
+        self.pending.insert(key);
+
+        if group.keys.iter().all(|expected| self.pending.contains(expected)) {
+            let group_count = self
+                .current()
+                .map(|note| note.modifier_groups().len())
+                .unwrap_or(0);
+            if self.group_index + 1 < group_count {
+                self.group_index += 1;
+                self.pending.clear();
+                self.pending_started_at = None;
+                self.last_result = PracticeResult::Partial;
+                return self.last_result;
+            }
+
+            let note = self.notes[self.index].clone();
+            let actual_onset = self.pending_started_at.unwrap_or(timestamp);
+            if let Some(expected_time) = note.time_seconds {
+                if self.first_actual_time.is_none() {
+                    self.first_actual_time = Some(actual_onset);
+                    self.first_expected_time = Some(expected_time);
+                } else if let (Some(first_actual), Some(first_expected)) =
+                    (self.first_actual_time, self.first_expected_time)
+                {
+                    let expected_offset = expected_time - first_expected;
+                    let actual_offset = actual_onset - first_actual;
+                    let error_ms = (actual_offset - expected_offset) * 1000.0;
+                    let score = (100.0
+                        * (1.0 - error_ms.abs() / self.timing_tolerance_ms))
+                        .max(0.0);
+                    self.timing_errors_ms.push(error_ms);
+                    self.timing_scores.push(round_ties_even(score));
+                    self.last_timing_error_ms = Some(error_ms);
+                }
+            }
+
+            self.correct += 1;
+            self.index += 1;
+            self.pending.clear();
+            self.group_index = 0;
+            self.pending_started_at = None;
+            self.last_result = if self.completed() {
+                PracticeResult::Completed
+            } else {
+                PracticeResult::Correct
+            };
+            return self.last_result;
+        }
+
+        self.last_result = PracticeResult::Partial;
+        self.last_result
+    }
+}
+
+fn round_ties_even(value: f64) -> i32 {
+    if !value.is_finite() {
+        return 0;
+    }
+    let lower = value.floor();
+    let fraction = value - lower;
+    let rounded = if fraction < 0.5 {
+        lower
+    } else if fraction > 0.5 {
+        lower + 1.0
+    } else if (lower as i64) % 2 == 0 {
+        lower
+    } else {
+        lower + 1.0
+    };
+    rounded as i32
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn extracts_single_notes_and_chords() {
+        let notes = extract_practice_notes("q [we] r", 0, None);
+        assert_eq!(
+            notes.iter().map(|note| note.keys.clone()).collect::<Vec<_>>(),
+            vec![vec!['q'], vec!['w', 'e'], vec!['r']]
+        );
+    }
+
+    #[test]
+    fn timed_extraction_keeps_press_events_and_onsets_only() {
+        let song = format!(
+            "{TIMED_MARKER}q {{0ms press}} q {{120ms release}} [we] {{150ms press}} [we] {{300ms release}} r {{350ms press}}"
+        );
+        let notes = extract_practice_notes(&song, 0, None);
+        assert_eq!(
+            notes.iter().map(|note| note.keys.clone()).collect::<Vec<_>>(),
+            vec![vec!['q'], vec!['w', 'e'], vec!['r']]
+        );
+        assert_eq!(
+            notes.iter().map(|note| note.time_seconds).collect::<Vec<_>>(),
+            vec![Some(0.0), Some(0.15), Some(0.35)]
+        );
+    }
+
+    #[test]
+    fn selected_fragments_are_sliced_after_extraction() {
+        let notes = extract_practice_notes("q w e r t", 2, Some(2));
+        assert_eq!(
+            notes.iter().map(|note| note.label()).collect::<Vec<_>>(),
+            vec!["e", "r"]
+        );
+    }
+
+    #[test]
+    fn plain_characters_are_separate_notes_unless_bracketed() {
+        assert_eq!(extract_practice_notes("qwe", 0, None).len(), 3);
+        assert_eq!(extract_practice_notes("[qwe]", 0, None).len(), 1);
+    }
+
+    #[test]
+    fn session_scores_single_notes_chords_and_wrong_attempts() {
+        let mut session = TrainerSession::new(
+            extract_practice_notes("q [we] r", 0, None),
+            160.0,
+        );
+        assert_eq!(session.accuracy(), None);
+        assert_eq!(
+            session.press('q', 1.0, TrainerInputModifiers::InferFromKey),
+            PracticeResult::Correct
+        );
+        assert_eq!(
+            session.press('w', 2.0, TrainerInputModifiers::InferFromKey),
+            PracticeResult::Partial
+        );
+        assert_eq!(
+            session.press('e', 2.1, TrainerInputModifiers::InferFromKey),
+            PracticeResult::Correct
+        );
+        assert_eq!(
+            session.press('x', 3.0, TrainerInputModifiers::InferFromKey),
+            PracticeResult::Wrong
+        );
+        assert_eq!(
+            session.press('r', 4.0, TrainerInputModifiers::InferFromKey),
+            PracticeResult::Completed
+        );
+        assert!(session.completed());
+        assert_eq!(session.correct(), 3);
+        assert_eq!(session.wrong(), 1);
+        assert_eq!(session.progress(), 100);
+        assert_eq!(session.accuracy(), Some(75));
+    }
+
+    #[test]
+    fn duplicate_chord_keys_are_not_scored_and_restart_resets_state() {
+        let mut session =
+            TrainerSession::new(extract_practice_notes("[we]", 0, None), 160.0);
+        assert_eq!(
+            session.press('w', 1.0, TrainerInputModifiers::InferFromKey),
+            PracticeResult::Partial
+        );
+        assert_eq!(
+            session.press('w', 1.1, TrainerInputModifiers::InferFromKey),
+            PracticeResult::Duplicate
+        );
+        assert_eq!(
+            session.press('e', 1.2, TrainerInputModifiers::InferFromKey),
+            PracticeResult::Completed
+        );
+        session.restart();
+        assert_eq!(session.index(), 0);
+        assert_eq!(session.correct(), 0);
+        assert_eq!(session.wrong(), 0);
+        assert_eq!(
+            session.press('x', 2.0, TrainerInputModifiers::InferFromKey),
+            PracticeResult::Wrong
+        );
+        assert_eq!(
+            session.press('w', 2.1, TrainerInputModifiers::InferFromKey),
+            PracticeResult::Partial
+        );
+        assert_eq!(
+            session.press('e', 2.2, TrainerInputModifiers::InferFromKey),
+            PracticeResult::Completed
+        );
+    }
+
+    #[test]
+    fn empty_session_is_completed_and_has_zero_progress() {
+        let mut session = TrainerSession::new(Vec::new(), 160.0);
+        assert!(session.completed());
+        assert_eq!(session.progress(), 0);
+        assert_eq!(session.accuracy(), None);
+        assert_eq!(
+            session.press('q', 1.0, TrainerInputModifiers::InferFromKey),
+            PracticeResult::Completed
+        );
+    }
+
+    #[test]
+    fn timed_training_scores_relative_rhythm() {
+        let song = format!(
+            "{TIMED_MARKER}q {{0ms press}} q {{100ms release}} w {{500ms press}} w {{600ms release}}"
+        );
+        let mut session =
+            TrainerSession::new(extract_practice_notes(&song, 0, None), 100.0);
+        assert_eq!(
+            session.press('q', 10.0, TrainerInputModifiers::InferFromKey),
+            PracticeResult::Correct
+        );
+        assert_eq!(
+            session.press('w', 10.5, TrainerInputModifiers::InferFromKey),
+            PracticeResult::Completed
+        );
+        assert_eq!(session.timing_errors_ms(), &[0.0]);
+        assert_eq!(session.timing_scored(), 1);
+        assert_eq!(session.timing_accuracy(), Some(100));
+    }
+
+    #[test]
+    fn late_or_early_notes_reduce_relative_rhythm_score() {
+        let song = format!(
+            "{TIMED_MARKER}q {{0ms press}} q {{100ms release}} w {{500ms press}} w {{600ms release}}"
+        );
+        let mut session =
+            TrainerSession::new(extract_practice_notes(&song, 0, None), 100.0);
+        session.press('q', 10.0, TrainerInputModifiers::InferFromKey);
+        session.press('w', 10.2, TrainerInputModifiers::InferFromKey);
+        assert!((session.last_timing_error_ms().unwrap() + 300.0).abs() < 0.001);
+        assert_eq!(session.timing_scored(), 1);
+        assert_eq!(session.timing_accuracy(), Some(0));
+    }
+
+    #[test]
+    fn chord_timing_uses_first_key_as_the_actual_onset() {
+        let song = format!(
+            "{TIMED_MARKER}[we] {{0ms press}} [we] {{250ms release}} q {{500ms press}} q {{600ms release}}"
+        );
+        let mut session =
+            TrainerSession::new(extract_practice_notes(&song, 0, None), 100.0);
+        assert_eq!(
+            session.press('w', 20.0, TrainerInputModifiers::InferFromKey),
+            PracticeResult::Partial
+        );
+        assert_eq!(
+            session.press('e', 20.03, TrainerInputModifiers::InferFromKey),
+            PracticeResult::Correct
+        );
+        assert_eq!(
+            session.press('q', 20.5, TrainerInputModifiers::InferFromKey),
+            PracticeResult::Completed
+        );
+        assert_eq!(session.timing_scored(), 1);
+        assert_eq!(session.timing_accuracy(), Some(100));
+    }
+
+    #[test]
+    fn plain_text_practice_does_not_claim_rhythm_scoring() {
+        let mut session =
+            TrainerSession::new(extract_practice_notes("q w e", 0, None), 160.0);
+        session.press('q', 1.0, TrainerInputModifiers::InferFromKey);
+        session.press('w', 10.0, TrainerInputModifiers::InferFromKey);
+        assert_eq!(session.timing_accuracy(), None);
+    }
+
+    #[test]
+    fn impossible_modifier_chord_is_split_into_sequential_groups() {
+        let note = extract_practice_notes("[d~sJG]", 0, None).remove(0);
+        assert_eq!(note.keys, vec!['s', 'J', 'G', 'd']);
+        assert_eq!(
+            note.modifier_groups(),
+            vec![
+                ModifierGroup {
+                    modifiers: ModifierMask::CTRL,
+                    keys: vec!['s'],
+                },
+                ModifierGroup {
+                    modifiers: ModifierMask::SHIFT,
+                    keys: vec!['J', 'G'],
+                },
+                ModifierGroup {
+                    modifiers: ModifierMask::default(),
+                    keys: vec!['d'],
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn trainer_requires_modifier_groups_in_sequence() {
+        let mut session =
+            TrainerSession::new(extract_practice_notes("[d~sJG]", 0, None), 160.0);
+
+        assert_eq!(
+            session.press('d', 1.0, TrainerInputModifiers::Explicit(ModifierMask::default())),
+            PracticeResult::Wrong
+        );
+        assert_eq!(
+            session.current_group().modifiers,
+            ModifierMask::CTRL
+        );
+
+        assert_eq!(
+            session.press('s', 2.0, TrainerInputModifiers::Explicit(ModifierMask::CTRL)),
+            PracticeResult::Partial
+        );
+        assert_eq!(
+            session.current_group().modifiers,
+            ModifierMask::SHIFT
+        );
+        assert_eq!(
+            session.press('J', 3.0, TrainerInputModifiers::Explicit(ModifierMask::SHIFT)),
+            PracticeResult::Partial
+        );
+        assert_eq!(
+            session.press('G', 3.1, TrainerInputModifiers::Explicit(ModifierMask::SHIFT)),
+            PracticeResult::Partial
+        );
+        assert_eq!(
+            session.current_group().modifiers,
+            ModifierMask::default()
+        );
+        assert_eq!(
+            session.press('d', 4.0, TrainerInputModifiers::Explicit(ModifierMask::default())),
+            PracticeResult::Completed
+        );
+        assert_eq!(session.correct(), 1);
+        assert_eq!(session.wrong(), 1);
+    }
+
+    #[test]
+    fn trainer_rejects_correct_key_with_wrong_modifier_state() {
+        let mut session = TrainerSession::new(extract_practice_notes("~s", 0, None), 160.0);
+        assert_eq!(
+            session.press('s', 1.0, TrainerInputModifiers::Explicit(ModifierMask::default())),
+            PracticeResult::Wrong
+        );
+        assert_eq!(
+            session.press('s', 2.0, TrainerInputModifiers::Explicit(ModifierMask::CTRL)),
+            PracticeResult::Completed
+        );
+    }
+
+    #[test]
+    fn uppercase_note_requires_shift_modifier() {
+        let mut session = TrainerSession::new(extract_practice_notes("J", 0, None), 160.0);
+        assert_eq!(
+            session.current_group().modifiers,
+            ModifierMask::SHIFT
+        );
+        assert_eq!(
+            session.press('J', 1.0, TrainerInputModifiers::Explicit(ModifierMask::default())),
+            PracticeResult::Wrong
+        );
+        assert_eq!(
+            session.press('J', 2.0, TrainerInputModifiers::Explicit(ModifierMask::SHIFT)),
+            PracticeResult::Completed
+        );
+    }
+
+    #[test]
+    fn invalid_timestamps_are_ignored_and_pending_keys_are_exposed() {
+        let mut session = TrainerSession::new(extract_practice_notes("[we]", 0, None), 160.0);
+        assert_eq!(
+            session.press('w', f64::NAN, TrainerInputModifiers::InferFromKey),
+            PracticeResult::Ignored
+        );
+        assert_eq!(
+            session.press('w', 1.0, TrainerInputModifiers::InferFromKey),
+            PracticeResult::Partial
+        );
+        assert_eq!(session.pending_keys(), vec!['w']);
+        assert_eq!(session.upcoming().len(), 1);
+    }
+}
