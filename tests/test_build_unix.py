@@ -72,7 +72,14 @@ def test_macos_command_uses_app_bundle_without_windows_options(tmp_path):
     assert "--noinclude-data-files=*.dll" in command
     assert not any("macos-app-mode" in option for option in command)
     assert not any("windows-" in option for option in command)
-    assert "--include-package=astrakeys_app" in command
+    assert "--include-package=astrakeys_app" not in command
+    assert "--include-package=astrakeys_core" not in command
+    assert "--include-package=astrakeys_platform" not in command
+    assert "--include-package=astrakeys_ui" not in command
+    assert "--include-package=mido" not in command
+    assert "--include-package=pynput" in command
+    assert "--include-module=mido.backends.rtmidi" in command
+    assert "--noinclude-data-files=*.debug.pak" in command
 
 
 def test_linux_command_creates_desktop_entry_without_windows_options(tmp_path):
@@ -85,7 +92,7 @@ def test_linux_command_creates_desktop_entry_without_windows_options(tmp_path):
     assert "--noinclude-dlls=*.dll" in command
     assert "--noinclude-data-files=*.dll" in command
     assert not any("windows-" in option or "macos-" in option for option in command)
-    assert "--include-package=astrakeys_platform" in command
+    assert "--include-package=astrakeys_platform" not in command
 
 
 def test_lite_command_excludes_webengine_and_full_command_keeps_catalog(tmp_path, monkeypatch):
