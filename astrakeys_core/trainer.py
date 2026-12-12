@@ -7,10 +7,10 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 
 from .notes import (
+    SHIFT_SYMBOL_MAP,
     TIMED_MARKER,
     TRANSPOSE_END,
     TRANSPOSE_START,
-    SHIFT_SYMBOL_MAP,
     is_valid_key,
     parse_timed_note_text,
 )

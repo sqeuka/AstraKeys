@@ -339,7 +339,6 @@ class SongPlaybackService:
                             host._pedal_generation != pedal_generation
                             and host._pedal_released_at is not None
                         ):
-                            pedal_cycle_generation = host._pedal_pressed_generation
                             pedal_was_down = True
 
                 if host._force_release_all:
