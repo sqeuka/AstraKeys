@@ -4,3 +4,4 @@
 //! the existing Python implementation's regression cases before UI migration.
 
 pub mod notation;
+pub mod playback;

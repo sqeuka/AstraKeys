@@ -1,0 +1,325 @@
+//! Timing and transport policy shared by native playback frontends.
+
+use crate::notation::{TimedAction, TimedEvent};
+
+pub const NO_PEDAL_TAP_SECONDS: f64 = 0.035;
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ScheduledPlaybackEvent {
+    pub deadline_seconds: f64,
+    pub key: String,
+    pub action: TimedAction,
+    pub ctrl: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PlaybackScheduleError {
+    InvalidSpeed,
+    InvalidLimit,
+    InvalidEventTime,
+    EmptyEventKey,
+}
+
+/// Build a stable speed-adjusted schedule from parsed timed events.
+///
+/// Events before start_index are skipped. The first retained event becomes
+/// the new zero-time origin. A positive limit is measured after speed scaling.
+pub fn build_timed_playback_schedule(
+    events: &[TimedEvent],
+    speed: f64,
+    start_index: i64,
+    limit_seconds: f64,
+) -> Result<Vec<ScheduledPlaybackEvent>, PlaybackScheduleError> {
+    if !speed.is_finite() || speed <= 0.0 {
+        return Err(PlaybackScheduleError::InvalidSpeed);
+    }
+    let playback_speed = speed.max(0.1);
+
+    if !limit_seconds.is_finite() || limit_seconds < 0.0 {
+        return Err(PlaybackScheduleError::InvalidLimit);
+    }
+
+    let first_index = usize::try_from(start_index.max(0)).unwrap_or(usize::MAX);
+    if first_index >= events.len() {
+        return Ok(Vec::new());
+    }
+
+    let mut prepared: Vec<(f64, usize, &TimedEvent)> = Vec::new();
+    for (order, event) in events[first_index..].iter().enumerate() {
+        if !event.time_seconds.is_finite() || event.time_seconds < 0.0 {
+            return Err(PlaybackScheduleError::InvalidEventTime);
+        }
+        if event.key.trim().is_empty() {
+            return Err(PlaybackScheduleError::EmptyEventKey);
+        }
+        if limit_seconds > 0.0
+            && event.time_seconds / playback_speed > limit_seconds
+        {
+            continue;
+        }
+        prepared.push((event.time_seconds, order, event));
+    }
+
+    // Break equal-time ties by source order to preserve simultaneous events.
+    prepared.sort_by(|left, right| {
+        left.0
+            .partial_cmp(&right.0)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| left.1.cmp(&right.1))
+    });
+
+    let Some((origin, _, _)) = prepared.first().copied() else {
+        return Ok(Vec::new());
+    };
+
+    Ok(prepared
+        .into_iter()
+        .map(|(event_time, _, event)| ScheduledPlaybackEvent {
+            deadline_seconds: (event_time - origin) / playback_speed,
+            key: event.key.clone(),
+            action: event.action,
+            ctrl: event.ctrl,
+        })
+        .collect())
+}
+
+/// Normalize legacy BPM values: non-positive values use the default and the
+/// upper bound remains 1000 BPM.
+pub fn normalize_bpm(value: i32, default: i32) -> i32 {
+    if value <= 0 {
+        default
+    } else {
+        value.min(1000)
+    }
+}
+
+/// Return note interval and the short key-down pulse for no-pedal playback.
+pub fn no_pedal_timing(bpm: i32, speed: f64) -> (f64, f64) {
+    let normalized_bpm = normalize_bpm(bpm, 120);
+    let mut playback_speed = speed;
+    if !playback_speed.is_finite() || playback_speed <= 0.0 {
+        playback_speed = 1.0;
+    }
+    playback_speed = playback_speed.max(0.1);
+
+    let interval = 60.0 / f64::from(normalized_bpm) / playback_speed;
+    (interval, NO_PEDAL_TAP_SECONDS.min(interval))
+}
+
+/// Whether a timed event must wait for pause/freeze or the sustain pedal.
+pub fn should_wait_for_timed_event(
+    action: TimedAction,
+    auto_play_no_pedal: bool,
+    pedal_down: bool,
+    playback_paused: bool,
+    frozen: bool,
+) -> bool {
+    if playback_paused || frozen {
+        return true;
+    }
+    if auto_play_no_pedal {
+        return false;
+    }
+
+    match action {
+        TimedAction::Press => !pedal_down,
+        TimedAction::Release => pedal_down,
+    }
+}
+
+/// Tempo controls belong to no-pedal playback, not pedal playback.
+pub fn should_show_bpm_controls(play_with_pedal: bool) -> bool {
+    !play_with_pedal
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn event(time_seconds: f64, key: &str, action: TimedAction) -> TimedEvent {
+        TimedEvent {
+            time_seconds,
+            key: key.to_owned(),
+            action,
+            ctrl: false,
+        }
+    }
+
+    #[test]
+    fn shared_timeline_rebases_selected_event_and_scales_speed() {
+        let events = vec![
+            event(0.0, "q", TimedAction::Press),
+            event(0.5, "q", TimedAction::Release),
+            event(1.0, "w", TimedAction::Press),
+        ];
+
+        let schedule =
+            build_timed_playback_schedule(&events, 2.0, 1, 0.0).unwrap();
+
+        assert_eq!(
+            schedule
+                .iter()
+                .map(|item| (item.key.as_str(), item.action))
+                .collect::<Vec<_>>(),
+            vec![
+                ("q", TimedAction::Release),
+                ("w", TimedAction::Press),
+            ]
+        );
+        assert_eq!(
+            schedule
+                .iter()
+                .map(|item| item.deadline_seconds)
+                .collect::<Vec<_>>(),
+            vec![0.0, 0.25]
+        );
+    }
+
+    #[test]
+    fn shared_timeline_sorts_stably_at_equal_timestamps() {
+        let events = vec![
+            event(0.2, "q", TimedAction::Release),
+            event(0.1, "w", TimedAction::Press),
+            event(0.1, "q", TimedAction::Press),
+        ];
+
+        let schedule =
+            build_timed_playback_schedule(&events, 1.0, 0, 0.0).unwrap();
+
+        assert_eq!(
+            schedule
+                .iter()
+                .map(|item| (item.key.as_str(), item.action))
+                .collect::<Vec<_>>(),
+            vec![
+                ("w", TimedAction::Press),
+                ("q", TimedAction::Press),
+                ("q", TimedAction::Release),
+            ]
+        );
+        assert_eq!(
+            schedule
+                .iter()
+                .map(|item| item.deadline_seconds)
+                .collect::<Vec<_>>(),
+            vec![0.0, 0.0, 0.1]
+        );
+    }
+
+    #[test]
+    fn shared_timeline_limit_uses_speed_adjusted_song_time() {
+        let events = vec![
+            event(0.0, "q", TimedAction::Press),
+            event(0.5, "q", TimedAction::Release),
+            event(1.0, "w", TimedAction::Press),
+        ];
+
+        let schedule =
+            build_timed_playback_schedule(&events, 2.0, 0, 0.3).unwrap();
+
+        assert_eq!(
+            schedule
+                .iter()
+                .map(|item| (item.key.as_str(), item.action))
+                .collect::<Vec<_>>(),
+            vec![
+                ("q", TimedAction::Press),
+                ("q", TimedAction::Release),
+            ]
+        );
+    }
+
+    #[test]
+    fn shared_timeline_returns_empty_for_out_of_range_start_or_empty_events() {
+        assert!(
+            build_timed_playback_schedule(&[], 1.0, 0, 0.0)
+                .unwrap()
+                .is_empty()
+        );
+        let events = vec![event(0.0, "q", TimedAction::Press)];
+        assert!(
+            build_timed_playback_schedule(&events, 1.0, 10, 0.0)
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(
+            build_timed_playback_schedule(&events, 1.0, -5, 0.0)
+                .unwrap()
+                .len(),
+            1
+        );
+    }
+
+    #[test]
+    fn shared_timeline_rejects_invalid_clock_settings_and_events() {
+        let events = vec![event(0.0, "q", TimedAction::Press)];
+        assert_eq!(
+            build_timed_playback_schedule(&events, 0.0, 0, 0.0),
+            Err(PlaybackScheduleError::InvalidSpeed)
+        );
+        assert_eq!(
+            build_timed_playback_schedule(&events, 1.0, 0, f64::NAN),
+            Err(PlaybackScheduleError::InvalidLimit)
+        );
+
+        let invalid_time = vec![event(f64::NAN, "q", TimedAction::Press)];
+        assert_eq!(
+            build_timed_playback_schedule(&invalid_time, 1.0, 0, 0.0),
+            Err(PlaybackScheduleError::InvalidEventTime)
+        );
+        let empty_key = vec![event(0.0, " ", TimedAction::Press)];
+        assert_eq!(
+            build_timed_playback_schedule(&empty_key, 1.0, 0, 0.0),
+            Err(PlaybackScheduleError::EmptyEventKey)
+        );
+    }
+
+    #[test]
+    fn pedal_gate_waits_for_down_on_press_and_up_on_release() {
+        assert!(should_wait_for_timed_event(
+            TimedAction::Press, false, false, false, false
+        ));
+        assert!(!should_wait_for_timed_event(
+            TimedAction::Press, false, true, false, false
+        ));
+        assert!(should_wait_for_timed_event(
+            TimedAction::Release, false, true, false, false
+        ));
+        assert!(!should_wait_for_timed_event(
+            TimedAction::Release, false, false, false, false
+        ));
+    }
+
+    #[test]
+    fn pause_and_freeze_suspend_timed_events_in_both_pedal_modes() {
+        for no_pedal in [true, false] {
+            assert!(should_wait_for_timed_event(
+                TimedAction::Press, no_pedal, true, true, false
+            ));
+            assert!(should_wait_for_timed_event(
+                TimedAction::Release, no_pedal, false, false, true
+            ));
+        }
+    }
+
+    #[test]
+    fn no_pedal_timing_uses_bpm_interval_and_short_key_pulse() {
+        let (interval, key_down) = no_pedal_timing(120, 1.0);
+        assert_eq!(interval, 0.5);
+        assert_eq!(key_down, 0.035);
+
+        let (fast_interval, fast_key_down) = no_pedal_timing(120, 2.0);
+        assert_eq!(fast_interval, 0.25);
+        assert_eq!(fast_key_down, 0.035);
+
+        let (short_interval, short_key_down) = no_pedal_timing(1000, 1000.0);
+        assert!((short_interval - 0.00006).abs() < 1e-12);
+        assert_eq!(short_key_down, short_interval);
+    }
+
+    #[test]
+    fn tempo_visibility_matches_pedal_mode() {
+        assert!(should_show_bpm_controls(false));
+        assert!(!should_show_bpm_controls(true));
+    }
+}
