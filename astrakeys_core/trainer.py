@@ -209,6 +209,10 @@ class TrainerSession:
         return tuple(key for key in keys if key in self._pending)
 
     @property
+    def current_group_index(self) -> int:
+        return self._group_index
+
+    @property
     def current_group(self) -> tuple[frozenset[str], tuple[str, ...]]:
         if self.current is None or self._group_index >= len(self.current.modifier_groups):
             return frozenset(), ()

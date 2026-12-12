@@ -7,6 +7,147 @@ from PyQt6 import QtCore, QtWidgets
 from astrakeys_core.trainer import TrainerSession, extract_practice_notes
 
 
+class TrainerNotesOverlay(QtWidgets.QWidget):
+    """Small always-on-top, non-activating view of the notes currently required."""
+
+    def __init__(self, parent, *, translate):
+        flags = (
+            QtCore.Qt.WindowType.Tool
+            | QtCore.Qt.WindowType.FramelessWindowHint
+            | QtCore.Qt.WindowType.WindowStaysOnTopHint
+            | QtCore.Qt.WindowType.WindowDoesNotAcceptFocus
+        )
+        super().__init__(parent, flags)
+        self._tr = translate
+        self.setObjectName("trainer_notes_overlay")
+        self.setAttribute(
+            QtCore.Qt.WidgetAttribute.WA_ShowWithoutActivating, True
+        )
+        self.setMinimumWidth(360)
+
+        root = QtWidgets.QVBoxLayout(self)
+        root.setContentsMargins(0, 0, 0, 0)
+        panel = QtWidgets.QFrame()
+        panel.setObjectName("trainer_notes_overlay_panel")
+        layout = QtWidgets.QVBoxLayout(panel)
+        layout.setContentsMargins(16, 12, 16, 14)
+        layout.setSpacing(8)
+
+        header = QtWidgets.QHBoxLayout()
+        self.title_label = QtWidgets.QLabel(self._tr("trainer.overlay_title"))
+        self.title_label.setObjectName("trainer_overlay_title")
+        header.addWidget(self.title_label, 1)
+        close_button = QtWidgets.QPushButton("×")
+        close_button.setFixedSize(26, 26)
+        close_button.setToolTip(self._tr("ui.close"))
+        close_button.clicked.connect(self.hide)
+        header.addWidget(close_button)
+        layout.addLayout(header)
+
+        self.current_caption = QtWidgets.QLabel(
+            self._tr("trainer.overlay_current")
+        )
+        self.current_caption.setObjectName("trainer_overlay_caption")
+        layout.addWidget(self.current_caption)
+
+        self.current_label = QtWidgets.QLabel("—")
+        self.current_label.setObjectName("trainer_overlay_current")
+        self.current_label.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
+        layout.addWidget(self.current_label)
+
+        self.groups_layout = QtWidgets.QHBoxLayout()
+        self.groups_layout.setSpacing(6)
+        layout.addLayout(self.groups_layout)
+
+        self.upcoming_caption = QtWidgets.QLabel(
+            self._tr("trainer.overlay_upcoming")
+        )
+        self.upcoming_caption.setObjectName("trainer_overlay_caption")
+        layout.addWidget(self.upcoming_caption)
+
+        self.upcoming_layout = QtWidgets.QHBoxLayout()
+        self.upcoming_layout.setSpacing(6)
+        layout.addLayout(self.upcoming_layout)
+        root.addWidget(panel)
+
+        self.setStyleSheet(
+            "#trainer_notes_overlay_panel {"
+            "background: palette(window); border: 1px solid palette(mid);"
+            "border-radius: 12px;}"
+            "#trainer_overlay_title { font-weight: 700; color: palette(highlight); }"
+            "#trainer_overlay_caption { color: palette(mid); font-size: 9pt; }"
+            "#trainer_overlay_current { font-size: 24pt; font-weight: 800;"
+            "padding: 4px;}"
+        )
+
+    @staticmethod
+    def _clear(layout):
+        while layout.count():
+            item = layout.takeAt(0)
+            widget = item.widget()
+            if widget is not None:
+                widget.deleteLater()
+
+    def update_note(self, note, group_index, pending_keys, upcoming):
+        if note is None:
+            self.current_label.setText("✓")
+            self._clear(self.groups_layout)
+            self._clear(self.upcoming_layout)
+            return
+
+        self.current_label.setText(note.label)
+        self._clear(self.groups_layout)
+        for index, (modifiers, keys) in enumerate(note.modifier_groups):
+            modifier_label = "+".join(
+                name.title()
+                for name in ("ctrl", "shift", "alt")
+                if name in modifiers
+            ) or "—"
+            pressed = [key for key in keys if key in pending_keys]
+            key_label = "".join(keys)
+            if pressed:
+                key_label += " ✓"
+            chip = QtWidgets.QLabel(f"{modifier_label} · {key_label}")
+            chip.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
+            chip.setMinimumHeight(28)
+            if index == group_index:
+                chip.setStyleSheet(
+                    "background: palette(highlight); color: palette(highlighted-text);"
+                    "border-radius: 7px; padding: 4px 8px; font-weight: 700;"
+                )
+            else:
+                chip.setStyleSheet(
+                    "background: palette(alternate-base); border-radius: 7px;"
+                    "padding: 4px 8px;"
+                )
+            self.groups_layout.addWidget(chip)
+        self._clear(self.upcoming_layout)
+        for note_item in upcoming[:5]:
+            chip = QtWidgets.QLabel(note_item.label)
+            chip.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
+            chip.setMinimumHeight(26)
+            chip.setStyleSheet(
+                "background: palette(alternate-base); border-radius: 7px;"
+                "padding: 3px 8px;"
+            )
+            self.upcoming_layout.addWidget(chip)
+        self.upcoming_layout.addStretch(1)
+
+    def show_overlay(self):
+        self.adjustSize()
+        screen = QtWidgets.QApplication.primaryScreen()
+        if screen is not None:
+            area = screen.availableGeometry()
+            self.move(area.right() - self.width() - 24, area.top() + 24)
+        self.show()
+        self.raise_()
+
+    def retranslate(self):
+        self.title_label.setText(self._tr("trainer.overlay_title"))
+        self.current_caption.setText(self._tr("trainer.overlay_current"))
+        self.upcoming_caption.setText(self._tr("trainer.overlay_upcoming"))
+
+
 class TrainerPanel(QtWidgets.QWidget):
     """Show a short note phrase and score the user's physical piano input."""
 
@@ -17,6 +158,7 @@ class TrainerPanel(QtWidgets.QWidget):
         self._session: TrainerSession | None = None
         self._active = False
         self._build_ui()
+        self.notes_overlay = TrainerNotesOverlay(self, translate=translate)
         self.refresh_songs()
 
     def _build_ui(self):
@@ -166,6 +308,7 @@ class TrainerPanel(QtWidgets.QWidget):
         # A newly selected song is a fresh practice session. Do not leave the
         # previous song's grade or upcoming notes on screen before Start.
         self._session = None
+        self.notes_overlay.hide()
         self.restart_btn.setEnabled(False)
         self.target_label.setText("—")
         self.partial_label.clear()
@@ -210,10 +353,12 @@ class TrainerPanel(QtWidgets.QWidget):
         self.start_btn.setText(self._tr("trainer.stop"))
         self.restart_btn.setEnabled(True)
         self.feedback_label.setText(self._tr("trainer.listening"))
+        self.notes_overlay.show_overlay()
         self._render_session()
 
     def stop_training(self):
         self._active = False
+        self.notes_overlay.hide()
         self.start_btn.setText(self._tr("trainer.start"))
         self.feedback_label.setText(self._tr("trainer.stopped"))
 
@@ -229,17 +374,20 @@ class TrainerPanel(QtWidgets.QWidget):
         self._active = True
         self.start_btn.setText(self._tr("trainer.stop"))
         self.feedback_label.setText(self._tr("trainer.listening"))
+        self.notes_overlay.show_overlay()
         self._render_session()
 
-    @QtCore.pyqtSlot(str, str, float)
+    @QtCore.pyqtSlot(str, str, float, object)
     def handle_keyboard_event(
-        self, key: str, action: str, timestamp: float
+        self, key: str, action: str, timestamp: float, modifiers=None
     ):
         if not self._active or action != "press" or self._session is None:
             return
         if self.bot.playing or self.bot.is_playback:
             return
-        result = self._session.press(key, timestamp=timestamp)
+        result = self._session.press(
+            key, timestamp=timestamp, modifiers=modifiers
+        )
         if result == "partial":
             entered = "".join(self._session.pending_keys)
             self.partial_label.setText(
@@ -257,6 +405,7 @@ class TrainerPanel(QtWidgets.QWidget):
             self.partial_label.clear()
             self.feedback_label.setText(self._tr("trainer.completed"))
             self._active = False
+            self.notes_overlay.hide()
             self.start_btn.setText(self._tr("trainer.start"))
         self._render_session()
 
@@ -277,6 +426,7 @@ class TrainerPanel(QtWidgets.QWidget):
             self._tr("trainer.stop" if self._active else "trainer.start")
         )
         self.restart_btn.setText(self._tr("trainer.restart"))
+        self.notes_overlay.retranslate()
         if self._active:
             self.feedback_label.setText(self._tr("trainer.listening"))
         elif self._session is None:
@@ -289,6 +439,12 @@ class TrainerPanel(QtWidgets.QWidget):
             return
         current = session.current
         self.target_label.setText(current.label if current else "✓")
+        self.notes_overlay.update_note(
+            current,
+            session.current_group_index,
+            session.pending_keys,
+            session.upcoming[1:],
+        )
         self.progress.setValue(session.progress)
         self.correct_label.setText(f"✓ {session.correct}")
         self.wrong_label.setText(f"✕ {session.wrong}")
