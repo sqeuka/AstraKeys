@@ -1,0 +1,6 @@
+//! Native AstraKeys domain core.
+//!
+//! The Rust core is introduced incrementally. Public behavior is ported against
+//! the existing Python implementation's regression cases before UI migration.
+
+pub mod notation;
