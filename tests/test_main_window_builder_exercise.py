@@ -173,11 +173,17 @@ def test_navigation_buttons_switch_the_main_stack_and_selected_state():
     assert host.navigation_buttons["editor"].isChecked()
     assert not host.publish_song_btn.isVisible()
 
+    host.back_to_menu_btn.click()
+    assert host.root_view_stack.currentWidget() is host.home_page
+
     host.home_cards["autoplayer"].click()
     assert host.root_view_stack.currentWidget() is host.workspace_page
     assert host.main_stack.currentIndex() == 0
     assert not host.findChild(QtWidgets.QLabel, "app_title").isHidden()
     assert host.back_to_menu_btn.text() == "navigation.back_to_menu"
+
+    host.back_to_menu_btn.click()
+    assert host.root_view_stack.currentWidget() is host.home_page
 
     host.home_cards["trainer"].click()
     assert host.root_view_stack.currentWidget() is host.workspace_page
