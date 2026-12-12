@@ -253,7 +253,9 @@ pub fn key_to_midi(value: char) -> Option<u8> {
 
 #[cfg(test)]
 mod tests {
-    use super::{key_to_midi, modifier_groups, parse_song_text, KeyPress, ModifierGroup, NoteToken};
+    use super::{
+        key_to_midi, modifier_groups, parse_song_text, KeyPress, ModifierGroup, NoteToken,
+    };
 
     fn key(value: char, shift: bool, ctrl: bool) -> NoteToken {
         NoteToken::Key(KeyPress {
