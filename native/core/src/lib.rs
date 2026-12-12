@@ -105,7 +105,8 @@ pub fn parse_song_text(input: &str) -> Vec<NoteToken> {
             if let Some(relative_end) = chars[index + 1..].iter().position(|ch| *ch == ']') {
                 let end = index + relative_end + 1;
                 let mut chord = Vec::new();
-                let mut modifier_pending = ctrl_pending;
+                let outer_ctrl_pending = ctrl_pending;
+                let mut modifier_pending = false;
                 ctrl_pending = false;
 
                 for ch in chars[index + 1..end].iter().copied() {
@@ -116,9 +117,11 @@ pub fn parse_song_text(input: &str) -> Vec<NoteToken> {
                         modifier_pending = true;
                         continue;
                     }
-                    if let Some(key) = normalize_key(ch, modifier_pending) {
+                    if let Some(key) = normalize_key(ch, outer_ctrl_pending || modifier_pending) {
                         chord.push(key);
-                        modifier_pending = false;
+                        if !outer_ctrl_pending {
+                            modifier_pending = false;
+                        }
                     }
                 }
 
@@ -282,6 +285,31 @@ mod tests {
                     shift: true,
                     ctrl: false,
                 },
+            ])]
+        );
+    }
+
+    #[test]
+    fn ctrl_marker_before_a_chord_applies_to_every_note() {
+        assert_eq!(
+            parse_song_text("~[dJG]"),
+            vec![NoteToken::Chord(vec![
+                KeyPress { key: 'd', shift: false, ctrl: true },
+                KeyPress { key: 'j', shift: true, ctrl: true },
+                KeyPress { key: 'g', shift: true, ctrl: true },
+            ])]
+        );
+    }
+
+    #[test]
+    fn ctrl_marker_inside_a_chord_applies_to_only_the_next_note() {
+        assert_eq!(
+            parse_song_text("[d~sJG]"),
+            vec![NoteToken::Chord(vec![
+                KeyPress { key: 'd', shift: false, ctrl: false },
+                KeyPress { key: 's', shift: false, ctrl: true },
+                KeyPress { key: 'j', shift: true, ctrl: false },
+                KeyPress { key: 'g', shift: true, ctrl: false },
             ])]
         );
     }
