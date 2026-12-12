@@ -152,27 +152,42 @@ pub fn parse_song_text(input: &str) -> Vec<NoteToken> {
     tokens
 }
 
-/// Return chord groups in the order that can be played without simultaneous
-/// Ctrl/Shift conflicts: Ctrl first, then Shift, then unmodified keys.
-pub fn modifier_groups(keys: &[KeyPress]) -> Vec<Vec<KeyPress>> {
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+pub struct ModifierGroup {
+    pub ctrl: bool,
+    pub shift: bool,
+    pub keys: Vec<KeyPress>,
+}
+
+/// Split a chord into physical modifier combinations. Groups are ordered so
+/// modified notes are handled before plain keys; combined Ctrl+Shift state is
+/// preserved rather than silently dropping one of its modifiers.
+pub fn modifier_groups(keys: &[KeyPress]) -> Vec<ModifierGroup> {
+    let mut ctrl_shift = Vec::new();
     let mut ctrl = Vec::new();
     let mut shift = Vec::new();
     let mut plain = Vec::new();
 
     for key in keys {
-        if key.ctrl {
-            ctrl.push(key.clone());
-        } else if key.shift {
-            shift.push(key.clone());
-        } else {
-            plain.push(key.clone());
+        match (key.ctrl, key.shift) {
+            (true, true) => ctrl_shift.push(key.clone()),
+            (true, false) => ctrl.push(key.clone()),
+            (false, true) => shift.push(key.clone()),
+            (false, false) => plain.push(key.clone()),
         }
     }
 
-    [ctrl, shift, plain]
-        .into_iter()
-        .filter(|group| !group.is_empty())
-        .collect()
+    [
+        (true, true, ctrl_shift),
+        (true, false, ctrl),
+        (false, true, shift),
+        (false, false, plain),
+    ]
+    .into_iter()
+    .filter_map(|(ctrl, shift, keys)| {
+        (!keys.is_empty()).then_some(ModifierGroup { ctrl, shift, keys })
+    })
+    .collect()
 }
 
 /// Map a QWERTY piano character to its MIDI note number.
@@ -238,7 +253,7 @@ pub fn key_to_midi(value: char) -> Option<u8> {
 
 #[cfg(test)]
 mod tests {
-    use super::{key_to_midi, modifier_groups, parse_song_text, KeyPress, NoteToken};
+    use super::{key_to_midi, modifier_groups, parse_song_text, KeyPress, ModifierGroup, NoteToken};
 
     fn key(value: char, shift: bool, ctrl: bool) -> NoteToken {
         NoteToken::Key(KeyPress {
@@ -370,10 +385,40 @@ mod tests {
         assert_eq!(
             modifier_groups(&keys),
             vec![
-                vec![keys[1].clone()],
-                vec![keys[2].clone(), keys[3].clone()],
-                vec![keys[0].clone()]
+                ModifierGroup {
+                    ctrl: true,
+                    shift: false,
+                    keys: vec![keys[1].clone()],
+                },
+                ModifierGroup {
+                    ctrl: false,
+                    shift: true,
+                    keys: vec![keys[2].clone(), keys[3].clone()],
+                },
+                ModifierGroup {
+                    ctrl: false,
+                    shift: false,
+                    keys: vec![keys[0].clone()],
+                },
             ]
+        );
+    }
+
+    #[test]
+    fn modifier_groups_preserve_combined_ctrl_and_shift_state() {
+        let keys = [KeyPress {
+            key: 'a',
+            shift: true,
+            ctrl: true,
+        }];
+
+        assert_eq!(
+            modifier_groups(&keys),
+            vec![ModifierGroup {
+                ctrl: true,
+                shift: true,
+                keys: vec![keys[0].clone()],
+            }]
         );
     }
 
