@@ -2371,6 +2371,8 @@ class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
         elif section == "trainer" and hasattr(self, "trainer_panel"):
             self.trainer_panel.refresh_songs()
         self.main_stack.setCurrentIndex(indexes[section])
+        if hasattr(self, "workspace_section_label"):
+            self.workspace_section_label.setText(tr(f"navigation.{section}"))
         for name, button in self.navigation_buttons.items():
             active = name == section
             button.setChecked(active)
