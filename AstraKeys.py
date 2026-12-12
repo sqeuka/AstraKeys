@@ -140,14 +140,9 @@ from astrakeys_ui.translations import (
     SUPPORTED_LANGS,
 )
 from astrakeys_ui.theme_engine import (
-    THEMES,
     BUILTIN_THEME_KEYS,
-    _lerp_rgba,
     _mk_theme,
-    _parse_color,
-    _rgba_to_str,
     apply_theme,
-    build_qss,
     get_current_theme_key,
     get_theme,
     register_theme,
