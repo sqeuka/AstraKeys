@@ -1,5 +1,9 @@
 use serde::Serialize;
 
+pub mod timed_notes;
+
+pub use timed_notes::{parse_timed_note_text, TimedNoteAction, TimedNoteEvent, TimedNotesError};
+
 const ROBLOX_KEYS: &str =
     "1234567890qwertyuiopasdfghjklzxcvbnmQWERTYUIOPASDFGHJKLZXCVBNM!@#$%^&*()_-+{}:;\"'<>,.?/|\\~";
 
