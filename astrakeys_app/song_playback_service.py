@@ -290,7 +290,6 @@ class SongPlaybackService:
                 if host.hold_star and not (
                     pedal_was_down and host._pedal_generation != pedal_generation
                 ):
-                    if not pedal_was_down:
                     pedal_was_down = True
                     host._wait_pedal_release(timeout=10.0)
                 elif host.auto_play_no_pedal and not pedal_was_down:
