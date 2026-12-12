@@ -79,6 +79,7 @@ def test_macos_command_uses_app_bundle_without_windows_options(tmp_path):
     assert "--include-package=mido" not in command
     assert "--include-package=pynput" in command
     assert "--include-module=mido.backends.rtmidi" in command
+    assert "--noinclude-data-files=*.debug.pak" in command
 
 
 def test_linux_command_creates_desktop_entry_without_windows_options(tmp_path):

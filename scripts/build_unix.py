@@ -81,6 +81,7 @@ def _build_command(
         "--mode=app",
         "--enable-plugin=pyqt6",
         "--noinclude-qt-translations",
+        "--noinclude-data-files=*.debug.pak",
         "--assume-yes-for-downloads",
         "--company-name=AstraKeys",
         f"--product-name={output_name}",

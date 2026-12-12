@@ -160,6 +160,7 @@ def _build_command(
         "--mode=onefile",
         "--enable-plugin=pyqt6",
         "--noinclude-qt-translations",
+        "--noinclude-data-files=*.debug.pak",
         "--msvc=latest",
         "--assume-yes-for-downloads",
         "--windows-console-mode=disable",
