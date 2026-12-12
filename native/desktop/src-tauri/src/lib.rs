@@ -1,6 +1,7 @@
 use serde::Serialize;
 
-const ROBLOX_KEYS: &str = "1234567890qwertyuiopasdfghjklzxcvbnmQWERTYUIOPASDFGHJKLZXCVBNM!@#$%^&*()_-+{}:;\"'<>,.?/|\\~";
+const ROBLOX_KEYS: &str =
+    "1234567890qwertyuiopasdfghjklzxcvbnmQWERTYUIOPASDFGHJKLZXCVBNM!@#$%^&*()_-+{}:;\"'<>,.?/|\\~";
 
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]
 pub struct KeyPress {
@@ -202,7 +203,11 @@ mod tests {
     fn parses_single_notes_and_skips_whitespace() {
         assert_eq!(
             parse_song_text("a s d"),
-            vec![key('a', false, false), key('s', false, false), key('d', false, false)]
+            vec![
+                key('a', false, false),
+                key('s', false, false),
+                key('d', false, false)
+            ]
         );
     }
 
