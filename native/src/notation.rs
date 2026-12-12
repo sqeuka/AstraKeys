@@ -230,14 +230,26 @@ pub fn is_timed_note_text(text: &str) -> bool {
         let close = open + 1 + close_offset;
         let inside: String = chars[open + 1..close].iter().collect();
         let fields: Vec<&str> = inside.split_whitespace().collect();
-        if fields.len() != 3 || !is_numeric_time(fields[0]) {
-            continue;
-        }
-        let unit_ok = fields[1].eq_ignore_ascii_case("ms")
-            || fields[1].eq_ignore_ascii_case("g");
-        let action_ok = fields[2].eq_ignore_ascii_case("press")
-            || fields[2].eq_ignore_ascii_case("release");
-        if unit_ok && action_ok {
+        let (time_value, unit, action) = match fields.as_slice() {
+            [time_with_unit, action] => {
+                if time_with_unit.len() >= 2
+                    && time_with_unit[time_with_unit.len() - 2..].eq_ignore_ascii_case("ms")
+                {
+                    (&time_with_unit[..time_with_unit.len() - 2], "ms", *action)
+                } else if time_with_unit.len() >= 1
+                    && time_with_unit[time_with_unit.len() - 1..].eq_ignore_ascii_case("g")
+                {
+                    (&time_with_unit[..time_with_unit.len() - 1], "g", *action)
+                } else {
+                    continue;
+                }
+            }
+            [time, unit, action] => (*time, *unit, *action),
+            _ => continue,
+        };
+        let unit_ok = unit.eq_ignore_ascii_case("ms") || unit.eq_ignore_ascii_case("g");
+        let action_ok = action.eq_ignore_ascii_case("press") || action.eq_ignore_ascii_case("release");
+        if unit_ok && action_ok && is_numeric_time(time_value) {
             return true;
         }
     }
@@ -410,6 +422,10 @@ mod tests {
     fn sanitizer_preserves_timed_text_and_transpose_markers() {
         let timed = "q {0ms press} q {120ms release}";
         assert_eq!(sanitize_note_text(timed), format!("{TIMED_MARKER}{timed}"));
+        assert!(is_timed_note_text("q {1.5ms press}"));
+        assert!(is_timed_note_text("q {1.5 ms release}"));
+        assert!(is_timed_note_text("[qw] {12g press}"));
+        assert!(!is_timed_note_text("q {12ticks press}"));
         let transpose = "Transpose by: +2 q";
         assert_eq!(
             sanitize_note_text(transpose),
@@ -420,5 +436,6 @@ mod tests {
     #[test]
     fn sanitizer_filters_invalid_chars_and_removes_single_quote() {
         assert_eq!(sanitize_note_text("qwe test!\n"), "qwe test!");
+        assert_eq!(sanitize_note_text("qwe'test"), "qwetest");
     }
 }
