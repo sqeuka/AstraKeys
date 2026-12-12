@@ -31,6 +31,9 @@ const copy = {
     parserTitle: "Проверка нотной записи",
     parserLabel: "Текст нот",
     parseButton: "Разобрать ноты",
+    parseTimedButton: "Разобрать таймлайн",
+    parseTimedParsing: "Разбираю временные события…",
+    parseTimedParsed: "Временных событий: ",
     parseReady: "Результат обрабатывается Rust-функцией",
     parseInitial: "Нажми «Разобрать ноты», чтобы увидеть структуру.",
     parsing: "Обрабатываю…",
@@ -71,6 +74,9 @@ const copy = {
     parserTitle: "Notation parser preview",
     parserLabel: "Note text",
     parseButton: "Parse notes",
+    parseTimedButton: "Parse timed notes",
+    parseTimedParsing: "Parsing timed events…",
+    parseTimedParsed: "Timed events: ",
     parseReady: "The result is processed by a Rust function",
     parseInitial: "Press “Parse notes” to inspect the parsed structure.",
     parsing: "Parsing…",
@@ -135,6 +141,7 @@ function applyLanguage() {
   byId("parser-title").textContent = text.parserTitle;
   byId("parser-label").textContent = text.parserLabel;
   byId("parse-button").textContent = text.parseButton;
+  byId("parse-timed-button").textContent = text.parseTimedButton;
   byId("footer-label").textContent = text.footer;
 
   document.querySelectorAll(".nav").forEach((button) => {
@@ -165,6 +172,31 @@ byId("back-home").addEventListener("click", () => setSection("home"));
 byId("language-toggle").addEventListener("click", () => {
   language = language === "ru" ? "en" : "ru";
   applyLanguage();
+});
+
+byId("parse-timed-button").addEventListener("click", async () => {
+  const text = copy[language];
+  byId("parse-status").textContent = text.parseTimedParsing;
+
+  try {
+    if (!invoke) {
+      throw new Error("Tauri bridge is unavailable");
+    }
+
+    const result = await invoke("parse_timed_song_text_preview", {
+      text: byId("song-input").value,
+      defaultGapMs: 150,
+      holdMs: 120
+    });
+
+    byId("parse-output").textContent = JSON.stringify(result, null, 2);
+    byId("parse-output").dataset.hasResult = "true";
+    byId("parse-status").textContent = text.parseTimedParsed + (result ? result.length : 0);
+  } catch (error) {
+    byId("parse-output").textContent = String(error);
+    byId("parse-output").dataset.hasResult = "true";
+    byId("parse-status").textContent = text.parseError;
+  }
 });
 
 byId("parse-button").addEventListener("click", async () => {
