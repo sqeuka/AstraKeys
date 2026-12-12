@@ -30,7 +30,7 @@
 
 <sub>
 <!-- ASTRAKEYS:VERSION:START -->
-<img src="https://img.shields.io/badge/version-v1.5.5-d4af37?style=flat-square&labelColor=0a0a0a" alt="Version v1.5.5">
+<img src="https://img.shields.io/badge/version-v1.5.6-d4af37?style=flat-square&labelColor=0a0a0a" alt="Version v1.5.6">
 <!-- ASTRAKEYS:VERSION:END -->
 <img src="https://img.shields.io/badge/Windows_10/11-0078D6?style=flat-square&logo=windows11&logoColor=white&labelColor=0a0a0a" alt="Windows 10/11">
 <img src="https://img.shields.io/badge/Python_3.10+-3776AB?style=flat-square&logo=python&logoColor=white&labelColor=0a0a0a" alt="Python 3.10+">
@@ -72,28 +72,9 @@
 ## 🆕 What's new
 
 <!-- ASTRAKEYS:CHANGELOG:START -->
-<p><strong>Current version: <code>v1.5.5</code></strong> · <a href="CHANGELOG.md">Full changelog</a></p>
+<p><strong>Current version: <code>v1.5.6</code></strong> · <a href="CHANGELOG.md">Full changelog</a></p>
 
-### v1.5.5
-
-- Normalize bulk-import deduplication across letter case and whitespace; display result summaries and file errors with real line breaks.
-- Harden user palette registration: reject malformed color values and prevent custom themes from overwriting built-in palettes.
-- Initialize the playback start cursor when a VP Sheets song becomes the first local playlist entry, and reuse the atomic playlist commit path.
-- Add rhythm scoring to the trainer and a Piano Roll composition editor with standard MIDI export and direct playlist insertion.
-- Fix trainer rhythm scoring so the first correct note establishes a timing baseline instead of being counted as an automatic perfect hit.
-- Show practice accuracy as undefined until the learner makes an attempt.
-- Fall back to a standard Windows waitable timer when high-resolution timer creation is unavailable.
-- Use the precision deadline waiter for ordinary text-song timing as well as timed recordings, with cancellation-aware short slices and a final 2 ms precision window.
-- Close native timing resources only after managed playback workers have exited.
-- Clarify that the Android companion is attached to the latest public GitHub Release rather than pinning documentation to an old version.
-- Extract release checking, download verification and restart orchestration into platform, worker and UI modules; preserve the existing BotGUI update methods as compatibility delegates.
-- Restrict automatic self-update to recognized Windows Full/Lite executables, validate staging and target filenames, and show localized guidance on macOS/Linux.
-- Move the community catalogue and VP Sheets import flow into a GUI-thread controller, and move bulk collection import into the local playlist controller.
-- Make playlist add, remove, rename, reorder and bulk-import mutations roll back when atomic persistence fails; do not stop active playback before a requested removal is safely saved.
-- Extract cached note-preview rendering into its own UI module and test timed-note previews, transpose markers, cursor caching and HTML escaping.
-- Simplify the title bar with palette and overflow menus, combine player metadata into one compact status strip, and replace blinking recording animation with a stable recording indicator.
-- Localize bulk-import results and file-error summaries in Russian and English.
-- Extract the palette catalog and stylesheet engine into a Qt-independent module, validate custom theme registration and color handling, and consolidate duplicate menu styles.
+### v1.5.6
 
 - Include the native Android companion as one APK alongside the Windows Full and Lite builds in this release.
 <!-- ASTRAKEYS:CHANGELOG:END -->

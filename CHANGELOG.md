@@ -2,6 +2,10 @@
 
 
 
+
+## 1.5.6
+
+- Include the native Android companion as one APK alongside the Windows Full and Lite builds in this release.
 ## 1.5.5
 
 - Normalize bulk-import deduplication across letter case and whitespace; display result summaries and file errors with real line breaks.
