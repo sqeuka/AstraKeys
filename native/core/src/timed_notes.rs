@@ -489,9 +489,7 @@ mod tests {
     fn rejects_only_the_overflowing_token_and_keeps_later_valid_tokens() {
         let huge = "9".repeat(400);
         let text = format!("q {{{huge}ms press}} w {{100ms press}}");
-        let events = parse_timed_note_text(&text, 150.0, 120.0)
-            .unwrap()
-            .unwrap();
+        let events = parse_timed_note_text(&text, 150.0, 120.0).unwrap().unwrap();
 
         assert!(events.iter().all(|event| event.key != "q"));
         assert!(events
