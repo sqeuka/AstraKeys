@@ -181,6 +181,25 @@ def get_theme():
     return THEMES.get(_current_theme_key, THEMES["gold"])
 
 
+def restore_theme_preferences(settings):
+    """Restore a saved custom palette before selecting the saved theme key."""
+    if not isinstance(settings, Mapping):
+        settings = {}
+
+    saved_custom = settings.get("custom_theme")
+    if isinstance(saved_custom, Mapping) and saved_custom.get("key") == "custom":
+        try:
+            register_theme(saved_custom)
+        except (TypeError, ValueError):
+            # A damaged custom palette must never prevent startup with a built-in.
+            pass
+
+    theme_key = settings.get("theme", "gold")
+    if not isinstance(theme_key, str) or theme_key not in THEMES:
+        theme_key = "gold"
+    return set_current_theme_key(theme_key)
+
+
 _REQUIRED_THEME_FIELDS = frozenset({
     "key", "name_key", "is_dark", "bg", "bg_alt", "panel", "panel_alt",
     "input", "text", "text_muted", "text_dim", "accent", "accent_hover",
@@ -575,5 +594,6 @@ __all__ = [
     "get_current_theme_key",
     "get_theme",
     "register_theme",
+    "restore_theme_preferences",
     "set_current_theme_key",
 ]
