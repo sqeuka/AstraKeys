@@ -80,6 +80,12 @@ class BuilderHost(QtWidgets.QWidget):
     def _configure_edition_ui(self):
         self.calls.append("configure_edition")
 
+    def _cycle_theme(self):
+        self.calls.append(("_cycle_theme",))
+
+    def _open_custom_theme(self):
+        self.calls.append(("_open_custom_theme",))
+
     def set_main_section(self, section):
         self.calls.append(("section", section))
         indices = {"autoplayer": 0, "trainer": 1, "editor": 2, "converter": 3}
