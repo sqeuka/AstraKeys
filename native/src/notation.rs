@@ -347,6 +347,385 @@ pub fn sanitize_note_text(song: &str) -> String {
         .collect()
 }
 
+
+pub const TIMED_GRID_STEP_MS: f64 = 0.1;
+pub const MAX_TIMED_EVENT_MS: f64 = 24.0 * 60.0 * 60.0 * 1000.0;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TimedAction {
+    Press,
+    Release,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct TimedEvent {
+    pub time_seconds: f64,
+    pub key: String,
+    pub action: TimedAction,
+    pub ctrl: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TimedParseError {
+    InvalidDefaultTiming,
+}
+
+#[derive(Debug, Clone)]
+struct TimedToken {
+    keys: String,
+    time_ms: Option<f64>,
+    action: Option<TimedAction>,
+    ctrl: bool,
+}
+
+fn skip_whitespace(chars: &[char], mut index: usize) -> usize {
+    while index < chars.len() && chars[index].is_whitespace() {
+        index += 1;
+    }
+    index
+}
+
+fn parse_time_annotation(
+    chars: &[char],
+    open_brace: usize,
+) -> Option<(f64, TimedAction, usize)> {
+    if chars.get(open_brace) != Some(&'{') {
+        return None;
+    }
+
+    let mut cursor = skip_whitespace(chars, open_brace + 1);
+    let number_start = cursor;
+    while cursor < chars.len() && chars[cursor].is_ascii_digit() {
+        cursor += 1;
+    }
+    if cursor == number_start {
+        return None;
+    }
+
+    if cursor < chars.len() && chars[cursor] == '.' {
+        cursor += 1;
+        let fraction_start = cursor;
+        while cursor < chars.len() && chars[cursor].is_ascii_digit() {
+            cursor += 1;
+        }
+        if cursor == fraction_start {
+            return None;
+        }
+    }
+
+    let number_text: String = chars[number_start..cursor].iter().collect();
+    let mut value_ms = number_text.parse::<f64>().unwrap_or(f64::INFINITY);
+
+    cursor = skip_whitespace(chars, cursor);
+    let unit_multiplier = if cursor + 2 <= chars.len()
+        && chars[cursor].eq_ignore_ascii_case(&'m')
+        && chars[cursor + 1].eq_ignore_ascii_case(&'s')
+    {
+        cursor += 2;
+        1.0
+    } else if cursor < chars.len() && chars[cursor].eq_ignore_ascii_case(&'g') {
+        cursor += 1;
+        TIMED_GRID_STEP_MS
+    } else {
+        return None;
+    };
+    value_ms *= unit_multiplier;
+
+    let after_unit = cursor;
+    cursor = skip_whitespace(chars, cursor);
+    if cursor == after_unit {
+        return None;
+    }
+
+    let action_start = cursor;
+    while cursor < chars.len()
+        && !chars[cursor].is_whitespace()
+        && chars[cursor] != '}'
+    {
+        cursor += 1;
+    }
+    let action_text: String = chars[action_start..cursor].iter().collect();
+    let action = if action_text.eq_ignore_ascii_case("press") {
+        TimedAction::Press
+    } else if action_text.eq_ignore_ascii_case("release") {
+        TimedAction::Release
+    } else {
+        return None;
+    };
+
+    cursor = skip_whitespace(chars, cursor);
+    if chars.get(cursor) != Some(&'}') {
+        return None;
+    }
+
+    Some((value_ms, action, cursor + 1))
+}
+
+fn extract_timed_tokens(text: &str) -> Vec<TimedToken> {
+    let chars: Vec<char> = text.chars().collect();
+    let mut tokens = Vec::new();
+    let mut index = 0;
+    let mut ctrl_pending = false;
+
+    while index < chars.len() {
+        if chars[index].is_whitespace() || chars[index] == '{' || chars[index] == '}' {
+            index += 1;
+            continue;
+        }
+
+        let start = index;
+        let mut token_end;
+        if chars[index] == '[' {
+            let close = chars[index + 1..]
+                .iter()
+                .position(|value| *value == ']')
+                .map(|offset| index + 1 + offset);
+            if let Some(end) = close.filter(|end| *end > index + 1) {
+                token_end = end + 1;
+                index = token_end;
+            } else {
+                while index < chars.len()
+                    && !chars[index].is_whitespace()
+                    && chars[index] != '{'
+                    && chars[index] != '}'
+                {
+                    index += 1;
+                }
+                token_end = index;
+            }
+        } else {
+            while index < chars.len()
+                && !chars[index].is_whitespace()
+                && chars[index] != '{'
+                && chars[index] != '}'
+            {
+                index += 1;
+            }
+            token_end = index;
+        }
+
+        if token_end <= start {
+            index = start + 1;
+            continue;
+        }
+
+        let mut raw: String = chars[start..token_end].iter().collect();
+        if raw.contains('~') {
+            ctrl_pending = true;
+            raw.retain(|ch| ch != '~');
+            raw = raw.trim().to_owned();
+            if raw.is_empty() {
+                continue;
+            }
+        }
+
+        let note_chars: Vec<char> = if raw.starts_with('[') && raw.ends_with(']') {
+            raw[1..raw.len() - 1]
+                .chars()
+                .filter(|ch| !ch.is_whitespace())
+                .collect()
+        } else {
+            raw.chars().collect()
+        };
+        let keys: String = note_chars.into_iter().filter(|ch| is_valid_key(*ch)).collect();
+        if keys.is_empty() {
+            continue;
+        }
+
+        let mut time_annotation = None;
+        let annotation_start = skip_whitespace(&chars, token_end);
+        if annotation_start < chars.len() && chars[annotation_start] == '{' {
+            time_annotation = parse_time_annotation(&chars, annotation_start);
+        }
+
+        let (time_ms, action) = if let Some((time, action, annotation_end)) = time_annotation {
+            index = annotation_end;
+            if !time.is_finite() || time < 0.0 || time > MAX_TIMED_EVENT_MS {
+                // A syntactically valid but out-of-range event is discarded.
+                // Its pending Ctrl marker remains available for the next token.
+                continue;
+            }
+            (Some(time), Some(action))
+        } else {
+            index = token_end;
+            (None, None)
+        };
+
+        let is_chord = keys.chars().count() > 1;
+        let ctrl = if ctrl_pending && !is_chord {
+            true
+        } else {
+            false
+        };
+        if ctrl_pending {
+            ctrl_pending = false;
+        }
+
+        tokens.push(TimedToken {
+            keys,
+            time_ms,
+            action,
+            ctrl,
+        });
+    }
+
+    tokens
+}
+
+fn round_seconds(value_ms: f64) -> f64 {
+    (value_ms / 1000.0 * 10_000.0).round() / 10_000.0
+}
+
+fn same_note_keys(left: &str, right: &str) -> bool {
+    let mut left_keys: Vec<char> = left.chars().collect();
+    let mut right_keys: Vec<char> = right.chars().collect();
+    left_keys.sort_unstable();
+    right_keys.sort_unstable();
+    left_keys == right_keys
+}
+
+pub fn parse_timed_note_text(
+    text: &str,
+    default_gap_ms: f64,
+    hold_ms: f64,
+) -> Result<Option<Vec<TimedEvent>>, TimedParseError> {
+    if text.is_empty() {
+        return Ok(None);
+    }
+    if !default_gap_ms.is_finite()
+        || !hold_ms.is_finite()
+        || default_gap_ms <= 0.0
+        || hold_ms <= 0.0
+        || default_gap_ms > MAX_TIMED_EVENT_MS
+        || hold_ms > MAX_TIMED_EVENT_MS
+    {
+        return Err(TimedParseError::InvalidDefaultTiming);
+    }
+
+    let source = text.strip_prefix(TIMED_MARKER).unwrap_or(text);
+    let tokens = extract_timed_tokens(source);
+    if tokens.is_empty() {
+        return Ok(None);
+    }
+
+    let count = tokens.len();
+    let anchors: Vec<usize> = tokens
+        .iter()
+        .enumerate()
+        .filter_map(|(index, token)| token.time_ms.map(|_| index))
+        .collect();
+    let mut times = vec![0.0; count];
+
+    if anchors.is_empty() {
+        for (index, time) in times.iter_mut().enumerate() {
+            *time = index as f64 * default_gap_ms;
+        }
+    } else {
+        for &index in &anchors {
+            times[index] = tokens[index].time_ms.unwrap_or(0.0);
+        }
+
+        let first = anchors[0];
+        if first > 0 {
+            if times[first] <= 0.0 {
+                for index in 0..first {
+                    times[index] =
+                        (times[first] - (first - index) as f64 * default_gap_ms).max(0.0);
+                }
+            } else {
+                let step = times[first] / first as f64;
+                for index in 0..first {
+                    times[index] = step * index as f64;
+                }
+            }
+        }
+
+        for pair in anchors.windows(2) {
+            let start = pair[0];
+            let end = pair[1];
+            let span = end - start;
+            if span > 0 {
+                let step = (times[end] - times[start]) / span as f64;
+                for offset in 1..span {
+                    times[start + offset] = times[start] + step * offset as f64;
+                }
+            }
+        }
+
+        let last = *anchors.last().unwrap_or(&0);
+        let mut rate = if anchors.len() >= 2 {
+            let before = anchors[anchors.len() - 2];
+            let span = last - before;
+            if span > 0 {
+                (times[last] - times[before]) / span as f64
+            } else {
+                default_gap_ms
+            }
+        } else {
+            default_gap_ms
+        };
+        if rate <= 0.0 {
+            rate = default_gap_ms;
+        }
+        for index in (last + 1)..count {
+            times[index] = times[last] + rate * (index - last) as f64;
+        }
+    }
+
+    let mut events = Vec::new();
+    for index in 0..count {
+        let time_ms = times[index].clamp(0.0, MAX_TIMED_EVENT_MS);
+        let token = &tokens[index];
+        if token.action == Some(TimedAction::Release) {
+            events.push(TimedEvent {
+                time_seconds: round_seconds(time_ms),
+                key: token.keys.clone(),
+                action: TimedAction::Release,
+                ctrl: token.ctrl,
+            });
+            continue;
+        }
+
+        events.push(TimedEvent {
+            time_seconds: round_seconds(time_ms),
+            key: token.keys.clone(),
+            action: TimedAction::Press,
+            ctrl: token.ctrl,
+        });
+
+        let mut has_explicit_release = false;
+        for next in tokens.iter().skip(index + 1) {
+            if !same_note_keys(&token.keys, &next.keys) {
+                continue;
+            }
+            if next.action == Some(TimedAction::Release) {
+                has_explicit_release = true;
+                break;
+            }
+            if next.action.is_none() || next.action == Some(TimedAction::Press) {
+                break;
+            }
+        }
+
+        if !has_explicit_release {
+            events.push(TimedEvent {
+                time_seconds: round_seconds((time_ms + hold_ms).min(MAX_TIMED_EVENT_MS)),
+                key: token.keys.clone(),
+                action: TimedAction::Release,
+                ctrl: token.ctrl,
+            });
+        }
+    }
+
+    events.sort_by(|left, right| {
+        left.time_seconds
+            .partial_cmp(&right.time_seconds)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+    Ok(Some(events))
+}
+
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -430,6 +809,95 @@ mod tests {
         assert_eq!(
             sanitize_note_text(transpose),
             format!("{TRANSPOSE_START}2{TRANSPOSE_END} q")
+        );
+    }
+
+    fn timed_parser_preserves_explicit_press_and_release_events() {
+        let events = parse_timed_note_text(
+            "q {0ms press} q {120ms release}",
+            150.0,
+            120.0,
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(events.len(), 2);
+        assert_eq!(events[0].action, TimedAction::Press);
+        assert_eq!(events[1].action, TimedAction::Release);
+        assert_eq!(events[0].time_seconds, 0.0);
+        assert_eq!(events[1].time_seconds, 0.12);
+        assert_eq!(events[0].key, "q");
+    }
+
+    #[test]
+    fn timed_parser_converts_grid_cells_and_interpolates_missing_times() {
+        let events = parse_timed_note_text(
+            "q w {10g press} e r {30g press}",
+            150.0,
+            120.0,
+        )
+        .unwrap()
+        .unwrap();
+        let press_times: Vec<f64> = events
+            .iter()
+            .filter(|event| event.action == TimedAction::Press)
+            .map(|event| event.time_seconds)
+            .collect();
+        assert_eq!(press_times, vec![0.0, 0.001, 0.002, 0.003]);
+    }
+
+    #[test]
+    fn timed_parser_synthesizes_release_when_no_matching_release_exists() {
+        let events = parse_timed_note_text("q {0ms press}", 150.0, 120.0)
+            .unwrap()
+            .unwrap();
+        assert_eq!(events.len(), 2);
+        assert_eq!(events[0].action, TimedAction::Press);
+        assert_eq!(events[1].action, TimedAction::Release);
+        assert_eq!(events[1].time_seconds, 0.12);
+    }
+
+    #[test]
+    fn timed_parser_keeps_modifier_markers_scoped_to_single_notes() {
+        let events = parse_timed_note_text(
+            "~q {0ms press} q {100ms release} [~we] {150ms press}",
+            150.0,
+            120.0,
+        )
+        .unwrap()
+        .unwrap();
+        let q_press = events.iter().find(|event| event.key == "q" && event.action == TimedAction::Press).unwrap();
+        let chord_press = events.iter().find(|event| event.key == "we" && event.action == TimedAction::Press).unwrap();
+        assert!(q_press.ctrl);
+        assert!(!chord_press.ctrl);
+    }
+
+    #[test]
+    fn timed_parser_interpolates_between_explicit_anchors_and_sorts_stably() {
+        let events = parse_timed_note_text(
+            "q {100ms press} w {100ms press} q {200ms release}",
+            150.0,
+            120.0,
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(events[0].key, "q");
+        assert_eq!(events[0].action, TimedAction::Press);
+        assert_eq!(events[1].key, "w");
+        assert_eq!(events[1].action, TimedAction::Press);
+        assert_eq!(events[0].time_seconds, 0.1);
+        assert_eq!(events[1].time_seconds, 0.1);
+    }
+
+    #[test]
+    fn timed_parser_rejects_invalid_default_timing_and_empty_input_is_none() {
+        assert_eq!(parse_timed_note_text("", 0.0, 0.0).unwrap(), None);
+        assert_eq!(
+            parse_timed_note_text("q", 0.0, 120.0),
+            Err(TimedParseError::InvalidDefaultTiming)
+        );
+        assert_eq!(
+            parse_timed_note_text("q", 150.0, f64::INFINITY),
+            Err(TimedParseError::InvalidDefaultTiming)
         );
     }
 
