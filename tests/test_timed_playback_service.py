@@ -83,7 +83,7 @@ def test_timed_playback_service_can_be_imported_without_qt_or_main_module():
 
 
 def test_timed_playback_ignores_absolute_timestamps_when_pedal_controls_events(monkeypatch):
-    import astrakeys_app.playback_service as playback_service
+    from astrakeys_app import playback_service
 
     host = FakePlaybackHost()
     host.auto_play_no_pedal = False
