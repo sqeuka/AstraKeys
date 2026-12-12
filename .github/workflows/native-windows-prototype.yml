@@ -40,6 +40,8 @@ jobs:
       - name: Check formatting
         working-directory: native
         run: cargo fmt --all -- --check
+      - name: Validate native frontend JavaScript
+        run: node --check native/desktop/frontend/app.js
       - name: Run platform-independent Rust core tests
         working-directory: native
         run: cargo test -p astrakeys-core
