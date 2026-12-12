@@ -141,15 +141,13 @@ from astrakeys_ui.translations import (
 )
 from astrakeys_ui.theme_engine import (
     THEMES,
-    _lerp_rgba,
+    BUILTIN_THEME_KEYS,
     _mk_theme,
-    _parse_color,
-    _rgba_to_str,
     apply_theme,
-    build_qss,
     get_current_theme_key,
     get_theme,
     register_theme,
+    restore_theme_preferences,
     set_current_theme_key,
 )
 from astrakeys_ui.playlist_controller import PlaylistController
@@ -532,11 +530,12 @@ class PlayHistoryDialog(_PlayHistoryDialog):
 class CustomThemeDialog(_CustomThemeDialog):
     """Compatibility wrapper injecting AstraKeys translation and Qt helpers."""
 
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, *, initial_colors=None):
         super().__init__(
             translate=tr,
             button_factory=HoverButton,
             color_picker=QtWidgets.QColorDialog.getColor,
+            initial_colors=initial_colors,
             parent=parent,
         )
 
@@ -835,6 +834,9 @@ class RobloxPianoBot(QtCore.QObject):
                     "game_mistake_percent": self.game_mistake_percent,
                     "lang": tr_obj.lang,
                     "theme": get_current_theme_key(),
+                    "custom_theme": (
+                        dict(THEMES["custom"]) if "custom" in THEMES else None
+                    ),
                     "check_updates_on_start": bool(self.check_updates_on_start),
                     "midi_out_enabled": bool(self.midi_out_enabled),
                     "midi_port_name": self.midi_port_name,
@@ -2110,7 +2112,6 @@ class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
         self._animations = []
         self._last_recording = False
         self._last_playback = False
-        self._theme_anim = None
         self._save_settings_timer = QtCore.QTimer(self)
         self._save_settings_timer.setSingleShot(True)
         self._save_settings_timer.setInterval(500)
@@ -2132,7 +2133,7 @@ class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
             lambda: BugReportDialog(self, keyboard_backend=self.bot.keyboard_backend).exec()
         )
 
-        self.setWindowTitle(tr('app.title'))
+        self.setWindowTitle("AstraKeys")
         self.setWindowOpacity(0.0)
         primary_screen = QtWidgets.QApplication.primaryScreen()
         screen = (
@@ -2269,48 +2270,17 @@ class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
         anim.setEasingCurve(QtCore.QEasingCurve.Type.OutCubic)
         self._keep_anim(anim)
 
-    def _animate_theme(self, target_key, duration=260):
-        
-        if self._theme_anim is not None:
-            try: self._theme_anim.stop()
-            except Exception: pass
-        from_theme = dict(get_theme())
-        to_theme = dict(THEMES[target_key])
+    def _apply_theme(self, target_key):
+        """Apply a palette in one pass instead of restyling the app on every frame."""
         set_current_theme_key(target_key)
-        color_keys = [k for k, v in to_theme.items()
-                        if isinstance(v, str) and (v.startswith('#') or v.startswith('rgb'))]
-        from_parsed = {k: _parse_color(from_theme.get(k, to_theme[k])) for k in color_keys}
-        to_parsed = {k: _parse_color(to_theme[k]) for k in color_keys}
         app = QtWidgets.QApplication.instance()
-        if app is None: return
-        anim = QtCore.QVariantAnimation()
-        anim.setStartValue(0.0); anim.setEndValue(1.0)
-        anim.setDuration(duration)
-        anim.setEasingCurve(QtCore.QEasingCurve.Type.InOutCubic)
-        def tick(t):
-            merged = dict(to_theme)
-            for k in color_keys:
-                merged[k] = _rgba_to_str(_lerp_rgba(from_parsed[k], to_parsed[k], t))
-            app.setStyleSheet(build_qss(merged))
-            if self.overlay_window:
-                ov = self.overlay_window
-                ov.bg_color = merged.get('overlay_bg', ov.bg_color)
-                ov.text_color = merged.get('overlay_text', ov.text_color)
-                ov.accent_color = merged.get('overlay_accent', ov.accent_color)
-                ov.highlight_bg = merged.get('overlay_highlight', ov.highlight_bg)
-                ov.apply_settings()
-        def done():
+        if app is not None:
             apply_theme(app)
-            self.apply_native_titlebar_theme()
-            if self.overlay_window:
-                self.overlay_window._apply_theme_from_current()
-                self.overlay_window.apply_settings()
-            self.bot.save_app_settings()
-            self._theme_anim = None
-        anim.valueChanged.connect(tick)
-        anim.finished.connect(done)
-        self._theme_anim = anim
-        anim.start()
+        self.apply_native_titlebar_theme()
+        if self.overlay_window:
+            self.overlay_window._apply_theme_from_current()
+            self.overlay_window.apply_settings()
+        self.bot.save_app_settings()
 
     def apply_native_titlebar_theme(self):
         """Apply Windows-only native caption colors when DWM is available."""
@@ -2401,6 +2371,8 @@ class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
         elif section == "trainer" and hasattr(self, "trainer_panel"):
             self.trainer_panel.refresh_songs()
         self.main_stack.setCurrentIndex(indexes[section])
+        if hasattr(self, "workspace_section_label"):
+            self.workspace_section_label.setText(tr(f"navigation.{section}"))
         for name, button in self.navigation_buttons.items():
             active = name == section
             button.setChecked(active)
@@ -2435,7 +2407,7 @@ class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
                     elif kind == 'placeholder': widget.setPlaceholderText(text)
                 except Exception:
                     pass
-        self.setWindowTitle(tr('app.title'))
+        self.setWindowTitle("AstraKeys")
         self.apply_native_titlebar_theme()
         self.mode_combo.blockSignals(True)
         self.mode_combo.clear()
@@ -2484,12 +2456,26 @@ class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
         self._retranslate_ui()
 
     def _cycle_theme(self):
-        keys = list(THEMES.keys())
-        i = keys.index(get_current_theme_key())
-        self._animate_theme(keys[(i + 1) % len(keys)], duration=260)
+        """Advance through built-in palettes; keep the custom palette opt-in."""
+        keys = BUILTIN_THEME_KEYS
+        current = get_current_theme_key()
+        next_key = (
+            keys[(keys.index(current) + 1) % len(keys)]
+            if current in keys
+            else keys[0]
+        )
+        self._apply_theme(next_key)
 
     def _open_custom_theme(self):
-        dlg = CustomThemeDialog(self)
+        current_theme = get_theme()
+        dlg = CustomThemeDialog(
+            self,
+            initial_colors=(
+                current_theme["accent"],
+                current_theme["bg"],
+                current_theme["text"],
+            ),
+        )
         if dlg.exec() == QtWidgets.QDialog.DialogCode.Accepted:
             accent, bg, text = dlg.get_colors()
             is_dark = QtGui.QColor(bg).lightness() < 128
@@ -2503,7 +2489,7 @@ class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
                 "custom", "theme_custom.title", is_dark,
                 bg, panel_alt, panel, panel_alt, inp, text, text_muted, text_dim,
                 accent, accent, accent, text if is_dark else bg, border))
-            self._animate_theme("custom", duration=200)
+            self._apply_theme("custom")
 
     def toggle_play(self):
         self.bot.transport_controller.toggle_play()
@@ -3239,8 +3225,10 @@ class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
 
 
 
-def _run_packaged_self_test(report_path=None, *, include_gui=False):
-    """Check that the frozen application contains the runtime modules it needs."""
+def _run_packaged_self_test(
+    report_path=None, *, include_gui=False, screenshot_dir=None
+):
+    """Validate packaged capabilities and, optionally, exercise the real GUI."""
     keyboard_backend = PynputKeyboardBackend()
     checks = {
         "frozen_runtime": IS_PACKAGED_EXECUTABLE,
@@ -3280,7 +3268,6 @@ def _run_packaged_self_test(report_path=None, *, include_gui=False):
     }
     if sys.platform == "win32":
         checks["windows_api"] = WINDOWS_BACKEND.available
-    keyboard_capabilities = keyboard_backend.permission_status().as_dict()
     report = {
         "application": "AstraKeys",
         "version": CURRENT_VERSION,
@@ -3288,7 +3275,7 @@ def _run_packaged_self_test(report_path=None, *, include_gui=False):
         "ok": all(checks.values()),
         "checks": checks,
         "capabilities": {
-            "keyboard": keyboard_capabilities,
+            "keyboard": keyboard_backend.permission_status().as_dict(),
             "window_backend": {
                 "available": WINDOW_BACKEND.available,
                 "platform": platform.system(),
@@ -3296,20 +3283,41 @@ def _run_packaged_self_test(report_path=None, *, include_gui=False):
         },
     }
 
-    # The legacy package self-test validates imports and bundled capabilities,
-    # but does not construct the real desktop window. Release builds opt into
-    # this integration check so startup regressions cannot pass unnoticed.
     if include_gui:
         gui_checks = {
             "main_window_constructed": False,
             "main_window_visible": False,
+            "home_menu_visible": False,
+            "home_cards_rendered": False,
+            "workspace_sections_opened": False,
+            "menu_return_verified": False,
+            "theme_cycle_applies": False,
             "gui_event_loop": False,
         }
-        app = None
-        gui = None
-        runtime = None
+        if screenshot_dir:
+            gui_checks["screenshots_captured"] = False
+        screenshots = []
+        app = gui = runtime = None
         gui_stage = "construct bot"
         gui_error = None
+
+        def capture_gui_state(name):
+            if not screenshot_dir:
+                return
+            os.makedirs(screenshot_dir, exist_ok=True)
+            safe_name = re.sub(r"[^a-z0-9_-]+", "-", name.lower()).strip("-")
+            image_name = f"{BUILD_FLAVOR}-{safe_name}.png"
+            image_path = os.path.join(screenshot_dir, image_name)
+            app.processEvents()
+            pixmap = gui.grab()
+            if pixmap.isNull() or pixmap.width() < 1 or pixmap.height() < 1:
+                raise RuntimeError(f"Qt returned an empty screenshot for {name}")
+            if not pixmap.save(image_path, "PNG"):
+                raise OSError(f"Could not save GUI screenshot: {image_path}")
+            if not os.path.isfile(image_path) or os.path.getsize(image_path) < 512:
+                raise RuntimeError(f"GUI screenshot is missing or incomplete: {image_path}")
+            screenshots.append(image_name)
+
         try:
             bot = RobloxPianoBot([])
             gui_stage = "create Qt application"
@@ -3326,15 +3334,106 @@ def _run_packaged_self_test(report_path=None, *, include_gui=False):
             runtime = bot.application_runtime
             app.aboutToQuit.connect(runtime.stop)
             runtime.start()
+
             gui_stage = "show main window"
             gui.show()
             app.processEvents()
             gui_checks["main_window_visible"] = bool(
                 gui.isVisible() and gui.windowHandle() is not None
             )
+            if not gui_checks["main_window_visible"]:
+                raise RuntimeError("The AstraKeys main window did not become visible")
 
-            # Exercise the real Qt event loop briefly. This also allows the
-            # startup timers (fade-in, titlebar setup, draft restore) to run.
+            gui_stage = "verify home menu"
+            gui_checks["home_menu_visible"] = (
+                gui.root_view_stack.currentWidget() is gui.home_page
+            )
+            if not gui_checks["home_menu_visible"]:
+                raise RuntimeError("The application did not open on the AstraKeys home menu")
+
+            gui_stage = "verify home card rendering"
+            for section, card in gui.home_cards.items():
+                heading = card.findChild(QtWidgets.QLabel, "home_card_title")
+                description = card.findChild(
+                    QtWidgets.QLabel, "home_card_description"
+                )
+                if (
+                    card.width() < 270
+                    or card.height() < 126
+                    or heading is None
+                    or description is None
+                    or not heading.text().strip()
+                    or not description.text().strip()
+                ):
+                    raise RuntimeError(
+                        f"The {section} home card is clipped or has missing text "
+                        f"(size={card.width()}x{card.height()})"
+                    )
+            gui_checks["home_cards_rendered"] = True
+            capture_gui_state("home")
+
+            section_indexes = {
+                "autoplayer": 0, "trainer": 1, "editor": 2, "converter": 3,
+            }
+            completed_sections = []
+            successful_returns = 0
+            for section, expected_index in section_indexes.items():
+                gui_stage = f"open {section} section"
+                card = gui.home_cards.get(section)
+                if card is None:
+                    raise RuntimeError(f"The home menu is missing the {section} card")
+                card.click()
+                app.processEvents()
+                is_open = (
+                    gui.root_view_stack.currentWidget() is gui.workspace_page
+                    and gui.main_stack.currentIndex() == expected_index
+                    and getattr(gui, "current_main_section", None) == section
+                )
+                if not is_open:
+                    raise RuntimeError(f"The {section} card did not open its workspace")
+                completed_sections.append(section)
+                capture_gui_state(f"section-{section}")
+
+                gui_stage = f"return from {section}"
+                gui.back_to_menu_btn.click()
+                app.processEvents()
+                if gui.root_view_stack.currentWidget() is not gui.home_page:
+                    raise RuntimeError(f"Returning from {section} did not restore the home menu")
+                successful_returns += 1
+
+            gui_checks["workspace_sections_opened"] = (
+                completed_sections == list(section_indexes)
+            )
+            gui_checks["menu_return_verified"] = (
+                successful_returns == len(section_indexes)
+            )
+
+            gui_stage = "cycle built-in theme"
+            previous_theme_key = get_current_theme_key()
+            expected_theme = (
+                BUILTIN_THEME_KEYS[
+                    (BUILTIN_THEME_KEYS.index(previous_theme_key) + 1)
+                    % len(BUILTIN_THEME_KEYS)
+                ]
+                if previous_theme_key in BUILTIN_THEME_KEYS
+                else BUILTIN_THEME_KEYS[0]
+            )
+            try:
+                gui.theme_menu_actions["cycle"].trigger()
+                app.processEvents()
+                actual_theme = get_current_theme_key()
+                if actual_theme != expected_theme:
+                    raise RuntimeError(
+                        f"Theme cycle selected {actual_theme!r}; expected {expected_theme!r}"
+                    )
+                gui_checks["theme_cycle_applies"] = True
+                capture_gui_state(f"theme-{actual_theme}")
+            finally:
+                # Restore the original palette so Full/Lite runs are deterministic.
+                if previous_theme_key in THEMES:
+                    gui._apply_theme(previous_theme_key)
+                    app.processEvents()
+
             gui_stage = "run Qt event loop"
             QtCore.QTimer.singleShot(500, app.quit)
             exit_code = app.exec()
@@ -3345,7 +3444,7 @@ def _run_packaged_self_test(report_path=None, *, include_gui=False):
                 "type": type(exc).__name__,
                 "message": str(exc),
             }
-            logger.exception("Packaged GUI startup self-test failed at %s", gui_stage)
+            logger.exception("Packaged GUI integration test failed at %s", gui_stage)
         finally:
             if runtime is not None:
                 try:
@@ -3356,15 +3455,18 @@ def _run_packaged_self_test(report_path=None, *, include_gui=False):
                 try:
                     gui.close()
                 except Exception:
-                    logger.exception("Could not close GUI after startup self-test")
+                    logger.exception("Could not close GUI after GUI self-test")
             if app is not None:
                 try:
                     app.quit()
                 except Exception:
                     pass
 
+        if screenshot_dir:
+            gui_checks["screenshots_captured"] = len(screenshots) >= 6
         checks.update(gui_checks)
         report["gui_startup"] = all(gui_checks.values())
+        report["gui_screenshots"] = screenshots
         if gui_error is not None:
             report["gui_error"] = gui_error
         report["ok"] = all(checks.values())
@@ -3390,7 +3492,6 @@ def _run_packaged_self_test(report_path=None, *, include_gui=False):
         return 0
     return 1
 
-
 def main(argv=None):
     """Run the desktop application or one of its packaged command modes."""
     
@@ -3410,9 +3511,16 @@ def main(argv=None):
             if report_index + 1 >= len(arguments):
                 raise SystemExit("--self-test-report requires a file path")
             report_path = arguments[report_index + 1]
+        screenshot_dir = None
+        if "--self-test-screenshot-dir" in arguments:
+            screenshot_index = arguments.index("--self-test-screenshot-dir")
+            if screenshot_index + 1 >= len(arguments):
+                raise SystemExit("--self-test-screenshot-dir requires a directory path")
+            screenshot_dir = arguments[screenshot_index + 1]
         return _run_packaged_self_test(
             report_path,
             include_gui="--self-test-gui" in arguments,
+            screenshot_dir=screenshot_dir,
         )
 
     # Пустой плейлист по умолчанию — никаких демок, Play на пустой песне ничего не делает.
@@ -3421,9 +3529,8 @@ def main(argv=None):
 
     try:
         try:
-            _t = get_settings_store(SETTINGS_FILE).load().get('theme', 'gold')
-            if _t in THEMES:
-                set_current_theme_key(_t)
+            saved_preferences = get_settings_store(SETTINGS_FILE).load()
+            restore_theme_preferences(saved_preferences)
         except Exception:
             logger.exception("Could not load the saved application theme")
 

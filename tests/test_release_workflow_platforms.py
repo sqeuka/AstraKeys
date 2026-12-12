@@ -8,7 +8,14 @@ def test_release_workflow_builds_and_publishes_native_unix_packages():
     assert "  unix-build:" in workflow
     assert "target: linux-x86_64" in workflow
     assert "target: macos-arm64" in workflow
-    assert "needs: [gate, prepare_release, build, android-build, unix-build]" in workflow
+    assert (
+        "needs: [gate, prepare_release, build, publish-windows-preview, "
+        "android-build, unix-build]" in workflow
+    )
+    assert "publish-windows-preview:" in workflow
+    assert "prerelease: true" in workflow
+    assert "prerelease: false" in workflow
+    assert "Windows preview (Full + Lite)" in workflow
 
     # Each edition is a separate downloadable Actions artifact. Users should
     # never have to download the other edition just to install their choice.

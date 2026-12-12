@@ -6,6 +6,7 @@ import sys
 import pytest
 
 from astrakeys_ui.theme_engine import (
+    BUILTIN_THEME_KEYS,
     THEMES,
     _lerp_rgba,
     _mk_theme,
@@ -17,6 +18,7 @@ from astrakeys_ui.theme_engine import (
     get_current_theme_key,
     get_theme,
     register_theme,
+    restore_theme_preferences,
     set_current_theme_key,
 )
 
@@ -33,6 +35,10 @@ def test_builtin_palettes_have_a_complete_stylesheet_contract():
         "gold", "sand", "blue", "purple", "green", "pink", "red",
         "cyan", "orange", "mono",
     }
+    assert BUILTIN_THEME_KEYS == (
+        "gold", "sand", "blue", "purple", "green", "pink", "red",
+        "cyan", "orange", "mono",
+    )
     for theme in THEMES.values():
         assert required.issubset(theme)
         stylesheet = build_qss(theme)
@@ -41,6 +47,9 @@ def test_builtin_palettes_have_a_complete_stylesheet_contract():
         assert 'QPushButton[role="nav_active"]' in stylesheet
         assert "QWidget#playlist_panel" in stylesheet
         assert "QWidget#player_panel" in stylesheet
+        assert 'QPushButton[role="home_card"]' in stylesheet
+        assert "min-height: 126px;" in stylesheet
+        assert "min-width: 270px;" in stylesheet
         assert theme["accent"] in stylesheet
 
 
@@ -190,3 +199,47 @@ def test_custom_theme_registration_accepts_updates_to_user_palette_but_not_inval
             THEMES.pop("custom", None)
         else:
             THEMES["custom"] = previous
+
+
+
+def test_custom_theme_is_not_added_to_the_builtin_cycle():
+    assert "custom" not in BUILTIN_THEME_KEYS
+    assert "gold" in BUILTIN_THEME_KEYS
+
+
+
+def test_saved_custom_theme_palette_is_restored_before_selecting_it():
+    previous_key = get_current_theme_key()
+    previous_custom = THEMES.get("custom")
+    custom = _mk_theme(
+        "custom", "theme_custom.title", True,
+        "#101820", "#182430", "#202e3a", "#293b49", "#223340",
+        "#f3f6fa", "#b3c0cc", "#71808d",
+        "#42a5f5", "#64b5f6", "#1e88e5", "#07111b", "#38546a",
+    )
+    try:
+        THEMES.pop("custom", None)
+        set_current_theme_key("gold")
+        assert restore_theme_preferences({
+            "theme": "custom",
+            "custom_theme": custom,
+        }) == "custom"
+        assert THEMES["custom"]["accent"] == "#42a5f5"
+        assert get_theme()["bg"] == "#101820"
+    finally:
+        if previous_custom is None:
+            THEMES.pop("custom", None)
+        else:
+            THEMES["custom"] = previous_custom
+        set_current_theme_key(previous_key if previous_key in THEMES else "gold")
+
+
+def test_invalid_saved_custom_palette_falls_back_to_a_builtin_theme():
+    previous_key = get_current_theme_key()
+    try:
+        assert restore_theme_preferences({
+            "theme": "custom",
+            "custom_theme": {"key": "custom", "accent": "not-a-color"},
+        }) == "gold"
+    finally:
+        set_current_theme_key(previous_key if previous_key in THEMES else "gold")

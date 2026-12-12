@@ -16,6 +16,7 @@ class CustomThemeDialog(QtWidgets.QDialog):
         translate: Callable[[str], str],
         button_factory: Callable[[str], QtWidgets.QPushButton],
         color_picker: Callable[[QtGui.QColor, QtWidgets.QWidget], QtGui.QColor],
+        initial_colors: tuple[str, str, str] | None = None,
         parent: QtWidgets.QWidget | None = None,
     ):
         super().__init__(parent)
@@ -31,9 +32,19 @@ class CustomThemeDialog(QtWidgets.QDialog):
         form = QtWidgets.QFormLayout()
         form.setHorizontalSpacing(14)
         form.setVerticalSpacing(12)
-        self.acc_btn = self._color_button("#d4af37")
-        self.bg_btn = self._color_button("#0a0a0a")
-        self.text_btn = self._color_button("#f5f3f1")
+        defaults = ("#d4af37", "#0a0a0a", "#f5f3f1")
+        colors = tuple(initial_colors) if initial_colors is not None else defaults
+        if (
+            len(colors) != 3
+            or any(
+                not isinstance(value, str) or not QtGui.QColor(value).isValid()
+                for value in colors
+            )
+        ):
+            colors = defaults
+        self.acc_btn = self._color_button(colors[0])
+        self.bg_btn = self._color_button(colors[1])
+        self.text_btn = self._color_button(colors[2])
         form.addRow(self._translate("theme_custom.accent"), self.acc_btn)
         form.addRow(self._translate("theme_custom.bg"), self.bg_btn)
         form.addRow(self._translate("theme_custom.text"), self.text_btn)

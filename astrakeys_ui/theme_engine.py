@@ -97,7 +97,8 @@ THEMES = {
         "#d0d0d0", "#ffffff", "#a8a8a8", "#0a0a0a", "#282828"),
 }
 
-_BUILTIN_THEME_KEYS = frozenset(THEMES)
+BUILTIN_THEME_KEYS = tuple(THEMES)
+_BUILTIN_THEME_KEYS = frozenset(BUILTIN_THEME_KEYS)
 
 _current_theme_key = "gold"
 
@@ -178,6 +179,25 @@ def register_theme(theme):
 
 def get_theme():
     return THEMES.get(_current_theme_key, THEMES["gold"])
+
+
+def restore_theme_preferences(settings):
+    """Restore a saved custom palette before selecting the saved theme key."""
+    if not isinstance(settings, Mapping):
+        settings = {}
+
+    saved_custom = settings.get("custom_theme")
+    if isinstance(saved_custom, Mapping) and saved_custom.get("key") == "custom":
+        try:
+            register_theme(saved_custom)
+        except (TypeError, ValueError):
+            # A damaged custom palette must never prevent startup with a built-in.
+            pass
+
+    theme_key = settings.get("theme", "gold")
+    if not isinstance(theme_key, str) or theme_key not in THEMES:
+        theme_key = "gold"
+    return set_current_theme_key(theme_key)
 
 
 _REQUIRED_THEME_FIELDS = frozenset({
@@ -360,14 +380,14 @@ def build_qss(t):
         border: 1px solid {t['danger']};
     }}
     QPushButton[role="danger"]:hover {{ background: {t['danger']}; color: #ffffff; }}
-    QPushButton[role="icon"] {{
+    QPushButton[role="icon"], QToolButton[role="icon"] {{
         background: transparent;
         border: 1px solid transparent;
         border-radius: 8px;
         padding: 0 7px;
         font-size: 11pt;
     }}
-    QPushButton[role="icon"]:hover {{
+    QPushButton[role="icon"]:hover, QToolButton[role="icon"]:hover {{
         background: {t['accent_soft']};
         border-color: {t['border_accent']};
     }}
@@ -517,6 +537,80 @@ def build_qss(t):
         border: 1px solid {t['border']};
         border-radius: 11px;
     }}
+    QFrame#workspace_toolbar {{
+        background: {t['panel']};
+        border-bottom: 1px solid {t['border']};
+    }}
+    QPushButton[role="back"] {{
+        background: transparent;
+        color: {t['text_muted']};
+        border: 1px solid {t['border']};
+        border-radius: 8px;
+        padding: 5px 12px;
+        font-weight: 600;
+    }}
+    QPushButton[role="back"]:hover {{
+        background: {t['panel_alt']};
+        color: {t['text']};
+        border-color: {t['border_accent']};
+    }}
+    QPushButton[role="home_card"] {{
+        background: {t['panel']};
+        color: {t['text']};
+        border: 1px solid {t['border']};
+        border-radius: 15px;
+        text-align: left;
+        padding: 0;
+        min-width: 270px;
+        min-height: 126px;
+    }}
+    QPushButton[role="home_card"]:hover {{
+        background: {t['panel_alt']};
+        border: 1px solid {t['accent']};
+    }}
+    QPushButton[role="home_card"]:pressed {{
+        background: {t['selection']};
+    }}
+    QLabel#home_title {{
+        color: {t['accent']};
+        font-size: 30pt;
+        font-weight: 800;
+        background: transparent;
+    }}
+    QLabel#home_subtitle {{
+        color: {t['text_muted']};
+        font-size: 10.5pt;
+        background: transparent;
+        padding-top: 5px;
+    }}
+    QLabel#home_card_icon {{
+        color: {t['accent']};
+        font-size: 21pt;
+        font-weight: 700;
+        background: transparent;
+    }}
+    QLabel#home_card_title {{
+        color: {t['text']};
+        font-size: 13pt;
+        font-weight: 700;
+        background: transparent;
+    }}
+    QLabel#home_card_arrow {{
+        color: {t['accent']};
+        font-size: 23pt;
+        background: transparent;
+    }}
+    QLabel#home_card_description {{
+        color: {t['text_muted']};
+        font-size: 9pt;
+        background: transparent;
+    }}
+    QLabel#workspace_section_title {{
+        color: {t['text']};
+        font-size: 11pt;
+        font-weight: 700;
+        background: transparent;
+    }}
     QWidget#playlist_panel, QWidget#player_panel {{
         background: {t['panel']};
         border: 1px solid {t['border']};
@@ -567,11 +661,13 @@ def apply_theme(app):
     app.setStyleSheet(build_qss(get_theme()))
 
 __all__ = [
+    "BUILTIN_THEME_KEYS",
     "THEMES",
     "apply_theme",
     "build_qss",
     "get_current_theme_key",
     "get_theme",
     "register_theme",
+    "restore_theme_preferences",
     "set_current_theme_key",
 ]

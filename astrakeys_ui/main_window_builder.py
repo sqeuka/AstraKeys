@@ -38,12 +38,24 @@ def build_main_window(
     title_layout.addWidget(title)
     title_layout.addStretch()
 
-    self.theme_btn = self._icon_btn("◐", "titlebar.theme_tooltip", size=32)
+    self.theme_btn = QtWidgets.QToolButton()
+    self.theme_btn.setText("◐")
+    self.theme_btn.setProperty("role", "icon")
+    self.theme_btn.setFixedSize(36, 32)
+    self.theme_btn.setToolTip(translate("titlebar.theme_tooltip"))
+    self.theme_btn.setAccessibleName(translate("titlebar.theme_tooltip"))
+    self._i18n_widgets.setdefault("titlebar.theme_tooltip", []).append(
+        ("tooltip", self.theme_btn)
+    )
     theme_menu = QtWidgets.QMenu(self.theme_btn)
     cycle_theme_action = theme_menu.addAction(translate("titlebar.theme_tooltip"))
-    cycle_theme_action.triggered.connect(self._cycle_theme)
+    cycle_theme_action.triggered.connect(
+        lambda _checked=False: self._cycle_theme()
+    )
     custom_theme_action = theme_menu.addAction(translate("titlebar.custom_theme"))
-    custom_theme_action.triggered.connect(self._open_custom_theme)
+    custom_theme_action.triggered.connect(
+        lambda _checked=False: self._open_custom_theme()
+    )
     self._i18n_widgets.setdefault("titlebar.theme_tooltip", []).append(
         ("text", cycle_theme_action)
     )
@@ -55,6 +67,9 @@ def build_main_window(
         "custom": custom_theme_action,
     }
     self.theme_btn.setMenu(theme_menu)
+    self.theme_btn.setPopupMode(
+        QtWidgets.QToolButton.ToolButtonPopupMode.InstantPopup
+    )
     title_layout.addWidget(self.theme_btn)
 
     self.lang_combo = QtWidgets.QComboBox()
@@ -106,6 +121,163 @@ def build_main_window(
     accent.setFixedHeight(1)
     root.addWidget(accent)
 
+    self.root_view_stack = QtWidgets.QStackedWidget(self)
+    self.root_view_stack.setObjectName("root_view_stack")
+    root.addWidget(self.root_view_stack, 1)
+
+    self.home_page = QtWidgets.QWidget()
+    self.home_page.setObjectName("home_page")
+    home_layout = QtWidgets.QVBoxLayout(self.home_page)
+    home_layout.setContentsMargins(28, 24, 28, 28)
+    home_layout.setSpacing(0)
+    home_layout.addStretch(1)
+
+    self.home_title_label = QtWidgets.QLabel("AstraKeys")
+    self.home_title_label.setObjectName("home_title")
+    self.home_title_label.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
+    home_layout.addWidget(self.home_title_label)
+
+    home_subtitle = QtWidgets.QLabel(translate("home.subtitle"))
+    home_subtitle.setObjectName("home_subtitle")
+    home_subtitle.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
+    home_subtitle.setWordWrap(True)
+    home_layout.addWidget(home_subtitle)
+    self._i18n_widgets.setdefault("home.subtitle", []).append(
+        ("text", home_subtitle)
+    )
+    home_layout.addSpacing(30)
+
+    cards_host = QtWidgets.QWidget()
+    cards_host.setObjectName("home_cards_host")
+    cards_host.setMaximumWidth(760)
+    cards_grid = QtWidgets.QGridLayout(cards_host)
+    cards_grid.setContentsMargins(0, 0, 0, 0)
+    cards_grid.setHorizontalSpacing(14)
+    cards_grid.setVerticalSpacing(14)
+
+    self.home_cards = {}
+    home_card_specs = (
+        ("autoplayer", "navigation.autoplayer", "home.autoplayer_description", "▶"),
+        ("trainer", "navigation.trainer", "home.trainer_description", "♫"),
+        ("editor", "navigation.editor", "home.editor_description", "✎"),
+        ("converter", "navigation.converter", "home.converter_description", "⇄"),
+    )
+
+    def open_workspace_section(section: str):
+        self.set_main_section(section)
+        self.root_view_stack.setCurrentWidget(self.workspace_page)
+        title.setVisible(True)
+
+    for index, (section, title_key, description_key, symbol) in enumerate(
+        home_card_specs
+    ):
+        card = QtWidgets.QPushButton()
+        card.setObjectName(f"home_{section}_card")
+        card.setProperty("role", "home_card")
+        card.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
+        card.setMinimumSize(270, 126)
+        card.setAccessibleName(translate(title_key))
+        card.setAccessibleDescription(translate(description_key))
+        card_layout = QtWidgets.QVBoxLayout(card)
+        card_layout.setContentsMargins(18, 15, 18, 15)
+        card_layout.setSpacing(8)
+
+        card_heading = QtWidgets.QHBoxLayout()
+        card_icon = QtWidgets.QLabel(symbol)
+        card_icon.setObjectName("home_card_icon")
+        card_icon.setAttribute(
+            QtCore.Qt.WidgetAttribute.WA_TransparentForMouseEvents
+        )
+        card_name = QtWidgets.QLabel(translate(title_key))
+        card_name.setObjectName("home_card_title")
+        card_name.setAttribute(
+            QtCore.Qt.WidgetAttribute.WA_TransparentForMouseEvents
+        )
+        card_heading.addWidget(card_icon)
+        card_heading.addWidget(card_name)
+        card_heading.addStretch(1)
+        card_arrow = QtWidgets.QLabel("›")
+        card_arrow.setObjectName("home_card_arrow")
+        card_arrow.setAttribute(
+            QtCore.Qt.WidgetAttribute.WA_TransparentForMouseEvents
+        )
+        card_heading.addWidget(card_arrow)
+        card_layout.addLayout(card_heading)
+
+        card_description = QtWidgets.QLabel(translate(description_key))
+        card_description.setObjectName("home_card_description")
+        card_description.setWordWrap(True)
+        card_description.setAttribute(
+            QtCore.Qt.WidgetAttribute.WA_TransparentForMouseEvents
+        )
+        card_layout.addWidget(card_description)
+        card_layout.addStretch(1)
+
+        self._i18n_widgets.setdefault(title_key, []).append(
+            ("text", card_name)
+        )
+        self._i18n_widgets.setdefault(description_key, []).append(
+            ("text", card_description)
+        )
+        card.clicked.connect(
+            lambda _checked=False, target=section: open_workspace_section(target)
+        )
+        self.home_cards[section] = card
+        cards_grid.addWidget(card, index // 2, index % 2)
+
+    home_layout.addWidget(
+        cards_host, 0, QtCore.Qt.AlignmentFlag.AlignHCenter
+    )
+    home_layout.addStretch(1)
+    self.root_view_stack.addWidget(self.home_page)
+
+    self.workspace_page = QtWidgets.QWidget()
+    self.workspace_page.setObjectName("workspace_page")
+    workspace_layout = QtWidgets.QVBoxLayout(self.workspace_page)
+    workspace_layout.setContentsMargins(0, 0, 0, 0)
+    workspace_layout.setSpacing(0)
+
+    workspace_toolbar = QtWidgets.QFrame()
+    workspace_toolbar.setObjectName("workspace_toolbar")
+    workspace_toolbar_layout = QtWidgets.QHBoxLayout(workspace_toolbar)
+    workspace_toolbar_layout.setContentsMargins(14, 7, 14, 7)
+    workspace_toolbar_layout.setSpacing(12)
+
+    self.back_to_menu_btn = self._tr_btn(
+        "navigation.back_to_menu", workspace_toolbar_layout
+    )
+    self.back_to_menu_btn.setObjectName("back_to_menu_btn")
+    self.back_to_menu_btn.setProperty("role", "back")
+    self.back_to_menu_btn.setFixedHeight(32)
+    self.back_to_menu_btn.setCursor(
+        QtCore.Qt.CursorShape.PointingHandCursor
+    )
+
+    self.workspace_section_label = QtWidgets.QLabel(
+        translate("navigation.autoplayer")
+    )
+    self.workspace_section_label.setObjectName("workspace_section_title")
+    workspace_toolbar_layout.addWidget(self.workspace_section_label, 1)
+
+    def show_home_menu():
+        if (
+            getattr(self, "current_main_section", None) == "trainer"
+            and hasattr(self, "trainer_panel")
+        ):
+            self.trainer_panel.deactivate()
+        self.root_view_stack.setCurrentWidget(self.home_page)
+        title.setVisible(False)
+
+    self.back_to_menu_btn.clicked.connect(
+        lambda _checked=False: show_home_menu()
+    )
+    workspace_layout.addWidget(workspace_toolbar)
+    self.root_view_stack.addWidget(self.workspace_page)
+    self._i18n_widgets.setdefault("navigation.back_to_menu", []).append(
+        ("text", self.back_to_menu_btn)
+    )
+    title.setVisible(False)
+
     navigation = QtWidgets.QFrame()
     navigation.setObjectName("main_navigation")
     navigation_layout = QtWidgets.QHBoxLayout(navigation)
@@ -141,7 +313,7 @@ def build_main_window(
     self.editor_nav_btn = add_navigation_button(
         "editor", "navigation.editor"
     )
-    root.addWidget(navigation)
+    workspace_layout.addWidget(navigation)
 
     # ── Autoplayer ──────────────────────────────────────────────────
     autoplay_page = QtWidgets.QWidget()
@@ -576,7 +748,7 @@ def build_main_window(
     converter_layout.addStretch(1)
     self.main_stack.addWidget(converter_page)
 
-    root.addWidget(self.main_stack, 1)
+    workspace_layout.addWidget(self.main_stack, 1)
 
     # The keyboard hints remain available through the status/diagnostics
     # workflow, but are hidden from the compact player surface by default.
@@ -601,7 +773,8 @@ def build_main_window(
     self.pos_lbl = QtWidgets.QLabel("0/0")
     self.pos_lbl.setObjectName("status_pos")
     status_layout.addWidget(self.pos_lbl)
-    root.addWidget(statusbar)
+    workspace_layout.addWidget(statusbar)
 
     self._configure_edition_ui()
     self.set_main_section("autoplayer")
+    self.root_view_stack.setCurrentWidget(self.home_page)

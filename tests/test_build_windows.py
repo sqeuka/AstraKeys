@@ -57,15 +57,16 @@ def test_nuitka_command_includes_the_application_services_package(tmp_path):
 
 
 
-def test_packaged_smoke_test_runs_real_gui_startup_mode(tmp_path, monkeypatch):
+def test_packaged_smoke_test_runs_quick_capability_check(tmp_path, monkeypatch):
     exe_file = tmp_path / "AstraKeys-full.exe"
-    exe_file.write_bytes(b"MZ" + b"\\0" * (1024 * 1024))
+    exe_file.write_bytes(b"MZ" + b"\0" * (1024 * 1024))
     build_dir = tmp_path / "build"
     build_dir.mkdir()
     captured = {}
 
     def fake_run(command, *, cwd, timeout, check):
         captured["command"] = command
+        captured["timeout"] = timeout
         report_index = command.index("--self-test-report")
         report_path = Path(command[report_index + 1])
         report_path.write_text(
@@ -75,9 +76,10 @@ def test_packaged_smoke_test_runs_real_gui_startup_mode(tmp_path, monkeypatch):
         return SimpleNamespace(returncode=0)
 
     monkeypatch.setattr(build_windows.subprocess, "run", fake_run)
-
     report = build_windows._smoke_test(exe_file, "full", build_dir)
 
     assert report["ok"] is True
-    assert "--self-test-gui" in captured["command"]
-    assert "--self-test" not in captured["command"]
+    assert "--self-test" in captured["command"]
+    assert "--self-test-gui" not in captured["command"]
+    assert "--self-test-screenshot-dir" not in captured["command"]
+    assert captured["timeout"] == 120

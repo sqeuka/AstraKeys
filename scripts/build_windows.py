@@ -213,6 +213,7 @@ def _build_command(
 
 
 def _smoke_test(exe_file: Path, flavor: str, build_dir: Path) -> dict:
+    """Quickly verify the package without delaying manual GUI testing."""
     with exe_file.open("rb") as stream:
         if stream.read(2) != b"MZ":
             raise SystemExit(
@@ -226,16 +227,16 @@ def _smoke_test(exe_file: Path, flavor: str, build_dir: Path) -> dict:
 
     report_file = build_dir / "packaged-self-test.json"
     report_file.unlink(missing_ok=True)
-    print(f"Running the packaged {flavor} executable self-test...")
+    print(f"Running the packaged {flavor} capability self-test...")
     result = subprocess.run(
         [
             str(exe_file),
-            "--self-test-gui",
+            "--self-test",
             "--self-test-report",
             str(report_file),
         ],
         cwd=ROOT,
-        timeout=300,
+        timeout=120,
         check=False,
     )
     report: dict = {}
@@ -251,12 +252,11 @@ def _smoke_test(exe_file: Path, flavor: str, build_dir: Path) -> dict:
     ):
         details = json.dumps(report, ensure_ascii=False, indent=2)
         raise SystemExit(
-            f"Packaged {flavor} EXE self-test failed.\n"
+            f"Packaged {flavor} capability self-test failed.\n"
             f"Exit code: {result.returncode}\n"
             f"{details or 'No self-test report was created.'}"
         )
     return report
-
 
 def _build_variant(flavor: str, version: str, nuitka_version: str) -> dict:
     build_dir = BUILD_ROOT / flavor

@@ -80,10 +80,18 @@ class BuilderHost(QtWidgets.QWidget):
     def _configure_edition_ui(self):
         self.calls.append("configure_edition")
 
+    def _cycle_theme(self):
+        self.calls.append(("_cycle_theme",))
+
+    def _open_custom_theme(self):
+        self.calls.append(("_open_custom_theme",))
+
     def set_main_section(self, section):
         self.calls.append(("section", section))
         indices = {"autoplayer": 0, "trainer": 1, "editor": 2, "converter": 3}
         self.main_stack.setCurrentIndex(indices[section])
+        if hasattr(self, "workspace_section_label"):
+            self.workspace_section_label.setText(f"navigation.{section}")
         for name, button in self.navigation_buttons.items():
             button.setChecked(name == section)
 
@@ -112,9 +120,26 @@ def test_build_main_window_constructs_all_sections_and_major_controls():
 
     _build(host)
 
+    assert host.root_view_stack.currentWidget() is host.home_page
     assert host.main_stack.count() == 4
     assert host.main_stack.currentIndex() == 0
-    assert set(host.navigation_buttons) == {"converter", "autoplayer", "trainer", "editor"}
+    assert list(host.home_cards) == [
+        "autoplayer", "trainer", "editor", "converter"
+    ]
+    assert host.home_title_label.text() == "AstraKeys"
+    assert host.findChild(QtWidgets.QLabel, "app_title").isHidden()
+    assert list(host.navigation_buttons) == [
+        "converter", "autoplayer", "trainer", "editor"
+    ]
+    assert host.findChild(QtWidgets.QLabel, "app_title").text() == "AstraKeys"
+    assert isinstance(host.theme_btn, QtWidgets.QToolButton)
+    assert (
+        host.theme_btn.popupMode()
+        == QtWidgets.QToolButton.ToolButtonPopupMode.InstantPopup
+    )
+    assert [action.text() for action in host.theme_btn.menu().actions()] == [
+        "titlebar.theme_tooltip", "titlebar.custom_theme"
+    ]
     assert host.navigation_buttons["autoplayer"].isChecked()
     assert host.playlist_tabs.count() == 2
     assert host.shared_search_type.count() == 3
@@ -130,6 +155,12 @@ def test_build_main_window_constructs_all_sections_and_major_controls():
         for button in host.navigation_buttons.values()
     )
     assert host.calls[-2:] == ["configure_edition", ("section", "autoplayer")]
+    for section, card in host.home_cards.items():
+        assert card.minimumHeight() >= 126, section
+        heading = card.findChild(QtWidgets.QLabel, "home_card_title")
+        description = card.findChild(QtWidgets.QLabel, "home_card_description")
+        assert heading is not None and heading.text(), section
+        assert description is not None and description.text(), section
 
 
 def test_navigation_buttons_switch_the_main_stack_and_selected_state():
@@ -137,6 +168,9 @@ def test_navigation_buttons_switch_the_main_stack_and_selected_state():
     host = BuilderHost()
 
     _build(host, flavor="lite")
+
+    host.home_cards["autoplayer"].click()
+    assert host.root_view_stack.currentWidget() is host.workspace_page
 
     host.navigation_buttons["trainer"].click()
     assert host.main_stack.currentIndex() == 1
@@ -146,3 +180,29 @@ def test_navigation_buttons_switch_the_main_stack_and_selected_state():
     assert host.main_stack.currentIndex() == 2
     assert host.navigation_buttons["editor"].isChecked()
     assert not host.publish_song_btn.isVisible()
+
+    host.back_to_menu_btn.click()
+    assert host.root_view_stack.currentWidget() is host.home_page
+
+    host.home_cards["autoplayer"].click()
+    assert host.root_view_stack.currentWidget() is host.workspace_page
+    assert host.main_stack.currentIndex() == 0
+    assert not host.findChild(QtWidgets.QLabel, "app_title").isHidden()
+    assert host.back_to_menu_btn.text() == "navigation.back_to_menu"
+
+    host.back_to_menu_btn.click()
+    assert host.root_view_stack.currentWidget() is host.home_page
+
+    host.home_cards["trainer"].click()
+    assert host.root_view_stack.currentWidget() is host.workspace_page
+    assert host.main_stack.currentIndex() == 1
+    assert host.workspace_section_label.text() == "navigation.trainer"
+
+    host.back_to_menu_btn.click()
+    assert host.root_view_stack.currentWidget() is host.home_page
+    assert host.findChild(QtWidgets.QLabel, "app_title").isHidden()
+
+    host.theme_menu_actions["cycle"].trigger()
+    assert host.calls[-1][0] == "_cycle_theme"
+    host.theme_menu_actions["custom"].trigger()
+    assert host.calls[-1][0] == "_open_custom_theme"

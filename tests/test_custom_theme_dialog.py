@@ -16,13 +16,14 @@ def _get_application():
     return application
 
 
-def _create_dialog(color_picker=None):
+def _create_dialog(color_picker=None, initial_colors=None):
     if color_picker is None:
         color_picker = lambda _initial, _parent: QtGui.QColor()
     return CustomThemeDialog(
         translate=lambda key: key,
         button_factory=QtWidgets.QPushButton,
         color_picker=color_picker,
+        initial_colors=initial_colors,
     )
 
 
@@ -62,4 +63,17 @@ def test_custom_theme_dialog_keeps_current_value_when_picker_is_cancelled():
     dialog._pick(dialog.bg_btn)
 
     assert dialog.get_colors() == ("#d4af37", "#0a0a0a", "#f5f3f1")
+    dialog.close()
+
+
+
+def test_custom_theme_dialog_starts_from_the_active_palette():
+    _get_application()
+    colors = ("#123456", "#f0e8dc", "#20252a")
+    dialog = _create_dialog(initial_colors=colors)
+
+    assert dialog.get_colors() == colors
+    assert dialog.acc_btn.text() == colors[0]
+    assert dialog.bg_btn.text() == colors[1]
+    assert dialog.text_btn.text() == colors[2]
     dialog.close()
