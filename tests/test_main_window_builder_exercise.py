@@ -157,3 +157,8 @@ def test_navigation_buttons_switch_the_main_stack_and_selected_state():
     assert host.main_stack.currentIndex() == 2
     assert host.navigation_buttons["editor"].isChecked()
     assert not host.publish_song_btn.isVisible()
+
+    host.theme_menu_actions["cycle"].trigger()
+    assert host.calls[-1][0] == "_cycle_theme"
+    host.theme_menu_actions["custom"].trigger()
+    assert host.calls[-1][0] == "_open_custom_theme"
