@@ -294,9 +294,21 @@ mod tests {
         assert_eq!(
             parse_song_text("~[dJG]"),
             vec![NoteToken::Chord(vec![
-                KeyPress { key: 'd', shift: false, ctrl: true },
-                KeyPress { key: 'j', shift: true, ctrl: true },
-                KeyPress { key: 'g', shift: true, ctrl: true },
+                KeyPress {
+                    key: 'd',
+                    shift: false,
+                    ctrl: true,
+                },
+                KeyPress {
+                    key: 'j',
+                    shift: true,
+                    ctrl: true,
+                },
+                KeyPress {
+                    key: 'g',
+                    shift: true,
+                    ctrl: true,
+                },
             ])]
         );
     }
