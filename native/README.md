@@ -9,7 +9,7 @@ This isolated migration prototype is not the shipped AstraKeys app and does not 
 - The current Python/Qt app remains production until the replacement reaches tested feature parity.
 
 ## First vertical slice
-A small Tauri shell and Rust notation preview validate the build/runtime footprint and establish the native core boundary. This does not claim playback, MIDI or trainer parity.
+A Tauri shell and Rust notation preview validate the build/runtime footprint and establish the native core boundary. The independent Rust core now handles untimed notation, timed-note anchors, press/release pairing, interpolation, implicit release generation, grid timing and Ctrl markers. The desktop preview can display both untimed tokens and the timed event timeline. This still does not claim real keyboard playback, MIDI I/O or trainer parity.
 
 ## Migration order
 1. Note parsing and modifier semantics with shared golden fixtures.
