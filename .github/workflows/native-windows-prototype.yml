@@ -5,11 +5,11 @@ on:
     branches:
       - experiment/rust-tauri-native-shell
     paths:
-      - "native/desktop/**"
+      - "native/**"
       - ".github/workflows/native-windows-prototype.yml"
   pull_request:
     paths:
-      - "native/desktop/**"
+      - "native/**"
       - ".github/workflows/native-windows-prototype.yml"
   workflow_dispatch:
 
@@ -36,20 +36,20 @@ jobs:
       - name: Cache Cargo dependencies
         uses: swatinem/rust-cache@v2
         with:
-          workspaces: native/desktop/src-tauri -> target
+          workspaces: native -> target
       - name: Check formatting
-        working-directory: native/desktop/src-tauri
+        working-directory: native
         run: cargo fmt --all -- --check
-      - name: Run Rust core tests
-        working-directory: native/desktop/src-tauri
-        run: cargo test
+      - name: Run platform-independent Rust core tests
+        working-directory: native
+        run: cargo test -p astrakeys-core
       - name: Build release executable
-        working-directory: native/desktop/src-tauri
-        run: cargo build --release
+        working-directory: native
+        run: cargo build -p astrakeys-native --release
       - name: Measure executable
         shell: pwsh
         run: |
-          $exe = "native/desktop/src-tauri/target/release/astrakeys-native.exe"
+          $exe = "native/target/release/astrakeys-native.exe"
           if (!(Test-Path $exe)) { throw "Native executable not found: $exe" }
           $item = Get-Item $exe
           $mb = [math]::Round($item.Length / 1MB, 2)
@@ -63,7 +63,7 @@ jobs:
         with:
           name: AstraKeys-native-windows-prototype
           path: |
-            native/desktop/src-tauri/target/release/astrakeys-native.exe
+            native/target/release/astrakeys-native.exe
             native-size-report.txt
           if-no-files-found: error
           retention-days: 14
