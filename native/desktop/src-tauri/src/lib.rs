@@ -1,7 +1,6 @@
 use serde::Serialize;
 
-const ROBLOX_KEYS: &str =
-    "1234567890qwertyuiopasdfghjklzxcvbnmQWERTYUIOPASDFGHJKLZXCVBNM!@#$%^&*()_-+{}:;\"'<>,.?/|\\~";
+const ROBLOX_KEYS: &str = "1234567890qwertyuiopasdfghjklzxcvbnmQWERTYUIOPASDFGHJKLZXCVBNM!@#$%^&*()_-+{}:;\"'<>,.?/|\\~";
 
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]
 pub struct KeyPress {
@@ -34,15 +33,30 @@ fn normalize_key(value: char, ctrl: bool) -> Option<KeyPress> {
         (value.to_ascii_lowercase(), true)
     } else {
         match value {
-            '!' => ('1', true), '@' => ('2', true), '#' => ('3', true),
-            '$' => ('4', true), '%' => ('5', true), '^' => ('6', true),
-            '&' => ('7', true), '*' => ('8', true), '(' => ('9', true),
-            ')' => ('0', true), '_' => ('-', true), '+' => ('=', true),
-            '{' => ('[', true), '}' => (']', true), ':' => (';', true),
-            '"' => ('\'', true), '<' => (',', true), '>' => ('.', true),
-            '?' => ('/', true), '|' => ('\\', true), _ => (value, false),
+            '!' => ('1', true),
+            '@' => ('2', true),
+            '#' => ('3', true),
+            '$' => ('4', true),
+            '%' => ('5', true),
+            '^' => ('6', true),
+            '&' => ('7', true),
+            '*' => ('8', true),
+            '(' => ('9', true),
+            ')' => ('0', true),
+            '_' => ('-', true),
+            '+' => ('=', true),
+            '{' => ('[', true),
+            '}' => (']', true),
+            ':' => (';', true),
+            '"' => ('\'', true),
+            '<' => (',', true),
+            '>' => ('.', true),
+            '?' => ('/', true),
+            '|' => ('\\', true),
+            _ => (value, false),
         }
     };
+
     if is_note_key(value) {
         Some(KeyPress { key, shift, ctrl })
     } else {
@@ -62,10 +76,12 @@ pub fn parse_song_text(input: &str) -> Vec<NoteToken> {
 
     while index < chars.len() {
         let current = chars[index];
+
         if current.is_whitespace() {
             index += 1;
             continue;
         }
+
         if current == '\u{1}' {
             let start = index + 1;
             if let Some(relative_end) = chars[start..].iter().position(|ch| *ch == '\u{2}') {
@@ -77,9 +93,11 @@ pub fn parse_song_text(input: &str) -> Vec<NoteToken> {
                 index = end + 1;
                 continue;
             }
+
             index += 1;
             continue;
         }
+
         if current == '{' {
             if let Some(relative_end) = chars[index + 1..].iter().position(|ch| *ch == '}') {
                 index += relative_end + 2;
@@ -88,14 +106,18 @@ pub fn parse_song_text(input: &str) -> Vec<NoteToken> {
             }
             continue;
         }
+
         if current == '[' {
             if let Some(relative_end) = chars[index + 1..].iter().position(|ch| *ch == ']') {
                 let end = index + relative_end + 1;
                 let mut chord = Vec::new();
                 let mut modifier_pending = ctrl_pending;
                 ctrl_pending = false;
+
                 for ch in chars[index + 1..end].iter().copied() {
-                    if ch.is_whitespace() { continue; }
+                    if ch.is_whitespace() {
+                        continue;
+                    }
                     if ch == '~' {
                         modifier_pending = true;
                         continue;
@@ -105,26 +127,31 @@ pub fn parse_song_text(input: &str) -> Vec<NoteToken> {
                         modifier_pending = false;
                     }
                 }
+
                 if !chord.is_empty() {
                     tokens.push(NoteToken::Chord(chord));
                 }
                 index = end + 1;
                 continue;
             }
+
             index += 1;
             continue;
         }
+
         if current == '~' {
             ctrl_pending = true;
             index += 1;
             continue;
         }
+
         if let Some(key) = normalize_key(current, ctrl_pending) {
             tokens.push(NoteToken::Key(key));
             ctrl_pending = false;
         }
         index += 1;
     }
+
     tokens
 }
 
@@ -163,49 +190,76 @@ pub fn run() {
 mod tests {
     use super::{parse_song_text, KeyPress, NoteToken};
 
+    fn key(value: char, shift: bool, ctrl: bool) -> NoteToken {
+        NoteToken::Key(KeyPress {
+            key: value,
+            shift,
+            ctrl,
+        })
+    }
+
     #[test]
     fn parses_single_notes_and_skips_whitespace() {
-        assert_eq!(parse_song_text("a s d"), vec![
-            NoteToken::Key(KeyPress { key:'a', shift:false, ctrl:false }),
-            NoteToken::Key(KeyPress { key:'s', shift:false, ctrl:false }),
-            NoteToken::Key(KeyPress { key:'d', shift:false, ctrl:false }),
-        ]);
+        assert_eq!(
+            parse_song_text("a s d"),
+            vec![key('a', false, false), key('s', false, false), key('d', false, false)]
+        );
     }
 
     #[test]
     fn parses_chord_and_modifier_groups_without_losing_physical_keys() {
-        assert_eq!(parse_song_text("[d~sJG]"), vec![
-            NoteToken::Chord(vec![
-                KeyPress { key:'d', shift:false, ctrl:false },
-                KeyPress { key:'s', shift:false, ctrl:true },
-                KeyPress { key:'j', shift:true, ctrl:false },
-                KeyPress { key:'g', shift:true, ctrl:false },
-            ])
-        ]);
+        assert_eq!(
+            parse_song_text("[d~sJG]"),
+            vec![NoteToken::Chord(vec![
+                KeyPress {
+                    key: 'd',
+                    shift: false,
+                    ctrl: false,
+                },
+                KeyPress {
+                    key: 's',
+                    shift: false,
+                    ctrl: true,
+                },
+                KeyPress {
+                    key: 'j',
+                    shift: true,
+                    ctrl: false,
+                },
+                KeyPress {
+                    key: 'g',
+                    shift: true,
+                    ctrl: false,
+                },
+            ])]
+        );
     }
 
     #[test]
     fn parses_shift_symbols_and_uppercase_letters() {
-        assert_eq!(parse_song_text("!A_"), vec![
-            NoteToken::Key(KeyPress { key:'1', shift:true, ctrl:false }),
-            NoteToken::Key(KeyPress { key:'a', shift:true, ctrl:false }),
-            NoteToken::Key(KeyPress { key:'-', shift:true, ctrl:false }),
-        ]);
+        assert_eq!(
+            parse_song_text("!A_"),
+            vec![
+                key('1', true, false),
+                key('a', true, false),
+                key('-', true, false)
+            ]
+        );
     }
 
     #[test]
     fn applies_ctrl_marker_to_the_next_key() {
-        assert_eq!(parse_song_text("~s a"), vec![
-            NoteToken::Key(KeyPress { key:'s', shift:false, ctrl:true }),
-            NoteToken::Key(KeyPress { key:'a', shift:false, ctrl:false }),
-        ]);
+        assert_eq!(
+            parse_song_text("~s a"),
+            vec![key('s', false, true), key('a', false, false)]
+        );
     }
 
     #[test]
     fn parses_transpose_markers_and_ignores_timed_metadata() {
-        assert_eq!(parse_song_text("\u{1}+3\u{2} a {150ms press}"), vec![
-            NoteToken::Transpose(3),
-            NoteToken::Key(KeyPress { key:'a', shift:false, ctrl:false }),
-        ]);
+        assert_eq!(
+            parse_song_text("\u{1}+3\u{2} a {150ms press}"),
+            vec![NoteToken::Transpose(3), key('a', false, false)]
+        );
     }
 }
