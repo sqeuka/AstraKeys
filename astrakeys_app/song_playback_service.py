@@ -332,7 +332,6 @@ class SongPlaybackService:
                         # the note, so the tempo controls rhythm rather than hold.
                         host._wait_until(no_pedal_deadline, wait_cancelled)
                         if host.hold_star:
-                            pedal_cycle_generation = host._pedal_pressed_generation
                             pedal_was_down = True
                             host._wait_pedal_release(timeout=10.0)
                         elif (
