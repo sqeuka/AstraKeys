@@ -1,0 +1,85 @@
+name: Native Rust prototype
+
+on:
+  push:
+    branches:
+      - experiment/rust-slint-desktop-shell
+    paths:
+      - "native/**"
+      - "docs/NATIVE_DESKTOP_EXPERIMENT.md"
+      - ".github/workflows/native-rust-prototype.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-rust-prototype-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Rust + Slint (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - windows-latest
+          - ubuntu-24.04
+          - macos-15
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Install Linux window-system development libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            pkg-config \
+            libx11-dev \
+            libxkbcommon-dev \
+            libxkbcommon-x11-0 \
+            libwayland-dev \
+            libxkbcommon-dev \
+            libegl1-mesa-dev \
+            libgles2-mesa-dev \
+            libfontconfig1-dev
+
+      - name: Install stable Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Compile and run Rust tests
+        working-directory: native
+        run: |
+          cargo test
+          cargo build --release
+
+      - name: Report release executable size (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $exe = Get-Item "native/target/release/astrakeys-native-spike.exe"
+          "Native prototype size: $($exe.Length) bytes ($([math]::Round($exe.Length / 1MB, 2)) MiB)"
+          "Native prototype size: $($exe.Length) bytes" | Out-File -FilePath native/target/release/size.txt -Encoding ascii
+
+      - name: Report release executable size (Unix)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          BIN="native/target/release/astrakeys-native-spike"
+          SIZE="$(wc -c < "$BIN" | tr -d ' ')"
+          echo "Native prototype size: ${SIZE} bytes"
+          printf '%s bytes\n' "$SIZE" > native/target/release/size.txt
+
+      - name: Upload Windows prototype executable
+        if: runner.os == 'Windows'
+        uses: actions/upload-artifact@v6
+        with:
+          name: AstraKeys-native-slint-windows
+          path: |
+            native/target/release/astrakeys-native-spike.exe
+            native/target/release/size.txt
+          if-no-files-found: error
+          retention-days: 7
