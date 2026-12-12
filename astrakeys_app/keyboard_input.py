@@ -32,7 +32,7 @@ class KeyboardInputRouter:
         get_pedal_keys: Callable[[], Iterable[str]],
         on_hotkey: Callable[[str], object],
         on_pedal_state: Callable[[bool], object],
-        on_note_event: Callable[[str, str], object],
+        on_note_event: Callable[[str, str, frozenset[str]], object],
         platform_name: str | None = None,
     ):
         self.backend = backend
@@ -45,6 +45,27 @@ class KeyboardInputRouter:
         self._pressed: set[str] = set()
         self._held_key_state = KeyboardKeyState()
         self._suppressed_hotkey_releases: set[tuple[str, object]] = set()
+        self._held_modifiers: dict[tuple[str, object], frozenset[str]] = {}
+
+    @staticmethod
+    def _special_key_name(key: Any) -> str | None:
+        """Return a stable name for non-character keys such as F2."""
+        name = getattr(key, "name", None)
+        if isinstance(name, str) and name:
+            return name.lower()
+        rendered = str(key).strip().lower()
+        if rendered.startswith("<key.") and rendered.endswith(">"):
+            rendered = rendered[1:-1]
+        if rendered.startswith("key."):
+            candidate = rendered[4:]
+            if candidate and candidate.replace("_", "").isalnum():
+                return candidate
+        return None
+
+    def _active_modifiers(self) -> frozenset[str]:
+        return frozenset(
+            name for name in ("ctrl", "shift", "alt") if name in self._pressed
+        )
 
     def _key_identity(self, key: Any) -> tuple[str, object]:
         virtual_key = getattr(key, "vk", None)
@@ -54,9 +75,9 @@ class KeyboardInputRouter:
         except (TypeError, ValueError, OverflowError):
             pass
 
-        name = getattr(key, "name", None)
+        name = self._special_key_name(key)
         if name:
-            return ("name", str(name).lower())
+            return ("name", name)
         return ("char", getattr(key, "char", None))
 
     def _normalized_key_char(self, key: Any) -> str | None:
@@ -68,9 +89,9 @@ class KeyboardInputRouter:
         )
 
     def _base_name(self, key: Any) -> str | None:
-        name = getattr(key, "name", None)
+        name = self._special_key_name(key)
         if name:
-            return str(name).lower()
+            return name
 
         char = self._normalized_key_char(key)
         return char.lower() if char else None
@@ -126,6 +147,7 @@ class KeyboardInputRouter:
 
             identity = self._key_identity(key)
             self._held_key_state.press(identity, key_char, base)
+            self._held_modifiers[identity] = self._active_modifiers()
             self._pressed.add(base)
             matched_action = self._matched_hotkey(base)
             if matched_action is not None:
@@ -136,7 +158,7 @@ class KeyboardInputRouter:
             elif key_char is not None and key_char in set(self.get_pedal_keys()):
                 self.on_pedal_state(True)
             elif key_char is not None and len(key_char) == 1 and is_valid_key(key_char):
-                self.on_note_event(key_char, "press")
+                self.on_note_event(key_char, "press", self._held_modifiers.get(identity, self._active_modifiers()))
         except Exception:
             logger.exception("Keyboard input on_press callback failed")
 
@@ -150,6 +172,7 @@ class KeyboardInputRouter:
 
             identity = self._key_identity(key)
             stored_key = self._held_key_state.release(identity)
+            stored_modifiers = self._held_modifiers.pop(identity, self._active_modifiers())
             if stored_key is None:
                 key_char = self._normalized_key_char(key)
                 base = self._base_name(key)
@@ -166,7 +189,7 @@ class KeyboardInputRouter:
             if key_char is not None and key_char in set(self.get_pedal_keys()):
                 self.on_pedal_state(False)
             elif key_char is not None and len(key_char) == 1 and is_valid_key(key_char):
-                self.on_note_event(key_char, "release")
+                self.on_note_event(key_char, "release", stored_modifiers)
         except Exception:
             logger.exception("Keyboard input on_release callback failed")
 

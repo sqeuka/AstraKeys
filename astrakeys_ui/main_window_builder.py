@@ -278,42 +278,10 @@ def build_main_window(
     )
     title.setVisible(False)
 
-    navigation = QtWidgets.QFrame()
-    navigation.setObjectName("main_navigation")
-    navigation_layout = QtWidgets.QHBoxLayout(navigation)
-    navigation_layout.setContentsMargins(10, 7, 10, 7)
-    navigation_layout.setSpacing(7)
-
+    # Home cards are the only module selector. Keep this stack alive so
+    # switching workspaces never recreates module state.
     self.main_stack = QtWidgets.QStackedWidget()
     self.navigation_buttons = {}
-
-    def add_navigation_button(section: str, key: str):
-        button = self._tr_btn(key)
-        button.setCheckable(True)
-        button.setProperty("role", "nav")
-        button.setMinimumHeight(36)
-        button.setMaximumHeight(40)
-        button.clicked.connect(
-            lambda _checked=False, target=section: self.set_main_section(target)
-        )
-        self.navigation_buttons[section] = button
-        navigation_layout.addWidget(button, 1)
-        return button
-
-    # Keep the requested order in the primary navigation.
-    self.converter_nav_btn = add_navigation_button(
-        "converter", "navigation.converter"
-    )
-    self.autoplayer_nav_btn = add_navigation_button(
-        "autoplayer", "navigation.autoplayer"
-    )
-    self.trainer_nav_btn = add_navigation_button(
-        "trainer", "navigation.trainer"
-    )
-    self.editor_nav_btn = add_navigation_button(
-        "editor", "navigation.editor"
-    )
-    workspace_layout.addWidget(navigation)
 
     # ── Autoplayer ──────────────────────────────────────────────────
     autoplay_page = QtWidgets.QWidget()

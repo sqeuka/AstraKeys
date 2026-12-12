@@ -2312,7 +2312,6 @@ class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
 
         self.theme_menu_actions["custom"].setVisible(False)
         self.more_menu_actions["log"].setVisible(False)
-        self.converter_nav_btn.hide()
         if self.playlist_tabs.count() > 1:
             self.playlist_tabs.removeTab(1)
         self.playlist_tabs.tabBar().hide()
