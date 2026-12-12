@@ -141,6 +141,7 @@ from astrakeys_ui.translations import (
 )
 from astrakeys_ui.theme_engine import (
     THEMES,
+    BUILTIN_THEME_KEYS,
     _lerp_rgba,
     _mk_theme,
     _parse_color,
@@ -532,11 +533,12 @@ class PlayHistoryDialog(_PlayHistoryDialog):
 class CustomThemeDialog(_CustomThemeDialog):
     """Compatibility wrapper injecting AstraKeys translation and Qt helpers."""
 
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, *, initial_colors=None):
         super().__init__(
             translate=tr,
             button_factory=HoverButton,
             color_picker=QtWidgets.QColorDialog.getColor,
+            initial_colors=initial_colors,
             parent=parent,
         )
 
@@ -2110,7 +2112,6 @@ class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
         self._animations = []
         self._last_recording = False
         self._last_playback = False
-        self._theme_anim = None
         self._save_settings_timer = QtCore.QTimer(self)
         self._save_settings_timer.setSingleShot(True)
         self._save_settings_timer.setInterval(500)
@@ -2132,7 +2133,7 @@ class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
             lambda: BugReportDialog(self, keyboard_backend=self.bot.keyboard_backend).exec()
         )
 
-        self.setWindowTitle(tr('app.title'))
+        self.setWindowTitle("AstraKeys")
         self.setWindowOpacity(0.0)
         primary_screen = QtWidgets.QApplication.primaryScreen()
         screen = (
@@ -2269,48 +2270,17 @@ class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
         anim.setEasingCurve(QtCore.QEasingCurve.Type.OutCubic)
         self._keep_anim(anim)
 
-    def _animate_theme(self, target_key, duration=260):
-        
-        if self._theme_anim is not None:
-            try: self._theme_anim.stop()
-            except Exception: pass
-        from_theme = dict(get_theme())
-        to_theme = dict(THEMES[target_key])
+    def _apply_theme(self, target_key):
+        """Apply a palette in one pass instead of restyling the app on every frame."""
         set_current_theme_key(target_key)
-        color_keys = [k for k, v in to_theme.items()
-                        if isinstance(v, str) and (v.startswith('#') or v.startswith('rgb'))]
-        from_parsed = {k: _parse_color(from_theme.get(k, to_theme[k])) for k in color_keys}
-        to_parsed = {k: _parse_color(to_theme[k]) for k in color_keys}
         app = QtWidgets.QApplication.instance()
-        if app is None: return
-        anim = QtCore.QVariantAnimation()
-        anim.setStartValue(0.0); anim.setEndValue(1.0)
-        anim.setDuration(duration)
-        anim.setEasingCurve(QtCore.QEasingCurve.Type.InOutCubic)
-        def tick(t):
-            merged = dict(to_theme)
-            for k in color_keys:
-                merged[k] = _rgba_to_str(_lerp_rgba(from_parsed[k], to_parsed[k], t))
-            app.setStyleSheet(build_qss(merged))
-            if self.overlay_window:
-                ov = self.overlay_window
-                ov.bg_color = merged.get('overlay_bg', ov.bg_color)
-                ov.text_color = merged.get('overlay_text', ov.text_color)
-                ov.accent_color = merged.get('overlay_accent', ov.accent_color)
-                ov.highlight_bg = merged.get('overlay_highlight', ov.highlight_bg)
-                ov.apply_settings()
-        def done():
+        if app is not None:
             apply_theme(app)
-            self.apply_native_titlebar_theme()
-            if self.overlay_window:
-                self.overlay_window._apply_theme_from_current()
-                self.overlay_window.apply_settings()
-            self.bot.save_app_settings()
-            self._theme_anim = None
-        anim.valueChanged.connect(tick)
-        anim.finished.connect(done)
-        self._theme_anim = anim
-        anim.start()
+        self.apply_native_titlebar_theme()
+        if self.overlay_window:
+            self.overlay_window._apply_theme_from_current()
+            self.overlay_window.apply_settings()
+        self.bot.save_app_settings()
 
     def apply_native_titlebar_theme(self):
         """Apply Windows-only native caption colors when DWM is available."""
@@ -2435,7 +2405,7 @@ class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
                     elif kind == 'placeholder': widget.setPlaceholderText(text)
                 except Exception:
                     pass
-        self.setWindowTitle(tr('app.title'))
+        self.setWindowTitle("AstraKeys")
         self.apply_native_titlebar_theme()
         self.mode_combo.blockSignals(True)
         self.mode_combo.clear()
@@ -2484,12 +2454,26 @@ class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
         self._retranslate_ui()
 
     def _cycle_theme(self):
-        keys = list(THEMES.keys())
-        i = keys.index(get_current_theme_key())
-        self._animate_theme(keys[(i + 1) % len(keys)], duration=260)
+        """Advance through built-in palettes; keep the custom palette opt-in."""
+        keys = BUILTIN_THEME_KEYS
+        current = get_current_theme_key()
+        next_key = (
+            keys[(keys.index(current) + 1) % len(keys)]
+            if current in keys
+            else keys[0]
+        )
+        self._apply_theme(next_key)
 
     def _open_custom_theme(self):
-        dlg = CustomThemeDialog(self)
+        current_theme = get_theme()
+        dlg = CustomThemeDialog(
+            self,
+            initial_colors=(
+                current_theme["accent"],
+                current_theme["bg"],
+                current_theme["text"],
+            ),
+        )
         if dlg.exec() == QtWidgets.QDialog.DialogCode.Accepted:
             accent, bg, text = dlg.get_colors()
             is_dark = QtGui.QColor(bg).lightness() < 128
@@ -2503,7 +2487,7 @@ class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
                 "custom", "theme_custom.title", is_dark,
                 bg, panel_alt, panel, panel_alt, inp, text, text_muted, text_dim,
                 accent, accent, accent, text if is_dark else bg, border))
-            self._animate_theme("custom", duration=200)
+            self._apply_theme("custom")
 
     def toggle_play(self):
         self.bot.transport_controller.toggle_play()
