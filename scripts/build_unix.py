@@ -80,6 +80,7 @@ def _build_command(
         "nuitka",
         "--mode=app",
         "--enable-plugin=pyqt6",
+        "--noinclude-qt-translations",
         "--assume-yes-for-downloads",
         "--company-name=AstraKeys",
         f"--product-name={output_name}",

@@ -159,6 +159,7 @@ def _build_command(
         "nuitka",
         "--mode=onefile",
         "--enable-plugin=pyqt6",
+        "--noinclude-qt-translations",
         "--msvc=latest",
         "--assume-yes-for-downloads",
         "--windows-console-mode=disable",

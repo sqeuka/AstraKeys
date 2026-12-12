@@ -66,6 +66,7 @@ def test_macos_command_uses_app_bundle_without_windows_options(tmp_path):
 
     assert "--mode=app" in command
     assert "--enable-plugin=pyqt6" in command
+    assert "--noinclude-qt-translations" in command
     assert "--macos-app-name=AstraKeys-full" in command
     assert "--noinclude-dlls=*.dll" in command
     assert "--noinclude-data-files=*.dll" in command
