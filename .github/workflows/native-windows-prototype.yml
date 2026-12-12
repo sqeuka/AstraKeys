@@ -44,7 +44,7 @@ jobs:
         run: node --check native/desktop/frontend/app.js
       - name: Run platform-independent Rust core tests
         working-directory: native
-        run: cargo test -p astrakeys-core
+        run: cargo test --workspace
       - name: Build release executable
         working-directory: native
         run: cargo build -p astrakeys-native --release
