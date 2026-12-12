@@ -1,7 +1,5 @@
-use regex::{Captures, Regex};
 use serde::Serialize;
 use std::fmt;
-use std::sync::OnceLock;
 
 pub const TIMED_GRID_STEP_MS: f64 = 0.1;
 pub const MAX_TIMED_EVENT_MS: f64 = 86_400_000.0;
@@ -9,31 +7,11 @@ pub const MAX_TIMED_EVENT_MS: f64 = 86_400_000.0;
 const ROBLOX_KEYS: &str =
     "1234567890qwertyuiopasdfghjklzxcvbnmQWERTYUIOPASDFGHJKLZXCVBNM!@#$%^&*()_-+{}:;\"'<>,.?/|\\~";
 
-static MIXED_TOKEN_RE: OnceLock<Regex> = OnceLock::new();
-
-fn mixed_token_regex() -> &'static Regex {
-    MIXED_TOKEN_RE.get_or_init(|| {
-        Regex::new(
-            r"(?i)(\[[^\]]+\]|[^\s{}]+)(?:\s*\{\s*(\d+(?:\.\d+)?)\s*(ms|g)\s+(press|release)\s*\})?",
-        )
-        .expect("the built-in timed-note token expression is valid")
-    })
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TimedNoteAction {
     Press,
     Release,
-}
-
-impl TimedNoteAction {
-    fn from_capture(value: Option<&str>) -> Self {
-        match value {
-            Some(value) if value.eq_ignore_ascii_case("release") => Self::Release,
-            _ => Self::Press,
-        }
-    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -66,8 +44,124 @@ struct ParsedToken {
     ctrl: bool,
 }
 
-fn capture_text<'h>(captures: &Captures<'h>, index: usize) -> Option<&'h str> {
-    captures.get(index).map(|capture| capture.as_str())
+enum AnnotationParse {
+    NoMatch,
+    InvalidValue { next_index: usize },
+    Valid {
+        milliseconds: f64,
+        action: TimedNoteAction,
+        next_index: usize,
+    },
+}
+
+fn skip_whitespace(chars: &[char], mut index: usize) -> usize {
+    while index < chars.len() && chars[index].is_whitespace() {
+        index += 1;
+    }
+    index
+}
+
+fn next_token_end(chars: &[char], start: usize) -> usize {
+    if chars[start] == '[' {
+        if let Some(relative_end) = chars[start + 1..].iter().position(|ch| *ch == ']') {
+            let end = start + relative_end + 1;
+            if end > start + 1 {
+                return end + 1;
+            }
+        }
+    }
+
+    let mut end = start;
+    while end < chars.len()
+        && !chars[end].is_whitespace()
+        && chars[end] != '{'
+        && chars[end] != '}'
+    {
+        end += 1;
+    }
+    end
+}
+
+fn parse_annotation(chars: &[char], token_end: usize) -> AnnotationParse {
+    let mut index = skip_whitespace(chars, token_end);
+    if index >= chars.len() || chars[index] != '{' {
+        return AnnotationParse::NoMatch;
+    }
+    index += 1;
+    index = skip_whitespace(chars, index);
+
+    let number_start = index;
+    while index < chars.len() && chars[index].is_ascii_digit() {
+        index += 1;
+    }
+    if index == number_start {
+        return AnnotationParse::NoMatch;
+    }
+
+    if index < chars.len() && chars[index] == '.' {
+        index += 1;
+        let decimal_start = index;
+        while index < chars.len() && chars[index].is_ascii_digit() {
+            index += 1;
+        }
+        if index == decimal_start {
+            return AnnotationParse::NoMatch;
+        }
+    }
+
+    let number: String = chars[number_start..index].iter().collect();
+    index = skip_whitespace(chars, index);
+
+    let unit_start = index;
+    while index < chars.len() && chars[index].is_ascii_alphabetic() {
+        index += 1;
+    }
+    let unit: String = chars[unit_start..index].iter().collect();
+    if !unit.eq_ignore_ascii_case("ms") && !unit.eq_ignore_ascii_case("g") {
+        return AnnotationParse::NoMatch;
+    }
+
+    index = skip_whitespace(chars, index);
+    let action_start = index;
+    while index < chars.len() && chars[index].is_ascii_alphabetic() {
+        index += 1;
+    }
+    let action_text: String = chars[action_start..index].iter().collect();
+    let action = if action_text.eq_ignore_ascii_case("press") {
+        TimedNoteAction::Press
+    } else if action_text.eq_ignore_ascii_case("release") {
+        TimedNoteAction::Release
+    } else {
+        return AnnotationParse::NoMatch;
+    };
+
+    index = skip_whitespace(chars, index);
+    if index >= chars.len() || chars[index] != '}' {
+        return AnnotationParse::NoMatch;
+    }
+    let next_index = index + 1;
+
+    let Ok(value) = number.parse::<f64>() else {
+        return AnnotationParse::InvalidValue { next_index };
+    };
+    let milliseconds = if unit.eq_ignore_ascii_case("g") {
+        value * TIMED_GRID_STEP_MS
+    } else {
+        value
+    };
+
+    if !milliseconds.is_finite()
+        || milliseconds < 0.0
+        || milliseconds > MAX_TIMED_EVENT_MS
+    {
+        return AnnotationParse::InvalidValue { next_index };
+    }
+
+    AnnotationParse::Valid {
+        milliseconds,
+        action,
+        next_index,
+    }
 }
 
 fn normalize_token_keys(raw: &str) -> String {
@@ -86,25 +180,6 @@ fn normalize_token_keys(raw: &str) -> String {
         .collect()
 }
 
-fn parse_anchor_time(captures: &Captures<'_>) -> Option<Option<f64>> {
-    let Some(value) = capture_text(captures, 2) else {
-        return Some(None);
-    };
-    let parsed = value.parse::<f64>().ok()?;
-    let unit = capture_text(captures, 3)?;
-    let milliseconds = if unit.eq_ignore_ascii_case("g") {
-        parsed * TIMED_GRID_STEP_MS
-    } else {
-        parsed
-    };
-
-    if !milliseconds.is_finite() || milliseconds < 0.0 || milliseconds > MAX_TIMED_EVENT_MS {
-        return None;
-    }
-
-    Some(Some(milliseconds))
-}
-
 fn round_event_seconds(milliseconds: f64) -> f64 {
     let seconds = milliseconds / 1000.0;
     (seconds * 10_000.0).round_ties_even() / 10_000.0
@@ -116,48 +191,54 @@ fn sorted_key_chars(value: &str) -> Vec<char> {
     keys
 }
 
-/// Parse AstraKeys' mixed timed-notes notation.
-///
-/// This ports the Python parser semantics:
-/// - explicit press/release time anchors;
-/// - 0.1 ms grid cells for the grid unit;
-/// - interpolation before, between and after explicit anchors;
-/// - one implicit release for each press without a matching whole-chord release;
-/// - partial chord releases do not release an earlier full chord;
-/// - Ctrl markers are consumed by the next valid token, but do not flag a chord.
-pub fn parse_timed_note_text(
-    text: &str,
-    default_gap_ms: f64,
-    hold_ms: f64,
-) -> Result<Option<Vec<TimedNoteEvent>>, TimedNotesError> {
-    if text.is_empty() {
-        return Ok(None);
-    }
-    if !default_gap_ms.is_finite() || default_gap_ms <= 0.0 || default_gap_ms > MAX_TIMED_EVENT_MS {
-        return Err(TimedNotesError::InvalidDefaultGap);
-    }
-    if !hold_ms.is_finite() || hold_ms <= 0.0 || hold_ms > MAX_TIMED_EVENT_MS {
-        return Err(TimedNotesError::InvalidHold);
-    }
-
+fn parse_tokens(text: &str) -> Vec<ParsedToken> {
+    let chars: Vec<char> = text.chars().collect();
     let mut tokens = Vec::new();
+    let mut index = 0;
     let mut ctrl_pending = false;
 
-    for captures in mixed_token_regex().captures_iter(text) {
-        let raw_keys = capture_text(&captures, 1).unwrap_or_default().trim();
+    while index < chars.len() {
+        while index < chars.len()
+            && (chars[index].is_whitespace() || chars[index] == '{' || chars[index] == '}')
+        {
+            index += 1;
+        }
+        if index >= chars.len() {
+            break;
+        }
+
+        let start = index;
+        let end = next_token_end(&chars, start);
+        if end <= start {
+            index += 1;
+            continue;
+        }
+
+        let raw_keys: String = chars[start..end].iter().collect();
+        let raw_keys = raw_keys.trim();
         if raw_keys.contains('~') {
             ctrl_pending = true;
         }
 
         let keys = normalize_token_keys(&raw_keys.replace('~', ""));
         if keys.is_empty() {
+            index = end;
             continue;
         }
 
-        // Invalid timestamps discard only this token. A pending Ctrl marker
-        // remains pending, matching the original Python parser's ordering.
-        let Some(time_ms) = parse_anchor_time(&captures) else {
-            continue;
+        let (time_ms, action, next_index) = match parse_annotation(&chars, end) {
+            AnnotationParse::NoMatch => (None, TimedNoteAction::Press, end),
+            AnnotationParse::InvalidValue { next_index } => {
+                // A syntactically valid but out-of-range timestamp discards only
+                // this token. A pending Ctrl marker remains pending.
+                index = next_index;
+                continue;
+            }
+            AnnotationParse::Valid {
+                milliseconds,
+                action,
+                next_index,
+            } => (Some(milliseconds), action, next_index),
         };
 
         let is_chord = keys.chars().count() > 1;
@@ -167,11 +248,38 @@ pub fn parse_timed_note_text(
         tokens.push(ParsedToken {
             keys,
             time_ms,
-            action: TimedNoteAction::from_capture(capture_text(&captures, 4)),
+            action,
             ctrl,
         });
+        index = next_index;
     }
 
+    tokens
+}
+
+/// Parse AstraKeys' mixed timed-notes notation without a runtime regex dependency.
+///
+/// Supports explicit press/release anchors, 0.1 ms grid cells, interpolation,
+/// implicit releases, whole-chord release matching and Ctrl marker semantics.
+pub fn parse_timed_note_text(
+    text: &str,
+    default_gap_ms: f64,
+    hold_ms: f64,
+) -> Result<Option<Vec<TimedNoteEvent>>, TimedNotesError> {
+    if text.is_empty() {
+        return Ok(None);
+    }
+    if !default_gap_ms.is_finite()
+        || default_gap_ms <= 0.0
+        || default_gap_ms > MAX_TIMED_EVENT_MS
+    {
+        return Err(TimedNotesError::InvalidDefaultGap);
+    }
+    if !hold_ms.is_finite() || hold_ms <= 0.0 || hold_ms > MAX_TIMED_EVENT_MS {
+        return Err(TimedNotesError::InvalidHold);
+    }
+
+    let tokens = parse_tokens(text);
     if tokens.is_empty() {
         return Ok(None);
     }
@@ -272,8 +380,6 @@ pub fn parse_timed_note_text(
             if future.action == TimedNoteAction::Release {
                 matching_release_found = true;
             }
-            // A matching release is used; a repeated press or release of a
-            // different chord ends the search only when its keys match exactly.
             break;
         }
 
@@ -294,7 +400,9 @@ pub fn parse_timed_note_text(
 
 #[cfg(test)]
 mod tests {
-    use super::{parse_timed_note_text, TimedNoteAction, TimedNotesError, MAX_TIMED_EVENT_MS};
+    use super::{
+        parse_timed_note_text, TimedNoteAction, TimedNotesError, MAX_TIMED_EVENT_MS,
+    };
 
     fn compact(events: &[super::TimedNoteEvent]) -> Vec<(String, TimedNoteAction, f64, bool)> {
         events
@@ -382,10 +490,13 @@ mod tests {
 
     #[test]
     fn interpolates_before_between_and_after_anchors() {
-        let events =
-            parse_timed_note_text("q w e {300ms press} r t {900ms release} u", 150.0, 120.0)
-                .unwrap()
-                .unwrap();
+        let events = parse_timed_note_text(
+            "q w e {300ms press} r t {900ms release} u",
+            150.0,
+            120.0,
+        )
+        .unwrap()
+        .unwrap();
 
         let press_times: Vec<(String, f64)> = events
             .iter()
@@ -495,5 +606,16 @@ mod tests {
         assert!(events
             .iter()
             .any(|event| { event.key == "w" && event.action == TimedNoteAction::Press }));
+    }
+
+    #[test]
+    fn malformed_annotation_does_not_remove_the_note_token() {
+        let events = parse_timed_note_text("q {150ms invalid}", 150.0, 120.0)
+            .unwrap()
+            .unwrap();
+
+        assert!(events.iter().any(|event| {
+            event.key == "q" && event.action == TimedNoteAction::Press && event.time == 0.0
+        }));
     }
 }
