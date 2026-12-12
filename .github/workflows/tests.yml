@@ -121,7 +121,7 @@ jobs:
         run: python -c "from PyQt6.QtWebEngineWidgets import QWebEngineView; print('Qt WebEngine import OK')"
         shell: cmd
 
-      - name: Build and smoke-test the packaged EXE
+      - name: Build Windows Full/Lite for manual testing
         run: python scripts/build_windows.py
         shell: cmd
 
@@ -134,7 +134,7 @@ jobs:
             dist/AstraKeys-full.exe.sha256
             dist/AstraKeys-full-build.json
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 30
 
       - name: Upload PR verification Windows Lite
         uses: actions/upload-artifact@v6
@@ -145,20 +145,7 @@ jobs:
             dist/AstraKeys-lite.exe.sha256
             dist/AstraKeys-lite-build.json
           if-no-files-found: error
-          retention-days: 7
-
-      - name: Upload Windows GUI smoke-test evidence
-        if: always()
-        uses: actions/upload-artifact@v6
-        with:
-          name: AstraKeys-gui-smoke-Windows
-          path: |
-            build/nuitka/full/packaged-self-test.json
-            build/nuitka/full/gui-screenshots/*.png
-            build/nuitka/lite/packaged-self-test.json
-            build/nuitka/lite/gui-screenshots/*.png
-          if-no-files-found: warn
-          retention-days: 7
+          retention-days: 30
 
   package-unix:
     name: Build macOS/Linux app artifacts

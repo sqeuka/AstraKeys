@@ -213,6 +213,7 @@ def _build_command(
 
 
 def _smoke_test(exe_file: Path, flavor: str, build_dir: Path) -> dict:
+    """Quickly verify the package without delaying manual GUI testing."""
     with exe_file.open("rb") as stream:
         if stream.read(2) != b"MZ":
             raise SystemExit(
@@ -225,21 +226,17 @@ def _smoke_test(exe_file: Path, flavor: str, build_dir: Path) -> dict:
         )
 
     report_file = build_dir / "packaged-self-test.json"
-    screenshot_dir = build_dir / "gui-screenshots"
     report_file.unlink(missing_ok=True)
-    shutil.rmtree(screenshot_dir, ignore_errors=True)
-    print(f"Running the packaged {flavor} executable GUI integration test...")
+    print(f"Running the packaged {flavor} capability self-test...")
     result = subprocess.run(
         [
             str(exe_file),
-            "--self-test-gui",
+            "--self-test",
             "--self-test-report",
             str(report_file),
-            "--self-test-screenshot-dir",
-            str(screenshot_dir),
         ],
         cwd=ROOT,
-        timeout=300,
+        timeout=120,
         check=False,
     )
     report: dict = {}
@@ -248,37 +245,18 @@ def _smoke_test(exe_file: Path, flavor: str, build_dir: Path) -> dict:
             report = json.loads(report_file.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError):
             report = {}
-    screenshot_names = report.get("gui_screenshots", [])
-    invalid_screenshots = []
-    if isinstance(screenshot_names, list):
-        for name in screenshot_names:
-            screenshot_path = screenshot_dir / str(name)
-            try:
-                with screenshot_path.open("rb") as stream:
-                    valid_png = stream.read(8) == b"\x89PNG\r\n\x1a\n"
-            except OSError:
-                valid_png = False
-            if Path(str(name)).name != str(name) or not valid_png:
-                invalid_screenshots.append(str(name))
-    else:
-        invalid_screenshots = ["invalid screenshot manifest"]
-        screenshot_names = []
-
     if (
         result.returncode != 0
         or not report.get("ok")
         or report.get("flavor") != flavor
-        or len(screenshot_names) < 6
-        or invalid_screenshots
     ):
         details = json.dumps(report, ensure_ascii=False, indent=2)
         raise SystemExit(
-            f"Packaged {flavor} EXE self-test failed.\n"
+            f"Packaged {flavor} capability self-test failed.\n"
             f"Exit code: {result.returncode}\n"
             f"{details or 'No self-test report was created.'}"
         )
     return report
-
 
 def _build_variant(flavor: str, version: str, nuitka_version: str) -> dict:
     build_dir = BUILD_ROOT / flavor

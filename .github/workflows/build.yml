@@ -300,7 +300,7 @@ jobs:
             echo "- Source commit: `$release_sha`"
           } >> "$GITHUB_STEP_SUMMARY"
 
-          echo "Prepared $tag. The tag and GitHub Release will be created only after the EXE passes all build checks."
+          echo "Prepared $tag. Windows Full/Lite will be published first; macOS/Linux/Android assets will follow after their checks pass."
 
   build:
     name: Build Windows x64 executable
@@ -378,7 +378,7 @@ jobs:
         run: pytest -q
         shell: cmd
 
-      - name: Build, optionally sign, and smoke-test EXE
+      - name: Build, optionally sign, and run the quick package self-test
         run: python scripts/build_windows.py
         shell: cmd
         env:
@@ -406,6 +406,67 @@ jobs:
           path: release-staging/lite/*
           if-no-files-found: error
           retention-days: 30
+
+  publish-windows-preview:
+    name: Publish Windows Full/Lite prerelease immediately
+    needs: [gate, prepare_release, build]
+    if: ${{ needs.gate.outputs.enabled == 'true' && needs.prepare_release.result == 'success' && needs.build.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - name: Download Windows Full edition
+        uses: actions/download-artifact@v7
+        with:
+          name: AstraKeys-windows-x64-full
+          path: release
+
+      - name: Download Windows Lite edition
+        uses: actions/download-artifact@v7
+        with:
+          name: AstraKeys-windows-x64-lite
+          path: release
+
+      - name: Remove previous release before a requested replacement
+        if: ${{ needs.prepare_release.outputs.rebuild_release == 'true' }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ needs.prepare_release.outputs.release_tag }}
+        run: gh release delete "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag
+
+      - name: Publish Windows preview release
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ needs.prepare_release.outputs.release_tag }}
+          target_commitish: ${{ needs.prepare_release.outputs.release_sha }}
+          name: AstraKeys ${{ needs.prepare_release.outputs.release_tag }} — Windows preview (Full + Lite)
+          prerelease: true
+          make_latest: false
+          body: |
+            ## Windows preview — Full and Lite
+
+            Windows Full and Lite are published first so they can be downloaded and tested immediately.
+
+            macOS, Linux and Android packages will be attached to this same release after their platform-specific build and smoke tests pass. The release will then be promoted from prerelease to stable.
+          files: |
+            release/AstraKeys-full.exe
+            release/AstraKeys-full.exe.sha256
+            release/AstraKeys-full-build.json
+            release/AstraKeys-lite.exe
+            release/AstraKeys-lite.exe.sha256
+            release/AstraKeys-lite-build.json
+          fail_on_unmatched_files: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Publish Windows preview link
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ needs.prepare_release.outputs.release_tag }}
+        run: |
+          echo "### Windows Full/Lite are ready" >> "$GITHUB_STEP_SUMMARY"
+          echo "Download and manually test the Windows editions: https://github.com/$GITHUB_REPOSITORY/releases/tag/$RELEASE_TAG" >> "$GITHUB_STEP_SUMMARY"
 
   android-build:
     name: Build and test Android APK
@@ -553,8 +614,8 @@ jobs:
 
   publish:
     name: Publish GitHub Release
-    needs: [gate, prepare_release, build, android-build, unix-build]
-    if: ${{ needs.gate.outputs.enabled == 'true' && needs.prepare_release.result == 'success' && needs.build.result == 'success' && needs.android-build.result == 'success' && needs.unix-build.result == 'success' }}
+    needs: [gate, prepare_release, build, publish-windows-preview, android-build, unix-build]
+    if: ${{ needs.gate.outputs.enabled == 'true' && needs.prepare_release.result == 'success' && needs.build.result == 'success' && needs.publish-windows-preview.result == 'success' && needs.android-build.result == 'success' && needs.unix-build.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -646,26 +707,15 @@ jobs:
         with:
           subject-path: release/AstraKeys-lite-macos-arm64.zip
 
-      - name: Remove previous release and tag after the replacement build passed
-        if: ${{ needs.prepare_release.outputs.rebuild_release == 'true' }}
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          RELEASE_TAG: ${{ needs.prepare_release.outputs.release_tag }}
-        run: gh release delete "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag
-
-      - name: Publish release and attach both editions
+      - name: Finalize the same release with macOS/Linux/Android assets
         uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ needs.prepare_release.outputs.release_tag }}
           target_commitish: ${{ needs.prepare_release.outputs.release_sha }}
           name: AstraKeys ${{ needs.prepare_release.outputs.release_tag }} — Windows + macOS + Linux + Android
+          prerelease: false
+          make_latest: true
           files: |
-            release/AstraKeys-full.exe
-            release/AstraKeys-full.exe.sha256
-            release/AstraKeys-full-build.json
-            release/AstraKeys-lite.exe
-            release/AstraKeys-lite.exe.sha256
-            release/AstraKeys-lite-build.json
             release/AstraKeys-Android.apk
             release/AstraKeys-Android.apk.sha256
             release/AstraKeys-full-linux-x86_64.tar.gz
