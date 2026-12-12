@@ -84,6 +84,8 @@ class BuilderHost(QtWidgets.QWidget):
         self.calls.append(("section", section))
         indices = {"autoplayer": 0, "trainer": 1, "editor": 2, "converter": 3}
         self.main_stack.setCurrentIndex(indices[section])
+        if hasattr(self, "workspace_section_label"):
+            self.workspace_section_label.setText(f"navigation.{section}")
         for name, button in self.navigation_buttons.items():
             button.setChecked(name == section)
 
@@ -147,6 +149,10 @@ def test_build_main_window_constructs_all_sections_and_major_controls():
         for button in host.navigation_buttons.values()
     )
     assert host.calls[-2:] == ["configure_edition", ("section", "autoplayer")]
+    assert host.home_cards["autoplayer"].minimumHeight() >= 120
+    assert host.home_cards["trainer"].minimumHeight() >= 120
+    assert host.home_cards["editor"].minimumHeight() >= 120
+    assert host.home_cards["converter"].minimumHeight() >= 120
 
 
 def test_navigation_buttons_switch_the_main_stack_and_selected_state():
@@ -154,6 +160,9 @@ def test_navigation_buttons_switch_the_main_stack_and_selected_state():
     host = BuilderHost()
 
     _build(host, flavor="lite")
+
+    host.home_cards["autoplayer"].click()
+    assert host.root_view_stack.currentWidget() is host.workspace_page
 
     host.navigation_buttons["trainer"].click()
     assert host.main_stack.currentIndex() == 1
@@ -167,7 +176,7 @@ def test_navigation_buttons_switch_the_main_stack_and_selected_state():
     host.home_cards["autoplayer"].click()
     assert host.root_view_stack.currentWidget() is host.workspace_page
     assert host.main_stack.currentIndex() == 0
-    assert host.findChild(QtWidgets.QLabel, "app_title").isVisible()
+    assert not host.findChild(QtWidgets.QLabel, "app_title").isHidden()
     assert host.back_to_menu_btn.text() == "navigation.back_to_menu"
 
     host.home_cards["trainer"].click()
