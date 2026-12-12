@@ -264,8 +264,10 @@ byId("parse-button").addEventListener("click", async () => {
     }
 
     const info = await invoke("native_app_info");
+    const keyboard = await invoke("keyboard_backend_info");
     byId("build-info").textContent =
-      info.version + " · " + info.target + " · " + info.runtime;
+      info.version + " · " + info.target + " · " + info.runtime +
+      " · " + keyboard[0] + (keyboard[1] ? " · ready" : " · unavailable");
   } catch (_) {
     byId("build-info").textContent = copy[language].localPreview;
   }
