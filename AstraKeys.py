@@ -140,6 +140,7 @@ from astrakeys_ui.translations import (
     SUPPORTED_LANGS,
 )
 from astrakeys_ui.theme_engine import (
+    THEMES,
     BUILTIN_THEME_KEYS,
     _mk_theme,
     apply_theme,
