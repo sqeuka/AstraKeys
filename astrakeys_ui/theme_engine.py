@@ -537,6 +537,78 @@ def build_qss(t):
         border: 1px solid {t['border']};
         border-radius: 11px;
     }}
+    QFrame#workspace_toolbar {{
+        background: {t['panel']};
+        border-bottom: 1px solid {t['border']};
+    }}
+    QPushButton[role="back"] {{
+        background: transparent;
+        color: {t['text_muted']};
+        border: 1px solid {t['border']};
+        border-radius: 8px;
+        padding: 5px 12px;
+        font-weight: 600;
+    }}
+    QPushButton[role="back"]:hover {{
+        background: {t['panel_alt']};
+        color: {t['text']};
+        border-color: {t['border_accent']};
+    }}
+    QPushButton[role="home_card"] {{
+        background: {t['panel']};
+        color: {t['text']};
+        border: 1px solid {t['border']};
+        border-radius: 15px;
+        text-align: left;
+        padding: 0;
+    }}
+    QPushButton[role="home_card"]:hover {{
+        background: {t['panel_alt']};
+        border: 1px solid {t['accent']};
+    }}
+    QPushButton[role="home_card"]:pressed {{
+        background: {t['selection']};
+    }}
+    QLabel#home_title {{
+        color: {t['accent']};
+        font-size: 30pt;
+        font-weight: 800;
+        background: transparent;
+    }}
+    QLabel#home_subtitle {{
+        color: {t['text_muted']};
+        font-size: 10.5pt;
+        background: transparent;
+        padding-top: 5px;
+    }}
+    QLabel#home_card_icon {{
+        color: {t['accent']};
+        font-size: 21pt;
+        font-weight: 700;
+        background: transparent;
+    }}
+    QLabel#home_card_title {{
+        color: {t['text']};
+        font-size: 13pt;
+        font-weight: 700;
+        background: transparent;
+    }}
+    QLabel#home_card_arrow {{
+        color: {t['accent']};
+        font-size: 23pt;
+        background: transparent;
+    }}
+    QLabel#home_card_description {{
+        color: {t['text_muted']};
+        font-size: 9pt;
+        background: transparent;
+    }}
+    QLabel#workspace_section_title {{
+        color: {t['text']};
+        font-size: 11pt;
+        font-weight: 700;
+        background: transparent;
+    }}
     QWidget#playlist_panel, QWidget#player_panel {{
         background: {t['panel']};
         border: 1px solid {t['border']};
