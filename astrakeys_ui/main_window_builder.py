@@ -38,12 +38,24 @@ def build_main_window(
     title_layout.addWidget(title)
     title_layout.addStretch()
 
-    self.theme_btn = self._icon_btn("◐", "titlebar.theme_tooltip", size=32)
+    self.theme_btn = QtWidgets.QToolButton()
+    self.theme_btn.setText("◐")
+    self.theme_btn.setProperty("role", "icon")
+    self.theme_btn.setFixedSize(36, 32)
+    self.theme_btn.setToolTip(translate("titlebar.theme_tooltip"))
+    self.theme_btn.setAccessibleName(translate("titlebar.theme_tooltip"))
+    self._i18n_widgets.setdefault("titlebar.theme_tooltip", []).append(
+        ("tooltip", self.theme_btn)
+    )
     theme_menu = QtWidgets.QMenu(self.theme_btn)
     cycle_theme_action = theme_menu.addAction(translate("titlebar.theme_tooltip"))
-    cycle_theme_action.triggered.connect(self._cycle_theme)
+    cycle_theme_action.triggered.connect(
+        lambda _checked=False: self._cycle_theme()
+    )
     custom_theme_action = theme_menu.addAction(translate("titlebar.custom_theme"))
-    custom_theme_action.triggered.connect(self._open_custom_theme)
+    custom_theme_action.triggered.connect(
+        lambda _checked=False: self._open_custom_theme()
+    )
     self._i18n_widgets.setdefault("titlebar.theme_tooltip", []).append(
         ("text", cycle_theme_action)
     )
@@ -55,6 +67,9 @@ def build_main_window(
         "custom": custom_theme_action,
     }
     self.theme_btn.setMenu(theme_menu)
+    self.theme_btn.setPopupMode(
+        QtWidgets.QToolButton.ToolButtonPopupMode.InstantPopup
+    )
     title_layout.addWidget(self.theme_btn)
 
     self.lang_combo = QtWidgets.QComboBox()
