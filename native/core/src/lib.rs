@@ -1,8 +1,13 @@
 use serde::Serialize;
 
 pub mod timed_notes;
+pub mod timed_playback;
 
 pub use timed_notes::{parse_timed_note_text, TimedNoteAction, TimedNoteEvent, TimedNotesError};
+pub use timed_playback::{
+    build_timed_playback_schedule, should_wait_for_timed_event, ScheduledPlaybackEvent,
+    TimedPlaybackError,
+};
 
 const ROBLOX_KEYS: &str =
     "1234567890qwertyuiopasdfghjklzxcvbnmQWERTYUIOPASDFGHJKLZXCVBNM!@#$%^&*()_-+{}:;\"'<>,.?/|\\~";
