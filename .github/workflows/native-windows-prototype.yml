@@ -1,0 +1,71 @@
+name: Native Windows Prototype
+
+on:
+  push:
+    branches:
+      - experiment/rust-tauri-native-shell
+    paths:
+      - "native/**"
+      - ".github/workflows/native-windows-prototype.yml"
+  pull_request:
+    paths:
+      - "native/**"
+      - ".github/workflows/native-windows-prototype.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-windows-prototype-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build and measure native Windows shell
+    runs-on: windows-2022
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Install stable Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+          components: rustfmt, clippy
+      - name: Cache Cargo dependencies
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: native -> target
+      - name: Check formatting
+        working-directory: native
+        run: cargo fmt --all -- --check
+      - name: Validate native frontend JavaScript
+        run: node --check native/desktop/frontend/app.js
+      - name: Run platform-independent Rust core tests
+        working-directory: native
+        run: cargo test -p astrakeys-core
+      - name: Build release executable
+        working-directory: native
+        run: cargo build -p astrakeys-native --release
+      - name: Measure executable
+        shell: pwsh
+        run: |
+          $exe = "native/target/release/astrakeys-native.exe"
+          if (!(Test-Path $exe)) { throw "Native executable not found: $exe" }
+          $item = Get-Item $exe
+          $mb = [math]::Round($item.Length / 1MB, 2)
+          $sha = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          $report = "File: " + $item.Name + [Environment]::NewLine + "Size: " + $mb + " MiB" + [Environment]::NewLine + "Bytes: " + $item.Length + [Environment]::NewLine + "Runtime: WebView2 Evergreen (system dependency; not bundled)" + [Environment]::NewLine + "SHA256: " + $sha
+          $report | Out-File -Encoding utf8 native-size-report.txt
+          Get-Content native-size-report.txt
+          if ($item.Length -gt 20MB) { Write-Warning "Prototype exceeds 20 MiB; inspect dependencies before shipping." }
+      - name: Upload native shell and size report
+        uses: actions/upload-artifact@v4
+        with:
+          name: AstraKeys-native-windows-prototype
+          path: |
+            native/target/release/astrakeys-native.exe
+            native-size-report.txt
+          if-no-files-found: error
+          retention-days: 14

@@ -1,0 +1,9 @@
+[package]
+name = "astrakeys-core"
+version = "0.1.0"
+description = "Platform-independent AstraKeys music and notation domain"
+edition = "2021"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+regex = "1"
