@@ -54,6 +54,7 @@ def test_nuitka_command_includes_the_application_services_package(tmp_path):
     )
 
     assert "--include-package=astrakeys_app" in command
+    assert "--noinclude-qt-translations" in command
 
 
 

@@ -125,6 +125,16 @@ jobs:
         run: python scripts/build_windows.py
         shell: cmd
 
+      - name: Upload Nuitka reports for binary-size analysis
+        uses: actions/upload-artifact@v6
+        with:
+          name: AstraKeys-nuitka-size-analysis
+          path: |
+            build/nuitka/full/nuitka-compilation-report.xml
+            build/nuitka/lite/nuitka-compilation-report.xml
+          if-no-files-found: error
+          retention-days: 7
+
       - name: Upload PR verification Windows Full
         uses: actions/upload-artifact@v6
         with:
