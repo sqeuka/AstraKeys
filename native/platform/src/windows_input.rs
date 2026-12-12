@@ -249,3 +249,33 @@ fn send_inputs(inputs: &[Input]) -> Result<(), KeyboardError> {
         Err(KeyboardError::InputInjectionFailed { expected, sent })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{keyboard_input, Input, INPUT_KEYBOARD, KEYEVENTF_KEYUP};
+    use std::mem::size_of;
+
+    #[test]
+    fn input_structure_matches_the_windows_sdk_abi() {
+        #[cfg(target_pointer_width = "64")]
+        assert_eq!(size_of::<Input>(), 40);
+
+        #[cfg(target_pointer_width = "32")]
+        assert_eq!(size_of::<Input>(), 28);
+    }
+
+    #[test]
+    fn keyboard_input_builds_down_and_up_events() {
+        let down = keyboard_input(0x41, false);
+        let up = keyboard_input(0x41, true);
+
+        assert_eq!(down.input_type, INPUT_KEYBOARD);
+        assert_eq!(up.input_type, INPUT_KEYBOARD);
+        unsafe {
+            assert_eq!(down.payload.keyboard.virtual_key, 0x41);
+            assert_eq!(down.payload.keyboard.flags, 0);
+            assert_eq!(up.payload.keyboard.virtual_key, 0x41);
+            assert_eq!(up.payload.keyboard.flags, KEYEVENTF_KEYUP);
+        }
+    }
+}
