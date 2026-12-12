@@ -147,6 +147,7 @@ from astrakeys_ui.theme_engine import (
     get_current_theme_key,
     get_theme,
     register_theme,
+    restore_theme_preferences,
     set_current_theme_key,
 )
 from astrakeys_ui.playlist_controller import PlaylistController
@@ -833,6 +834,9 @@ class RobloxPianoBot(QtCore.QObject):
                     "game_mistake_percent": self.game_mistake_percent,
                     "lang": tr_obj.lang,
                     "theme": get_current_theme_key(),
+                    "custom_theme": (
+                        dict(THEMES["custom"]) if "custom" in THEMES else None
+                    ),
                     "check_updates_on_start": bool(self.check_updates_on_start),
                     "midi_out_enabled": bool(self.midi_out_enabled),
                     "midi_port_name": self.midi_port_name,
@@ -3401,9 +3405,8 @@ def main(argv=None):
 
     try:
         try:
-            _t = get_settings_store(SETTINGS_FILE).load().get('theme', 'gold')
-            if _t in THEMES:
-                set_current_theme_key(_t)
+            saved_preferences = get_settings_store(SETTINGS_FILE).load()
+            restore_theme_preferences(saved_preferences)
         except Exception:
             logger.exception("Could not load the saved application theme")
 
