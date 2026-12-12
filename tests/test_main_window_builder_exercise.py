@@ -114,7 +114,18 @@ def test_build_main_window_constructs_all_sections_and_major_controls():
 
     assert host.main_stack.count() == 4
     assert host.main_stack.currentIndex() == 0
-    assert set(host.navigation_buttons) == {"converter", "autoplayer", "trainer", "editor"}
+    assert list(host.navigation_buttons) == [
+        "converter", "autoplayer", "trainer", "editor"
+    ]
+    assert host.findChild(QtWidgets.QLabel, "app_title").text() == "AstraKeys"
+    assert isinstance(host.theme_btn, QtWidgets.QToolButton)
+    assert (
+        host.theme_btn.popupMode()
+        == QtWidgets.QToolButton.ToolButtonPopupMode.InstantPopup
+    )
+    assert [action.text() for action in host.theme_btn.menu().actions()] == [
+        "titlebar.theme_tooltip", "titlebar.custom_theme"
+    ]
     assert host.navigation_buttons["autoplayer"].isChecked()
     assert host.playlist_tabs.count() == 2
     assert host.shared_search_type.count() == 3
