@@ -5,6 +5,10 @@
 
 
 
+
+## 1.5.9
+
+- Include the native Android companion as one APK alongside the Windows Full and Lite builds in this release.
 ## 1.5.8
 
 - Include the native Android companion as one APK alongside the Windows Full and Lite builds in this release.
