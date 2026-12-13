@@ -88,6 +88,7 @@ from astrakeys_core.recording_editor import (
 from astrakeys_core.midi import recording_events_to_midi_notes
 from astrakeys_core.composition import composition_to_midi_notes
 from astrakeys_core.native_playback import native_library_available
+from astrakeys_core.native_midi import native_midi_available
 from astrakeys_core.playback import (
     build_note_delay_schedule,
     build_note_release_schedule,
@@ -3201,6 +3202,9 @@ def _run_packaged_self_test(
         # Source-tree self-tests remain compatible with the Python fallback.
         "native_playback_core": (
             not IS_PACKAGED_EXECUTABLE or native_library_available()
+        ),
+        "native_midi_core": (
+            not IS_PACKAGED_EXECUTABLE or native_midi_available()
         ),
     }
     if sys.platform == "win32":

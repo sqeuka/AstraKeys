@@ -1,5 +1,6 @@
 """Pure conversion from AstraKeys recording events to MIDI note tuples."""
 
+from .native_midi import convert_recording_events as _native_convert_recording_events
 from .notes import key_to_midi
 
 
@@ -12,6 +13,16 @@ def recording_events_to_midi_notes(events):
     """
     if not events:
         return []
+
+    # Materialize one-shot iterables once so the compatibility path can still
+    # run if the optional native function rejects an unusual event payload.
+    source_events = (
+        events if isinstance(events, (list, tuple)) else list(events)
+    )
+    native_result = _native_convert_recording_events(source_events)
+    if native_result is not None:
+        return native_result
+    events = source_events
 
     valid_events = []
     for event in events:

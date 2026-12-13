@@ -241,4 +241,267 @@ mod tests {
         assert_eq!(astrakeys_spin_wait_ns(MAX_SPIN_WAIT_NS + 1), -1);
         assert_eq!(astrakeys_spin_wait_ns(0), 0);
     }
+    fn midi_event(
+        relative_seconds: f64,
+        source_order: u64,
+        chord_id: u64,
+        pitch: i16,
+        action: u8,
+    ) -> MidiInputEvent {
+        MidiInputEvent {
+            relative_seconds,
+            legacy_duration_seconds: 0.0,
+            source_order,
+            chord_id,
+            pitch,
+            action,
+        }
+    }
+
+    #[test]
+    fn midi_press_release_conversion_pairs_chords_and_applies_minimum_hold() {
+        let input = [
+            midi_event(0.0, 0, 1, 53, 1),
+            midi_event(0.0, 0, 1, 55, 1),
+            midi_event(0.2, 1, 1, 53, 2),
+            midi_event(0.2, 1, 1, 55, 2),
+        ];
+        let output = convert_recording_midi(&input, false).unwrap();
+        assert_eq!(output.len(), 2);
+        assert_eq!(output[0].pitch, 53);
+        assert_eq!(output[1].pitch, 55);
+        assert_eq!(output[0].start_seconds, 0.0);
+        assert_eq!(output[0].duration_seconds, 0.2);
+    }
+
+    #[test]
+    fn midi_duplicate_press_closes_previous_note_before_replacing_it() {
+        let input = [
+            midi_event(0.0, 0, 7, 60, 1),
+            midi_event(0.4, 1, 7, 60, 1),
+            midi_event(0.8, 2, 7, 60, 2),
+        ];
+        let output = convert_recording_midi(&input, false).unwrap();
+        assert_eq!(output.len(), 2);
+        assert_eq!(output[0].duration_seconds, 0.4);
+        assert_eq!(output[1].start_seconds, 0.4);
+        assert_eq!(output[1].duration_seconds, 0.4);
+    }
+
+    #[test]
+    fn midi_unreleased_notes_receive_the_historical_quarter_second_tail() {
+        let input = [midi_event(0.0, 0, 2, 64, 1)];
+        let output = convert_recording_midi(&input, false).unwrap();
+        assert_eq!(output.len(), 1);
+        assert_eq!(output[0].duration_seconds, 0.25);
+    }
+
+    #[test]
+    fn midi_legacy_release_only_notes_keep_their_supplied_durations() {
+        let mut input = [midi_event(0.0, 0, 0, 72, 2)];
+        input[0].legacy_duration_seconds = 0.5;
+        let output = convert_recording_midi(&input, true).unwrap();
+        assert_eq!(output.len(), 1);
+        assert_eq!(output[0].duration_seconds, 0.5);
+    }
+
+
+}
+
+
+// --- MIDI recording conversion ------------------------------------------------
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct MidiInputEvent {
+    /// Event time in seconds, already rebased and rounded by the Python adapter.
+    pub relative_seconds: f64,
+    pub legacy_duration_seconds: f64,
+    pub source_order: u64,
+    pub chord_id: u64,
+    pub pitch: i16,
+    /// 1 = press, 2 = release.
+    pub action: u8,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct MidiOutputNote {
+    pub pitch: i16,
+    pub start_seconds: f64,
+    pub duration_seconds: f64,
+    pub velocity: u8,
+}
+
+#[derive(Clone, Debug)]
+struct PreparedMidiEvent {
+    relative_seconds: f64,
+    chord_id: u64,
+    action: u8,
+    pitches: Vec<i16>,
+}
+
+fn convert_recording_midi(
+    input: &[MidiInputEvent],
+    legacy_release_only: bool,
+) -> Result<Vec<MidiOutputNote>, i64> {
+    if input.iter().any(|event| {
+        !event.relative_seconds.is_finite()
+            || event.relative_seconds < 0.0
+            || !event.legacy_duration_seconds.is_finite()
+            || event.legacy_duration_seconds < 0.0
+            || event.pitch < 0
+            || event.pitch > 127
+            || !(event.action == 1 || event.action == 2)
+    }) {
+        return Err(ERR_INVALID_EVENT);
+    }
+
+    if legacy_release_only {
+        let mut output = Vec::with_capacity(input.len());
+        for event in input {
+            if event.action != 2 {
+                return Err(ERR_INVALID_EVENT);
+            }
+            output.push(MidiOutputNote {
+                pitch: event.pitch,
+                start_seconds: event.relative_seconds,
+                duration_seconds: event.legacy_duration_seconds.max(0.05),
+                velocity: 100,
+            });
+        }
+        output.sort_by(|left, right| {
+            left.start_seconds
+                .total_cmp(&right.start_seconds)
+                .then_with(|| left.pitch.cmp(&right.pitch))
+        });
+        return Ok(output);
+    }
+
+    let mut sorted = input.to_vec();
+    // Python pre-sorts by the original unrounded event timestamp. Use that
+    // stable source order here because distinct timestamps may round to the
+    // same 0.1 ms MIDI grid value.
+    sorted.sort_by_key(|event| event.source_order);
+
+    let mut events: Vec<PreparedMidiEvent> = Vec::new();
+    let mut index = 0;
+    while index < sorted.len() {
+        let first = sorted[index];
+        let mut pitches = Vec::new();
+        let mut next = index;
+        while next < sorted.len() && sorted[next].source_order == first.source_order {
+            let item = sorted[next];
+            if item.action != first.action
+                || item.chord_id != first.chord_id
+                || item.relative_seconds != first.relative_seconds
+            {
+                return Err(ERR_INVALID_EVENT);
+            }
+            pitches.push(item.pitch);
+            next += 1;
+        }
+        events.push(PreparedMidiEvent {
+            relative_seconds: first.relative_seconds,
+            chord_id: first.chord_id,
+            action: first.action,
+            pitches,
+        });
+        index = next;
+    }
+
+    let mut pending: std::collections::HashMap<u64, (f64, Vec<i16>)> =
+        std::collections::HashMap::new();
+    let mut output = Vec::with_capacity(input.len());
+
+    for event in events {
+        if event.pitches.is_empty() {
+            continue;
+        }
+        if event.action == 1 {
+            if let Some((start_seconds, previous_pitches)) = pending.remove(&event.chord_id) {
+                let duration = (event.relative_seconds - start_seconds).max(0.05);
+                output.extend(previous_pitches.into_iter().map(|pitch| MidiOutputNote {
+                    pitch,
+                    start_seconds,
+                    duration_seconds: duration,
+                    velocity: 100,
+                }));
+            }
+            pending.insert(
+                event.chord_id,
+                (event.relative_seconds, event.pitches),
+            );
+        } else if let Some((start_seconds, pressed_pitches)) = pending.remove(&event.chord_id) {
+            let duration = (event.relative_seconds - start_seconds).max(0.05);
+            output.extend(pressed_pitches.into_iter().map(|pitch| MidiOutputNote {
+                pitch,
+                start_seconds,
+                duration_seconds: duration,
+                velocity: 100,
+            }));
+        }
+    }
+
+    for (start_seconds, pitches) in pending.into_values() {
+        output.extend(pitches.into_iter().map(|pitch| MidiOutputNote {
+            pitch,
+            start_seconds,
+            duration_seconds: 0.25,
+            velocity: 100,
+        }));
+    }
+
+    output.sort_by(|left, right| {
+        left.start_seconds
+            .total_cmp(&right.start_seconds)
+            .then_with(|| left.pitch.cmp(&right.pitch))
+    });
+    Ok(output)
+}
+
+/// Convert normalized recording events to MIDI note rows.
+/// Returns the number of output notes, or a negative error code.
+#[no_mangle]
+pub unsafe extern "C" fn astrakeys_convert_recording_midi(
+    input: *const MidiInputEvent,
+    input_len: usize,
+    legacy_release_only: u8,
+    output: *mut MidiOutputNote,
+    output_capacity: usize,
+) -> i64 {
+    if input_len == 0 {
+        return 0;
+    }
+    if input.is_null() {
+        return ERR_NULL_POINTER;
+    }
+    if legacy_release_only > 1 {
+        return ERR_INVALID_EVENT;
+    }
+
+    // SAFETY: the caller promises input points to input_len readable
+    // MidiInputEvent values for the duration of this call.
+    let events = unsafe { slice::from_raw_parts(input, input_len) };
+    let converted = match convert_recording_midi(events, legacy_release_only == 1) {
+        Ok(value) => value,
+        Err(code) => return code,
+    };
+    if converted.is_empty() {
+        return 0;
+    }
+    if output.is_null() {
+        return ERR_NULL_POINTER;
+    }
+    if output_capacity < converted.len() {
+        return ERR_OUTPUT_CAPACITY;
+    }
+
+    // SAFETY: the caller promises output points to at least
+    // output_capacity writable MidiOutputNote values.
+    let destination =
+        unsafe { slice::from_raw_parts_mut(output, converted.len()) };
+    destination.copy_from_slice(&converted);
+    converted.len() as i64
+
 }
