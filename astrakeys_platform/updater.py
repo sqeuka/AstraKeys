@@ -9,7 +9,7 @@ import re
 import sys
 import time
 
-import requests
+from astrakeys_core import http as requests
 
 from astrakeys_core.update_manager import (
     FLAVORS,

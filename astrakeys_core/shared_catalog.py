@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from urllib.parse import urlencode
 
-import requests
+from . import http as requests
 
 from .notes import (
     TIMED_MARKER,

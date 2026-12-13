@@ -26,7 +26,7 @@ import math
 import platform
 from datetime import datetime
 
-import requests  # Backward-compatible AstraKeys.requests test/plugin hook.
+from astrakeys_core import http as requests  # Backward-compatible AstraKeys.requests test/plugin hook.
 
 from PyQt6 import QtWidgets, QtCore, QtGui
 

@@ -16,7 +16,7 @@ import tempfile
 from collections.abc import Callable
 from pathlib import Path
 
-import requests
+from . import http as requests
 
 from .converter import read_midi
 
