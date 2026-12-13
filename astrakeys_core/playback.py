@@ -192,6 +192,49 @@ class ScheduledPlaybackEvent:
     ctrl: bool = False
 
 
+def build_pedal_playback_schedule(
+    events: Iterable[Mapping[str, object]],
+    *,
+    start_index: int = 0,
+) -> list[ScheduledPlaybackEvent]:
+    """Build a pedal-driven event stream without consulting recorded timing.
+
+    Pedal mode follows the source event order and live pedal transitions.
+    Recorded timestamps, BPM, speed and playback limits do not participate.
+    """
+    try:
+        first_index = max(0, int(start_index))
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError("Playback start index must be an integer.") from exc
+
+    source_events = list(events)
+    if first_index >= len(source_events):
+        return []
+
+    scheduled: list[ScheduledPlaybackEvent] = []
+    for event in source_events[first_index:]:
+        if not isinstance(event, Mapping):
+            raise TypeError("Playback events must be mappings.")
+
+        action = str(event.get("action", "")).strip().casefold()
+        if action not in {"press", "release"}:
+            raise ValueError("Playback event action must be 'press' or 'release'.")
+
+        key = event.get("key")
+        if not isinstance(key, str) or not key.strip():
+            raise ValueError("Playback event key must be a non-empty string.")
+
+        scheduled.append(
+            ScheduledPlaybackEvent(
+                deadline_seconds=0.0,
+                key=key,
+                action=action,
+                ctrl=bool(event.get("ctrl", False)),
+            )
+        )
+    return scheduled
+
+
 def build_timed_playback_schedule(
     events: Iterable[Mapping[str, object]],
     *,
