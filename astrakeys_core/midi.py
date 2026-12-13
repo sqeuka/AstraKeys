@@ -11,12 +11,18 @@ def recording_events_to_midi_notes(events):
     Times are shifted so the earliest note begins at zero, matching the
     historical exporter. Notes left pressed at the end receive a short tail.
     """
-    native_result = _native_convert_recording_events(events)
-    if native_result is not None:
-        return native_result
-
     if not events:
         return []
+
+    # Materialize one-shot iterables once so the compatibility path can still
+    # run if the optional native function rejects an unusual event payload.
+    source_events = (
+        events if isinstance(events, (list, tuple)) else list(events)
+    )
+    native_result = _native_convert_recording_events(source_events)
+    if native_result is not None:
+        return native_result
+    events = source_events
 
     valid_events = []
     for event in events:

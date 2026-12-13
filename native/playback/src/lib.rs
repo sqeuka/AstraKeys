@@ -241,6 +241,71 @@ mod tests {
         assert_eq!(astrakeys_spin_wait_ns(MAX_SPIN_WAIT_NS + 1), -1);
         assert_eq!(astrakeys_spin_wait_ns(0), 0);
     }
+    fn midi_event(
+        relative_seconds: f64,
+        source_order: u64,
+        chord_id: u64,
+        pitch: i16,
+        action: u8,
+    ) -> MidiInputEvent {
+        MidiInputEvent {
+            relative_seconds,
+            legacy_duration_seconds: 0.0,
+            source_order,
+            chord_id,
+            pitch,
+            action,
+        }
+    }
+
+    #[test]
+    fn midi_press_release_conversion_pairs_chords_and_applies_minimum_hold() {
+        let input = [
+            midi_event(0.0, 0, 1, 53, 1),
+            midi_event(0.0, 0, 1, 55, 1),
+            midi_event(0.2, 1, 1, 53, 2),
+            midi_event(0.2, 1, 1, 55, 2),
+        ];
+        let output = convert_recording_midi(&input, false).unwrap();
+        assert_eq!(output.len(), 2);
+        assert_eq!(output[0].pitch, 53);
+        assert_eq!(output[1].pitch, 55);
+        assert_eq!(output[0].start_seconds, 0.0);
+        assert_eq!(output[0].duration_seconds, 0.2);
+    }
+
+    #[test]
+    fn midi_duplicate_press_closes_previous_note_before_replacing_it() {
+        let input = [
+            midi_event(0.0, 0, 7, 60, 1),
+            midi_event(0.4, 1, 7, 60, 1),
+            midi_event(0.8, 2, 7, 60, 2),
+        ];
+        let output = convert_recording_midi(&input, false).unwrap();
+        assert_eq!(output.len(), 2);
+        assert_eq!(output[0].duration_seconds, 0.4);
+        assert_eq!(output[1].start_seconds, 0.4);
+        assert_eq!(output[1].duration_seconds, 0.4);
+    }
+
+    #[test]
+    fn midi_unreleased_notes_receive_the_historical_quarter_second_tail() {
+        let input = [midi_event(0.0, 0, 2, 64, 1)];
+        let output = convert_recording_midi(&input, false).unwrap();
+        assert_eq!(output.len(), 1);
+        assert_eq!(output[0].duration_seconds, 0.25);
+    }
+
+    #[test]
+    fn midi_legacy_release_only_notes_keep_their_supplied_durations() {
+        let mut input = [midi_event(0.0, 0, 0, 72, 2)];
+        input[0].legacy_duration_seconds = 0.5;
+        let output = convert_recording_midi(&input, true).unwrap();
+        assert_eq!(output.len(), 1);
+        assert_eq!(output[0].duration_seconds, 0.5);
+    }
+
+
 }
 
 
@@ -271,7 +336,6 @@ pub struct MidiOutputNote {
 #[derive(Clone, Debug)]
 struct PreparedMidiEvent {
     relative_seconds: f64,
-    source_order: u64,
     chord_id: u64,
     action: u8,
     pitches: Vec<i16>,
@@ -340,7 +404,6 @@ fn convert_recording_midi(
         }
         events.push(PreparedMidiEvent {
             relative_seconds: first.relative_seconds,
-            source_order: first.source_order,
             chord_id: first.chord_id,
             action: first.action,
             pitches,
@@ -441,69 +504,5 @@ pub unsafe extern "C" fn astrakeys_convert_recording_midi(
         unsafe { slice::from_raw_parts_mut(output, converted.len()) };
     destination.copy_from_slice(&converted);
     converted.len() as i64
-
-    fn midi_event(
-        relative_seconds: f64,
-        source_order: u64,
-        chord_id: u64,
-        pitch: i16,
-        action: u8,
-    ) -> MidiInputEvent {
-        MidiInputEvent {
-            relative_seconds,
-            legacy_duration_seconds: 0.0,
-            source_order,
-            chord_id,
-            pitch,
-            action,
-        }
-    }
-
-    #[test]
-    fn midi_press_release_conversion_pairs_chords_and_applies_minimum_hold() {
-        let input = [
-            midi_event(0.0, 0, 1, 53, 1),
-            midi_event(0.0, 0, 1, 55, 1),
-            midi_event(0.2, 1, 1, 53, 2),
-            midi_event(0.2, 1, 1, 55, 2),
-        ];
-        let output = convert_recording_midi(&input, false).unwrap();
-        assert_eq!(output.len(), 2);
-        assert_eq!(output[0].pitch, 53);
-        assert_eq!(output[1].pitch, 55);
-        assert_eq!(output[0].start_seconds, 0.0);
-        assert_eq!(output[0].duration_seconds, 0.2);
-    }
-
-    #[test]
-    fn midi_duplicate_press_closes_previous_note_before_replacing_it() {
-        let input = [
-            midi_event(0.0, 0, 7, 60, 1),
-            midi_event(0.4, 1, 7, 60, 1),
-            midi_event(0.8, 2, 7, 60, 2),
-        ];
-        let output = convert_recording_midi(&input, false).unwrap();
-        assert_eq!(output.len(), 2);
-        assert_eq!(output[0].duration_seconds, 0.4);
-        assert_eq!(output[1].start_seconds, 0.4);
-        assert_eq!(output[1].duration_seconds, 0.4);
-    }
-
-    #[test]
-    fn midi_unreleased_notes_receive_the_historical_quarter_second_tail() {
-        let input = [midi_event(0.0, 0, 2, 64, 1)];
-        let output = convert_recording_midi(&input, false).unwrap();
-        assert_eq!(output.len(), 1);
-        assert_eq!(output[0].duration_seconds, 0.25);
-    }
-
-    #[test]
-    fn midi_legacy_release_only_notes_keep_their_supplied_durations() {
-        let mut input = [midi_event(0.0, 0, 0, 72, 2)];
-        input[0].legacy_duration_seconds = 0.5;
-        let output = convert_recording_midi(&input, true).unwrap();
-        assert_eq!(output.len(), 1);
-        assert_eq!(output[0].duration_seconds, 0.5);
-    }
 
 }
