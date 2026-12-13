@@ -8,6 +8,8 @@ use core::hint::spin_loop;
 use std::slice;
 use std::time::{Duration, Instant};
 
+mod midi_file;
+
 const MAX_SPIN_WAIT_NS: u64 = 2_000_000;
 const ERR_NULL_POINTER: i64 = -1;
 const ERR_INVALID_SPEED: i64 = -2;
