@@ -379,11 +379,10 @@ fn convert_recording_midi(
     }
 
     let mut sorted = input.to_vec();
-    sorted.sort_by(|left, right| {
-        left.relative_seconds
-            .total_cmp(&right.relative_seconds)
-            .then_with(|| left.source_order.cmp(&right.source_order))
-    });
+    // Python pre-sorts by the original unrounded event timestamp. Use that
+    // stable source order here because distinct timestamps may round to the
+    // same 0.1 ms MIDI grid value.
+    sorted.sort_by_key(|event| event.source_order);
 
     let mut events: Vec<PreparedMidiEvent> = Vec::new();
     let mut index = 0;

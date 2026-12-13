@@ -91,6 +91,8 @@ def convert_recording_events(events) -> list[tuple[int, float, float, int]] | No
     if not valid:
         return []
 
+    # Match the original converter's stable sort using unrounded timestamps.
+    valid.sort(key=lambda item: item[0])
     has_press = any(action == "press" for _, _, _, action in valid)
     chord_ids: dict[str, int] = {}
     prepared: list[_MidiInputEvent] = []
@@ -101,7 +103,7 @@ def convert_recording_events(events) -> list[tuple[int, float, float, int]] | No
             for event_time, _, _, action in valid
             if action == "press"
         )
-        for event_time, order, event, action in valid:
+        for source_order, (event_time, _order, event, action) in enumerate(valid):
             chord = event.get("key", "")
             if not isinstance(chord, str) or not chord:
                 continue
@@ -121,7 +123,7 @@ def convert_recording_events(events) -> list[tuple[int, float, float, int]] | No
                     _MidiInputEvent(
                         relative_time,
                         0.0,
-                        order,
+                        source_order,
                         chord_id,
                         pitch,
                         1 if action == "press" else 2,
@@ -130,7 +132,7 @@ def convert_recording_events(events) -> list[tuple[int, float, float, int]] | No
         legacy_mode = 0
     else:
         releases: list[tuple[float, int, dict[str, Any], float]] = []
-        for event_time, order, event, _action in valid:
+        for event_time, _order, event, _action in valid:
             try:
                 duration = float(event.get("duration", 0.2))
             except (TypeError, ValueError):
@@ -144,7 +146,7 @@ def convert_recording_events(events) -> list[tuple[int, float, float, int]] | No
             max(0.0, event_time - duration)
             for event_time, _, _, duration in releases
         )
-        for event_time, order, event, duration in releases:
+        for source_order, (event_time, _order, event, duration) in enumerate(releases):
             chord = event.get("key", "")
             if not isinstance(chord, str):
                 continue
@@ -158,7 +160,7 @@ def convert_recording_events(events) -> list[tuple[int, float, float, int]] | No
                 pitches = [min(127, pitch + 1) for pitch in pitches]
             for pitch in pitches:
                 prepared.append(
-                    _MidiInputEvent(start_time, duration, order, 0, pitch, 2)
+                    _MidiInputEvent(start_time, duration, source_order, 0, pitch, 2)
                 )
         legacy_mode = 1
 
