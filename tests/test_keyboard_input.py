@@ -48,3 +48,53 @@ def test_key_release_uses_the_character_captured_when_shifted_key_was_pressed():
     # value would now be "1", but the original press was the black key "!".
     assert held.release(("vk", 0x31)) == ("!", "!")
     assert held.release(("vk", 0x31)) is None
+
+
+def test_rust_windows_vk_mapping_matches_python_fallback(monkeypatch):
+    from astrakeys_core import native_playback
+
+    if native_playback._NATIVE_LIBRARY is None:
+        import pytest
+        pytest.skip("Rust playback library is not built in this environment")
+
+    fixtures = [
+        ("й", 0x51, False, "q"),
+        ("Й", 0x51, False, "Q"),
+        ("й", 0x51, True, "q"),
+        ("ц", 0x57, False, "w"),
+        ("!", 0x31, True, "!"),
+        ("ж", 0xBA, False, ";"),
+        ("Ж", 0xBA, True, ":"),
+        ("х", 0xDB, False, "["),
+        ("Х", 0xDB, True, "{"),
+        ("ё", 0xFF, False, "ё"),
+    ]
+    native_results = [
+        normalize_keyboard_char(char, vk, shift_pressed=shift, windows=True)
+        for char, vk, shift, _expected in fixtures
+    ]
+
+    monkeypatch.setattr(native_playback, "_NATIVE_LIBRARY", None)
+    python_results = [
+        normalize_keyboard_char(char, vk, shift_pressed=shift, windows=True)
+        for char, vk, shift, _expected in fixtures
+    ]
+    expected = [item[3] for item in fixtures]
+    assert native_results == python_results == expected
+
+
+def test_native_windows_vk_helper_returns_none_when_library_is_missing(monkeypatch):
+    from astrakeys_core import native_playback
+
+    monkeypatch.setattr(native_playback, "_NATIVE_LIBRARY", None)
+    assert native_playback.normalize_windows_virtual_key(0x51) is None
+
+
+def test_windows_vk_mapping_falls_back_when_native_symbol_is_missing(monkeypatch):
+    from astrakeys_core import native_playback
+
+    class OldNativeLibrary:
+        pass
+
+    monkeypatch.setattr(native_playback, "_NATIVE_LIBRARY", OldNativeLibrary())
+    assert normalize_keyboard_char("й", 0x51, windows=True) == "q"

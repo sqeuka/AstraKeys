@@ -175,3 +175,50 @@ def spin_wait_ns(duration_ns: int) -> bool:
         return library.astrakeys_spin_wait_ns(duration) == 0
     except (AttributeError, OSError, TypeError, ValueError):
         return False
+
+
+def normalize_windows_virtual_key(
+    virtual_key: object,
+    *,
+    shift_pressed: bool = False,
+    reported_alpha: bool = False,
+    reported_upper: bool = False,
+) -> str | None:
+    """Normalize one Windows VK code using Rust when its optional symbol exists.
+
+    The reported character flags preserve Caps Lock and Shift+Caps Lock
+    semantics. None means the native symbol is absent or does not recognize
+    the key, in which case the caller should use the Python compatibility path.
+    """
+    library = _NATIVE_LIBRARY
+    if library is None:
+        return None
+    try:
+        vk = int(virtual_key)
+        if not 0 <= vk <= 0xFFFFFFFF:
+            return None
+        function = library.astrakeys_normalize_windows_vk
+        function.argtypes = [
+            ctypes.c_uint32,
+            ctypes.c_uint8,
+            ctypes.c_uint8,
+            ctypes.c_uint8,
+        ]
+        function.restype = ctypes.c_int32
+        codepoint = int(
+            function(
+                vk,
+                1 if shift_pressed else 0,
+                1 if reported_alpha else 0,
+                1 if reported_upper else 0,
+            )
+        )
+        if codepoint < 0 or codepoint > 0x10FFFF:
+            return None
+        return chr(codepoint)
+    except (AttributeError, OverflowError, TypeError, ValueError, OSError):
+        logger.debug(
+            "Rust Windows key normalization unavailable; using Python fallback",
+            exc_info=True,
+        )
+        return None
