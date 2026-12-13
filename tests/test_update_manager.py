@@ -1,8 +1,8 @@
 from __future__ import annotations
 
 import pytest
-from astrakeys_core import http as requests
 
+from astrakeys_core import http as requests
 from astrakeys_core.update_manager import (
     asset_names,
     fetch_release_catalog,

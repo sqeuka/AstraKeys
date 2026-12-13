@@ -10,7 +10,6 @@ import sys
 import time
 
 from astrakeys_core import http as requests
-
 from astrakeys_core.update_manager import (
     FLAVORS,
     MAX_UPDATE_ASSET_BYTES,

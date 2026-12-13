@@ -6,7 +6,6 @@ import json
 from urllib.parse import urlencode
 
 from . import http as requests
-
 from .notes import (
     TIMED_MARKER,
     is_timed_note_text,

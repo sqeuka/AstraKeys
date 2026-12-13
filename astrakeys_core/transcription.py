@@ -17,7 +17,6 @@ from collections.abc import Callable
 from pathlib import Path
 
 from . import http as requests
-
 from .converter import read_midi
 
 BD_CKPT = (

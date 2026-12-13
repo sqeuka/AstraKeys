@@ -10,9 +10,9 @@ from __future__ import annotations
 import json
 import re
 from http.client import HTTPException
-from typing import Any, Iterator, Mapping
+from collections.abc import Iterator, Mapping
+from typing import Any, Self
 from urllib.error import HTTPError as _UrllibHTTPError
-from urllib.error import URLError
 from urllib.request import Request, urlopen
 
 
@@ -64,7 +64,7 @@ class Response:
     def headers(self) -> Mapping[str, str]:
         return getattr(self._raw, "headers", None) or {}
 
-    def __enter__(self) -> "Response":
+    def __enter__(self) -> Self:
         return self
 
     def __exit__(self, *_exc: object) -> None:
