@@ -130,6 +130,11 @@ def test_build_main_window_constructs_all_sections_and_major_controls():
     assert host.findChild(QtWidgets.QLabel, "app_title").isHidden()
     assert host.navigation_buttons == {}
     assert host.findChild(QtWidgets.QFrame, "main_navigation") is None
+    assert host.findChild(QtWidgets.QFrame, "workspace_toolbar") is None
+    assert not hasattr(host, "workspace_section_label")
+    assert host.back_to_menu_btn.text() == "←"
+    assert host.back_to_menu_btn.parentWidget().objectName() == "titlebar"
+    assert host.back_to_menu_btn.isHidden()
     assert host.findChild(QtWidgets.QLabel, "app_title").text() == "AstraKeys"
     assert isinstance(host.theme_btn, QtWidgets.QToolButton)
     assert (
@@ -172,6 +177,7 @@ def test_home_cards_are_the_only_section_navigation():
     host.home_cards["trainer"].click()
     assert host.main_stack.currentIndex() == 1
     assert host.root_view_stack.currentWidget() is host.workspace_page
+    assert host.back_to_menu_btn.isVisible()
 
     host.back_to_menu_btn.click()
     host.home_cards["editor"].click()
@@ -184,7 +190,7 @@ def test_home_cards_are_the_only_section_navigation():
     assert host.root_view_stack.currentWidget() is host.workspace_page
     assert host.main_stack.currentIndex() == 0
     assert not host.findChild(QtWidgets.QLabel, "app_title").isHidden()
-    assert host.back_to_menu_btn.text() == "navigation.back_to_menu"
+    assert host.back_to_menu_btn.text() == "←"
 
     host.back_to_menu_btn.click()
     assert host.root_view_stack.currentWidget() is host.home_page
@@ -192,7 +198,7 @@ def test_home_cards_are_the_only_section_navigation():
     host.home_cards["trainer"].click()
     assert host.root_view_stack.currentWidget() is host.workspace_page
     assert host.main_stack.currentIndex() == 1
-    assert host.workspace_section_label.text() == "navigation.trainer"
+    assert host.back_to_menu_btn.isVisible()
 
     host.back_to_menu_btn.click()
     assert host.root_view_stack.currentWidget() is host.home_page
