@@ -170,7 +170,7 @@ class PrecisionWaiter:
             if cancel_fn is not None and cancel_fn():
                 return False
 
-            native_spin_window = 0.0005
+            native_spin_window = 0.002
             if remaining > native_spin_window:
                 self.wait(min(0.005, remaining - native_spin_window))
                 continue

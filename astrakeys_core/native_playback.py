@@ -16,7 +16,7 @@ logger = logging.getLogger("AstraKeys.native_playback")
 
 # The native spin is deliberately limited to the last 500 microseconds of a
 # deadline. Longer waits remain cancellable in the Python transport loop.
-MAX_NATIVE_SPIN_NS = 500_000
+MAX_NATIVE_SPIN_NS = 2_000_000
 
 
 class _PlaybackInputEvent(ctypes.Structure):
