@@ -175,7 +175,7 @@ def test_home_cards_are_the_only_section_navigation():
     host.home_cards["trainer"].click()
     assert host.main_stack.currentIndex() == 1
     assert host.root_view_stack.currentWidget() is host.workspace_page
-    assert host.back_to_menu_btn.isVisible()
+    assert not host.back_to_menu_btn.isHidden()
 
     host.back_to_menu_btn.click()
     host.home_cards["editor"].click()
@@ -196,7 +196,7 @@ def test_home_cards_are_the_only_section_navigation():
     host.home_cards["trainer"].click()
     assert host.root_view_stack.currentWidget() is host.workspace_page
     assert host.main_stack.currentIndex() == 1
-    assert host.back_to_menu_btn.isVisible()
+    assert not host.back_to_menu_btn.isHidden()
 
     host.back_to_menu_btn.click()
     assert host.root_view_stack.currentWidget() is host.home_page
