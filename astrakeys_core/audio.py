@@ -58,3 +58,90 @@ def synthesize_audio_block(voices, current_frame, frames, sample_rate, volume, n
     stereo[:, 0] = mix
     stereo[:, 1] = mix
     return stereo, remove_notes
+
+
+
+def synthesize_audio_block_into(
+    voices, current_frame, frames, sample_rate, volume, output_buffer
+):
+    """Render interleaved stereo float32 samples into a plain writable buffer.
+
+    This allocation-free reference path is used when the optional Rust library
+    is unavailable. It deliberately uses only the Python standard library, so
+    the audio feature no longer requires NumPy at runtime.
+    """
+    import math
+
+    frame_count = int(frames)
+    frame_origin = int(current_frame)
+    rate = float(sample_rate)
+    if frame_count < 0 or frame_origin < 0:
+        raise ValueError("frame positions cannot be negative")
+    if not math.isfinite(rate) or rate <= 0.0:
+        raise ValueError("sample_rate must be finite and positive")
+
+    samples = memoryview(output_buffer)
+    if samples.readonly or not samples.contiguous:
+        raise TypeError("output_buffer must be a writable contiguous buffer")
+    floats = samples.cast("f")
+    if len(floats) != frame_count * 2:
+        raise ValueError("output_buffer must contain exactly frames * 2 float32 samples")
+
+    level = float(volume)
+    if not math.isfinite(level):
+        raise ValueError("volume must be finite")
+    safe_volume = max(0.0, min(1.0, level))
+    voices_to_remove = []
+    voice_data = []
+
+    for note, voice in voices.items():
+        frequency = float(voice["freq"])
+        velocity = float(voice["velocity"])
+        start_frame = int(voice["start_frame"])
+        release_frame = voice.get("release_frame")
+        release_frame = None if release_frame is None else int(release_frame)
+        if not math.isfinite(frequency) or frequency < 0.0:
+            raise ValueError("voice frequency must be finite and non-negative")
+        if not math.isfinite(velocity):
+            raise ValueError("voice velocity must be finite")
+        voice_data.append((frequency, velocity, start_frame, release_frame))
+        if (
+            frame_count
+            and release_frame is not None
+            and (frame_origin + frame_count - 1 - release_frame) / rate > 0.3
+        ):
+            voices_to_remove.append(note)
+
+    for frame_offset in range(frame_count):
+        absolute_frame = frame_origin + frame_offset
+        mix = 0.0
+        for frequency, velocity, start_frame, release_frame in voice_data:
+            age_frames = absolute_frame - start_frame
+            age_seconds = max(0, age_frames) / rate
+
+            if age_seconds < 0.004:
+                envelope = age_seconds / 0.004
+            elif age_seconds < 0.084:
+                envelope = 1.0 - 0.35 * ((age_seconds - 0.004) / 0.08)
+            else:
+                envelope = 0.65
+
+            if release_frame is not None:
+                release_age = (absolute_frame - release_frame) / rate
+                if release_age >= 0.0:
+                    envelope *= math.exp(-8.0 * release_age)
+
+            phase = (2.0 * math.pi * frequency * age_frames) / rate
+            wave = (
+                math.sin(phase)
+                + 0.35 * math.sin(2.0 * phase)
+                + 0.18 * math.sin(3.0 * phase)
+                + 0.08 * math.sin(4.0 * phase)
+            )
+            mix += wave * (0.22 * velocity * envelope)
+
+        sample = math.tanh(mix * safe_volume * 0.8) * 0.9
+        floats[frame_offset * 2] = sample
+        floats[frame_offset * 2 + 1] = sample
+
+    return voices_to_remove

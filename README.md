@@ -434,7 +434,7 @@ Roblox notation ──► parser ──► scheduler ──┬─► pynput     
 - **UI** — PyQt6
 - **Input emulation** — `pynput` (`keyboard._win32`)
 - **MIDI** — `mido` + `python-rtmidi`
-- **Audio** — `sounddevice` + `numpy` (ADSR-синтез)
+- **Audio** — `sounddevice` + native Rust ADSR synthesizer (NumPy is not required)
 - **Overlay** — `pywin32` (`win32gui` / `win32con`)
 
 <br>
@@ -561,7 +561,7 @@ The release manifest shows whether the executable was Authenticode-signed. Signi
 <br>
 
 ```bash
-pip install sounddevice numpy
+pip install sounddevice
 ```
 
 Затем включи **"Speaker audio"** на вкладке Parameters.
@@ -648,7 +648,6 @@ Issues are public. Include the app version, Full/Lite edition and steps to repro
 <img src="https://img.shields.io/badge/PyQt6-41CD52?style=for-the-badge&logo=qt&logoColor=white&labelColor=0a0a0a" alt="PyQt6">
 <img src="https://img.shields.io/badge/pynput-e05a4d?style=for-the-badge&labelColor=0a0a0a" alt="pynput">
 <img src="https://img.shields.io/badge/sounddevice-5cb85c?style=for-the-badge&labelColor=0a0a0a" alt="sounddevice">
-<img src="https://img.shields.io/badge/NumPy-013243?style=for-the-badge&logo=numpy&logoColor=white&labelColor=0a0a0a" alt="NumPy">
 <img src="https://img.shields.io/badge/mido-d4af37?style=for-the-badge&labelColor=0a0a0a" alt="mido">
 <img src="https://img.shields.io/badge/Nuitka-FFD43B?style=for-the-badge&logo=python&logoColor=0a0a0a&labelColor=0a0a0a" alt="Nuitka">
 </p>

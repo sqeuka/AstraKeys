@@ -10,6 +10,7 @@ from importlib import import_module
 
 _EXPORT_MODULES = {
     "synthesize_audio_block": "audio",
+    "synthesize_audio_block_into": "audio",
     "ConversionOptions": "converter",
     "ConversionResult": "converter",
     "convert_midi_file": "converter",
@@ -69,7 +70,8 @@ __all__ = [
     "recording_events_to_midi_notes",
     "sanitize_note_text",
     "suggest_transpose",
-    "synthesize_audio_block"
+    "synthesize_audio_block",
+    "synthesize_audio_block_into"
 ]
 
 def __getattr__(name: str):
