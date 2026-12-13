@@ -433,7 +433,7 @@ Roblox notation ──► parser ──► scheduler ──┬─► pynput     
 
 - **UI** — PyQt6
 - **Input emulation** — `pynput` (`keyboard._win32`)
-- **MIDI** — Rust SMF parser/writer + `python-rtmidi` (Mido is optional for development fallback)
+- **MIDI** — Rust SMF parser/writer + `python-rtmidi` (pure-Python stdlib fallback for source runs)
 - **Audio** — `sounddevice` + native Rust ADSR synthesizer (NumPy is not required)
 - **Overlay** — `pywin32` (`win32gui` / `win32con`)
 

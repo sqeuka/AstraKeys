@@ -363,8 +363,8 @@ def test_read_midi_works_without_native_library_or_mido(tmp_path: Path, monkeypa
     midi.save(path)
 
     monkeypatch.setattr(native_playback, "_NATIVE_LIBRARY", None)
-    monkeypatch.setattr(converter, "mido", None)
 
+    assert not hasattr(converter, "mido")
     notes = converter.read_midi(path, respect_sustain=True)
 
     assert len(notes) == 1

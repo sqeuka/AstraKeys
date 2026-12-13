@@ -9,11 +9,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from types import SimpleNamespace
 
-try:
-    import mido
-except ImportError:
-    mido = None
-
 from .notes import TIMED_GRID_STEP_MS
 from .smf import parse_midi_file
 
@@ -69,10 +64,6 @@ def fold_pitch(pitch: int) -> int:
     return pitch
 
 
-def _is_recoverable_data_byte_error(error: Exception) -> bool:
-    return "data byte must be in range 0..127" in str(error).casefold()
-
-
 def read_midi(
     path: str | Path,
     include_drums: bool = False,
@@ -81,65 +72,50 @@ def read_midi(
 ) -> list[tuple[float, float, int, int]]:
     """Read MIDI note pairs, tempo maps and optional sustain-pedal extensions.
 
-    Packaged builds parse Standard MIDI Files in Rust. Source checkouts retain
-    Mido as an optional development fallback. Python owns channel filtering,
+    Packaged builds use the Rust Standard MIDI File parser. Source checkouts
+    use its dependency-free Python fallback. Python owns channel filtering,
     FIFO pairing, sustain behavior and the stable note tuple format.
     """
     midi_path = Path(path)
-    native_end_time: float | None = None
     try:
-        parsed = parse_midi_file(midi_path)
-        if parsed is None:
-            if mido is None:
-                raise ValueError("The native MIDI parser is unavailable and the Mido fallback is not installed")
-            try:
-                midi = mido.MidiFile(str(midi_path), clip=_clip_invalid_data_bytes)
-            except (OSError, EOFError, ValueError) as exc:
-                if not _clip_invalid_data_bytes and _is_recoverable_data_byte_error(exc):
-                    logger.warning("Recovering malformed MIDI data bytes with Mido clip mode: %s", midi_path)
-                    return read_midi(
-                        midi_path,
-                        include_drums=include_drums,
-                        respect_sustain=respect_sustain,
-                        _clip_invalid_data_bytes=True,
-                    )
-                raise ValueError(f"Не удалось прочитать MIDI-файл: {exc}") from exc
-            if midi.type == 2:
-                raise ValueError("MIDI type 2 contains independent patterns and is not supported.")
-            messages = midi
-        else:
-            native_events, native_end_time = parsed
-            messages = []
-            previous_time = 0.0
-            for event_time, event_type, channel, data1, data2 in native_events:
-                absolute_time = max(previous_time, float(event_time))
-                delta_time = absolute_time - previous_time
-                if event_type == 1:
-                    message = SimpleNamespace(type="note_on", time=delta_time, is_meta=False, channel=channel, note=data1, velocity=data2)
-                elif event_type == 2:
-                    message = SimpleNamespace(type="note_off", time=delta_time, is_meta=False, channel=channel, note=data1, velocity=data2)
-                elif event_type == 3:
-                    message = SimpleNamespace(type="control_change", time=delta_time, is_meta=False, channel=channel, control=data1, value=data2)
-                else:
-                    continue
-                messages.append(message)
-                previous_time = absolute_time
+        native_events, file_end_time = parse_midi_file(midi_path)
     except (OSError, EOFError, ValueError) as exc:
         raise ValueError(f"Не удалось прочитать MIDI-файл: {exc}") from exc
+
+    messages = []
+    previous_time = 0.0
+    for event_time, event_type, channel, data1, data2 in native_events:
+        absolute_time = max(previous_time, float(event_time))
+        delta_time = absolute_time - previous_time
+        if event_type == 1:
+            message = SimpleNamespace(
+                type="note_on", time=delta_time, is_meta=False,
+                channel=channel, note=data1, velocity=data2,
+            )
+        elif event_type == 2:
+            message = SimpleNamespace(
+                type="note_off", time=delta_time, is_meta=False,
+                channel=channel, note=data1, velocity=data2,
+            )
+        elif event_type == 3:
+            message = SimpleNamespace(
+                type="control_change", time=delta_time, is_meta=False,
+                channel=channel, control=data1, value=data2,
+            )
+        else:
+            continue
+        messages.append(message)
+        previous_time = absolute_time
 
     active: dict[tuple[int, int], deque[tuple[float, int]]] = defaultdict(deque)
     pedal_down: dict[int, bool] = defaultdict(bool)
     sustained: dict[int, list[tuple[float, int, int]]] = defaultdict(list)
     notes: list[tuple[float, float, int, int]] = []
     current_time = 0.0
-    end_time = 0.0
 
     try:
         for message in messages:
             current_time += float(message.time)
-            end_time = current_time
-            if message.is_meta or not hasattr(message, "channel"):
-                continue
             if message.channel == 9 and not include_drums:
                 continue
 
@@ -188,8 +164,7 @@ def read_midi(
     except (IndexError, TypeError, ValueError) as exc:
         raise ValueError(f"Повреждён MIDI-файл: {exc}") from exc
 
-    if native_end_time is not None:
-        end_time = max(end_time, native_end_time)
+    end_time = max(current_time, float(file_end_time))
     for (_, pitch), queue in active.items():
         while queue:
             start, velocity = queue.popleft()
