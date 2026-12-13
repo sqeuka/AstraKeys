@@ -348,8 +348,7 @@ def test_exact_mode_skips_quantization_phase_search(monkeypatch):
 
 
 def test_read_midi_works_without_native_library_or_mido(tmp_path: Path, monkeypatch):
-    from astrakeys_core import native_playback
-    from astrakeys_core import converter
+    from astrakeys_core import converter, native_playback
 
     midi = mido.MidiFile(ticks_per_beat=480)
     track = mido.MidiTrack()
