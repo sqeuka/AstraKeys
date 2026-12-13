@@ -167,9 +167,17 @@ class TimedPlaybackService:
                         ),
                     )
                     if waited_for_deadline:
-                        break
+                        interrupted = bool(
+                            host.playback_stop
+                            or getattr(host, "playback_paused", False)
+                            or getattr(host, "freeze_note", False)
+                            or getattr(host, "restart", False)
+                        )
+                        if not interrupted:
+                            break
                     # A stop, pause, freeze or restart interrupted the bounded
-                    # wait. Re-enter the transport-state checks before dispatch.
+                    # wait, or arrived at its final sub-millisecond boundary.
+                    # Re-enter the transport-state checks before dispatch.
                     continue
 
                 if restarted:
