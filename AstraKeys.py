@@ -196,7 +196,7 @@ except ImportError:
 #                            CONSTANTS
 # ═══════════════════════════════════════════════════════════════════
 
-CURRENT_VERSION = "1.5.7"
+CURRENT_VERSION = "1.5.8"
 GITHUB_OWNER = "sqeuka"
 GITHUB_REPO = "AstraKeys"
 BUILD_FLAVOR = _BUILD_FLAVOR if _BUILD_FLAVOR in {"full", "lite"} else "full"
