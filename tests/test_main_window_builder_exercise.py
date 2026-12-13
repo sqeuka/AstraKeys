@@ -90,8 +90,6 @@ class BuilderHost(QtWidgets.QWidget):
         self.calls.append(("section", section))
         indices = {"autoplayer": 0, "trainer": 1, "editor": 2, "converter": 3}
         self.main_stack.setCurrentIndex(indices[section])
-        if hasattr(self, "workspace_section_label"):
-            self.workspace_section_label.setText(f"navigation.{section}")
         for name, button in self.navigation_buttons.items():
             button.setChecked(name == section)
 
@@ -131,7 +129,7 @@ def test_build_main_window_constructs_all_sections_and_major_controls():
     assert host.navigation_buttons == {}
     assert host.findChild(QtWidgets.QFrame, "main_navigation") is None
     assert host.findChild(QtWidgets.QFrame, "workspace_toolbar") is None
-    assert not hasattr(host, "workspace_section_label")
+    assert host.findChild(QtWidgets.QLabel, "workspace_section_title") is None
     assert host.back_to_menu_btn.text() == "←"
     assert host.back_to_menu_btn.parentWidget().objectName() == "titlebar"
     assert host.back_to_menu_btn.isHidden()
