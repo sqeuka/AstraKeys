@@ -79,6 +79,27 @@ def normalize_keyboard_char(
         except (TypeError, ValueError, OverflowError):
             vk = -1
 
+        # Prefer the optional Rust implementation. The complete Python mapping
+        # below remains the fallback for source runs, older native libraries,
+        # and unsupported virtual-key values.
+        try:
+            from .native_playback import normalize_windows_virtual_key
+
+            normalized = normalize_windows_virtual_key(
+                vk,
+                shift_pressed=shift_pressed,
+                reported_alpha=(
+                    isinstance(char, str) and len(char) == 1 and char.isalpha()
+                ),
+                reported_upper=(
+                    isinstance(char, str) and len(char) == 1 and char.isupper()
+                ),
+            )
+            if normalized is not None:
+                return normalized
+        except ImportError:
+            pass
+
         if 0x41 <= vk <= 0x5A:
             letter = chr(vk)
             # Preserve Caps Lock and Shift+Caps Lock as reported by the active
