@@ -12,6 +12,34 @@ from astrakeys_core.smf import (
 )
 
 
+def test_python_parser_fallback_works_without_native_library(tmp_path: Path, monkeypatch):
+    from astrakeys_core import native_playback
+
+    midi = mido.MidiFile(type=1, ticks_per_beat=480)
+    tempo_track = mido.MidiTrack()
+    note_track = mido.MidiTrack()
+    midi.tracks.extend((tempo_track, note_track))
+    tempo_track.extend([
+        mido.MetaMessage("set_tempo", tempo=500_000, time=0),
+        mido.MetaMessage("set_tempo", tempo=1_000_000, time=480),
+    ])
+    note_track.extend([
+        mido.Message("note_on", note=60, velocity=100, time=0),
+        mido.Message("note_off", note=60, velocity=0, time=960),
+    ])
+    path = tmp_path / "python-fallback.mid"
+    midi.save(path)
+
+    monkeypatch.setattr(native_playback, "_NATIVE_LIBRARY", None)
+    parsed = parse_midi_file(path)
+
+    assert parsed is not None
+    events, end_time = parsed
+    assert [(event[1], event[3]) for event in events] == [(1, 60), (2, 60)]
+    assert events[1][0] == pytest.approx(1.5)
+    assert end_time == pytest.approx(1.5)
+
+
 def test_standard_midi_writer_emits_a_readable_type_zero_file(tmp_path: Path):
     target = tmp_path / "written.mid"
 
