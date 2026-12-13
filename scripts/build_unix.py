@@ -14,8 +14,8 @@ import sys
 import tarfile
 from pathlib import Path
 
-from release_metadata import read_app_version
 from build_native import build_native_library, native_library_filename
+from release_metadata import read_app_version
 
 ROOT = Path(__file__).resolve().parents[1]
 APP_FILE = ROOT / "AstraKeys.py"
