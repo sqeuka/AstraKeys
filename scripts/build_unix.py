@@ -112,7 +112,6 @@ def _build_command(
         "--include-package=midiutil",
         "--include-module=sounddevice",
         "--include-module=rtmidi",
-        "--include-package-data=certifi",
         # sounddevice ships optional Windows-only PortAudio DLLs alongside its
         # macOS/Linux backends. They are never used by Unix targets and must not
         # be passed to the native linker/compiler as cross-architecture inputs.
