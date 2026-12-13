@@ -61,9 +61,12 @@ def test_nuitka_command_includes_the_application_services_package(tmp_path):
     assert "--include-package=mido" not in command
     assert "--include-module=pynput.keyboard._win32" in command
     assert "--include-module=pynput.mouse._win32" in command
-    assert "--include-module=mido.backends.rtmidi" in command
+    assert "--include-module=mido.backends.rtmidi" not in command
+    assert "--include-package=midiutil" not in command
+    assert "--nofollow-import-to=mido*" in command
+    assert "--nofollow-import-to=midiutil*" in command
     assert "--noinclude-data-files=*.debug.pak" in command
-    assert "--noinclude-data-files=qtwebengine_devtools_resources.pak" in command
+    assert "--noinclude-data-files=*qtwebengine_devtools_resources.pak" in command
     assert "--noinclude-qt-translations" in command
     assert "--include-package-data=certifi" not in command
 
@@ -78,7 +81,7 @@ def test_full_build_keeps_webengine_but_excludes_devtools_resources(tmp_path):
         tmp_path / "AstraKeys-full.exe",
     )
 
-    assert "--noinclude-data-files=qtwebengine_devtools_resources.pak" in command
+    assert "--noinclude-data-files=*qtwebengine_devtools_resources.pak" in command
     assert not any(
         option.startswith("--nofollow-import-to=PyQt6.QtWebEngine")
         for option in command

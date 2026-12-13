@@ -427,13 +427,13 @@ For an evidence-based external assessment, see [Independent technical review gui
 
 ```text
 Roblox notation ──► parser ──► scheduler ──┬─► pynput        (клавиши в игру)
-                                          ├─► mido + loopMIDI (MIDI out)
+                                          ├─► python-rtmidi + loopMIDI (MIDI out)
                                           └─► sounddevice    (локальный синтез)
 ```
 
 - **UI** — PyQt6
 - **Input emulation** — `pynput` (`keyboard._win32`)
-- **MIDI** — `mido` + `python-rtmidi`
+- **MIDI** — Rust SMF parser/writer + `python-rtmidi` (pure-Python stdlib fallback for source runs)
 - **Audio** — `sounddevice` + native Rust ADSR synthesizer (NumPy is not required)
 - **Overlay** — `pywin32` (`win32gui` / `win32con`)
 
@@ -648,7 +648,7 @@ Issues are public. Include the app version, Full/Lite edition and steps to repro
 <img src="https://img.shields.io/badge/PyQt6-41CD52?style=for-the-badge&logo=qt&logoColor=white&labelColor=0a0a0a" alt="PyQt6">
 <img src="https://img.shields.io/badge/pynput-e05a4d?style=for-the-badge&labelColor=0a0a0a" alt="pynput">
 <img src="https://img.shields.io/badge/sounddevice-5cb85c?style=for-the-badge&labelColor=0a0a0a" alt="sounddevice">
-<img src="https://img.shields.io/badge/mido-d4af37?style=for-the-badge&labelColor=0a0a0a" alt="mido">
+<img src="https://img.shields.io/badge/Rust%20MIDI-core-d4af37?style=for-the-badge&labelColor=0a0a0a" alt="Rust MIDI core">
 <img src="https://img.shields.io/badge/Nuitka-FFD43B?style=for-the-badge&logo=python&logoColor=0a0a0a&labelColor=0a0a0a" alt="Nuitka">
 </p>
 

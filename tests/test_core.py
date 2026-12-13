@@ -273,9 +273,6 @@ def test_midi_export_writes_a_readable_standard_midi_file(tmp_path):
 
     import AstraKeys
 
-    if not AstraKeys.HAS_MIDI:
-        pytest.skip("midiutil is not installed")
-
     bot = AstraKeys.RobloxPianoBot.__new__(AstraKeys.RobloxPianoBot)
     target = tmp_path / "roundtrip.mid"
     bot.export_recording_to_midi(

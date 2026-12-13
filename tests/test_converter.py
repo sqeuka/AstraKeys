@@ -347,6 +347,32 @@ def test_exact_mode_skips_quantization_phase_search(monkeypatch):
 
 
 
+def test_read_midi_works_without_native_library_or_mido(tmp_path: Path, monkeypatch):
+    from astrakeys_core import converter, native_playback
+
+    midi = mido.MidiFile(ticks_per_beat=480)
+    track = mido.MidiTrack()
+    midi.tracks.append(track)
+    track.extend([
+        mido.Message("control_change", control=64, value=127, time=0),
+        mido.Message("note_on", note=60, velocity=100, time=0),
+        mido.Message("note_off", note=60, velocity=0, time=240),
+        mido.Message("control_change", control=64, value=0, time=240),
+    ])
+    path = tmp_path / "python-fallback-sustain.mid"
+    midi.save(path)
+
+    monkeypatch.setattr(native_playback, "_NATIVE_LIBRARY", None)
+
+    assert not hasattr(converter, "mido")
+    notes = converter.read_midi(path, respect_sustain=True)
+
+    assert len(notes) == 1
+    assert notes[0][0] == pytest.approx(0.0)
+    assert notes[0][1] == pytest.approx(0.5)
+    assert notes[0][2:] == (60, 100)
+
+
 def test_midi_sustain_pedal_extends_note_until_pedal_up(tmp_path: Path):
     midi = mido.MidiFile(ticks_per_beat=480)
     track = mido.MidiTrack()
@@ -521,16 +547,16 @@ def test_midi_reader_does_not_retry_unrelated_parse_errors(monkeypatch):
 
     calls = []
 
-    def fake_midi_file(filename, *, clip=False):
-        calls.append(clip)
-        raise OSError("MThd not found")
+    def fake_parser(filename):
+        calls.append(filename)
+        raise ValueError("MThd not found")
 
-    monkeypatch.setattr(converter.mido, "MidiFile", fake_midi_file)
+    monkeypatch.setattr(converter, "parse_midi_file", fake_parser)
 
     with pytest.raises(ValueError, match="Не удалось прочитать MIDI"):
         converter.read_midi("broken.mid")
 
-    assert calls == [False]
+    assert calls == [Path("broken.mid")]
 
 
 

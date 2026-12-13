@@ -1,81 +1,72 @@
 from astrakeys_platform.midi import MidiOutputService
 
 
-class FakeMessage:
-    def __init__(self, message_type, *, note, velocity):
-        self.type = message_type
-        self.note = note
-        self.velocity = velocity
-
-
 class FakePort:
-    def __init__(self, name):
-        self.name = name
+    def __init__(self, owner):
+        self.owner = owner
         self.messages = []
+        self.opened_name = ""
         self.closed = False
 
-    def send(self, message):
+    def get_ports(self):
+        return list(self.owner.names)
+
+    def open_port(self, index):
+        if self.owner.fail_open:
+            raise RuntimeError("device unavailable")
+        self.opened_name = self.owner.names[index]
+
+    def send_message(self, message):
         if self.closed:
             raise RuntimeError("port is closed")
-        self.messages.append(message)
+        self.messages.append(list(message))
 
-    def close(self):
+    def close_port(self):
         self.closed = True
 
 
-class FakeMido:
-    Message = FakeMessage
-
+class FakeRtMidi:
     def __init__(self, names=("Virtual Piano",)):
         self.names = list(names)
-        self.ports = []
+        self.outputs = []
         self.fail_open = False
 
-    def get_output_names(self):
-        return self.names
-
-    def open_output(self, name):
-        if self.fail_open:
-            raise RuntimeError("device unavailable")
-        port = FakePort(name)
-        self.ports.append(port)
-        return port
+    def MidiOut(self):
+        output = FakePort(self)
+        self.outputs.append(output)
+        return output
 
 
 def test_midi_service_lists_and_opens_output_ports():
-    mido = FakeMido()
-    service = MidiOutputService(mido_module=mido)
+    rtmidi = FakeRtMidi()
+    service = MidiOutputService(rtmidi_module=rtmidi)
 
     assert service.available
     assert service.list_ports() == ["Virtual Piano"]
     assert service.open_port("Virtual Piano") == (True, None)
-    assert service.port is mido.ports[0]
+    assert service.port is rtmidi.outputs[-1]
     assert service.port_name == "Virtual Piano"
+    assert service.port.opened_name == "Virtual Piano"
 
 
 def test_midi_service_balances_overlapping_note_references():
-    mido = FakeMido()
-    service = MidiOutputService(mido_module=mido)
+    rtmidi = FakeRtMidi()
+    service = MidiOutputService(rtmidi_module=rtmidi)
     assert service.open_port("Virtual Piano") == (True, None)
 
     service.note_on(60)
     service.note_on(60)
     service.note_off(60)
 
-    assert [(item.type, item.note) for item in service.port.messages] == [
-        ("note_on", 60)
-    ]
+    assert service.port.messages == [[0x90, 60, 100]]
 
     service.note_off(60)
-    assert [(item.type, item.note) for item in service.port.messages] == [
-        ("note_on", 60),
-        ("note_off", 60),
-    ]
+    assert service.port.messages == [[0x90, 60, 100], [0x80, 60, 0]]
 
 
 def test_midi_service_all_notes_off_sends_one_release_per_pitch():
-    mido = FakeMido()
-    service = MidiOutputService(mido_module=mido)
+    rtmidi = FakeRtMidi()
+    service = MidiOutputService(rtmidi_module=rtmidi)
     service.open_port("Virtual Piano")
     service.note_on(60)
     service.note_on(64)
@@ -83,39 +74,48 @@ def test_midi_service_all_notes_off_sends_one_release_per_pitch():
 
     service.all_notes_off()
 
-    assert [(item.type, item.note) for item in service.port.messages] == [
-        ("note_on", 60),
-        ("note_on", 64),
-        ("note_off", 60),
-        ("note_off", 64),
+    assert service.port.messages == [
+        [0x90, 60, 100],
+        [0x90, 64, 100],
+        [0x80, 60, 0],
+        [0x80, 64, 0],
     ]
 
 
 def test_midi_service_closes_previous_port_when_switching():
-    mido = FakeMido(("Port A", "Port B"))
-    service = MidiOutputService(mido_module=mido)
+    rtmidi = FakeRtMidi(("Port A", "Port B"))
+    service = MidiOutputService(rtmidi_module=rtmidi)
     assert service.open_port("Port A") == (True, None)
     first = service.port
     service.note_on(72)
 
     assert service.open_port("Port B") == (True, None)
     assert first.closed
-    assert service.port is mido.ports[1]
+    assert service.port is rtmidi.outputs[-1]
     assert service.port_name == "Port B"
-    assert first.messages[-1].type == "note_off"
+    assert first.messages[-1] == [0x80, 72, 0]
 
 
 def test_midi_service_reports_missing_backend_and_open_errors():
-    missing = MidiOutputService(mido_module=None)
+    missing = MidiOutputService(rtmidi_module=None)
     assert missing.available is False
     assert missing.list_ports() == []
-    assert missing.open_port("Virtual Piano") == (False, "mido not installed")
+    assert missing.open_port("Virtual Piano") == (False, "rtmidi not installed")
 
-    mido = FakeMido()
-    mido.fail_open = True
-    service = MidiOutputService(mido_module=mido)
+    rtmidi = FakeRtMidi()
+    rtmidi.fail_open = True
+    service = MidiOutputService(rtmidi_module=rtmidi)
     ok, error = service.open_port("Virtual Piano")
     assert ok is False
     assert error == "device unavailable"
     assert service.port is None
     assert service.port_name == ""
+
+
+def test_midi_service_rejects_missing_port_by_name():
+    rtmidi = FakeRtMidi(("Existing",))
+    service = MidiOutputService(rtmidi_module=rtmidi)
+    ok, error = service.open_port("Missing")
+
+    assert ok is False
+    assert error == "MIDI output port not found: Missing"

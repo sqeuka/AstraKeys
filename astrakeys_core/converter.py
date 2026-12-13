@@ -7,10 +7,10 @@ import math
 from collections import defaultdict, deque
 from dataclasses import dataclass
 from pathlib import Path
-
-import mido
+from types import SimpleNamespace
 
 from .notes import TIMED_GRID_STEP_MS
+from .smf import parse_midi_file
 
 logger = logging.getLogger(__name__)
 
@@ -64,79 +64,68 @@ def fold_pitch(pitch: int) -> int:
     return pitch
 
 
-def _is_recoverable_data_byte_error(error: Exception) -> bool:
-    return "data byte must be in range 0..127" in str(error).casefold()
-
-
 def read_midi(
     path: str | Path,
     include_drums: bool = False,
     respect_sustain: bool = False,
     _clip_invalid_data_bytes: bool = False,
 ) -> list[tuple[float, float, int, int]]:
-    """Read MIDI note pairs and optionally extend notes with sustain pedal CC64.
+    """Read MIDI note pairs, tempo maps and optional sustain-pedal extensions.
 
-    mido's merged iterator converts tick deltas to seconds and applies tempo
-    changes across tracks. Repeated notes of the same pitch are paired FIFO.
-    Sustain is opt-in to preserve the historical note-off behavior by default.
-    Files with out-of-range data bytes get one conservative recovery attempt
-    using Mido's clip mode; unrelated parse errors are never bypassed.
+    Packaged builds use the Rust Standard MIDI File parser. Source checkouts
+    use its dependency-free Python fallback. Python owns channel filtering,
+    FIFO pairing, sustain behavior and the stable note tuple format.
     """
     midi_path = Path(path)
     try:
-        midi = mido.MidiFile(
-            str(midi_path),
-            clip=_clip_invalid_data_bytes,
-        )
+        native_events, file_end_time = parse_midi_file(midi_path)
     except (OSError, EOFError, ValueError) as exc:
-        if (
-            not _clip_invalid_data_bytes
-            and _is_recoverable_data_byte_error(exc)
-        ):
-            logger.warning(
-                "Recovering malformed MIDI data bytes with Mido clip mode: %s",
-                midi_path,
-            )
-            return read_midi(
-                midi_path,
-                include_drums=include_drums,
-                respect_sustain=respect_sustain,
-                _clip_invalid_data_bytes=True,
-            )
         raise ValueError(f"Не удалось прочитать MIDI-файл: {exc}") from exc
 
-    if midi.type == 2:
-        raise ValueError("MIDI type 2 contains independent patterns and is not supported.")
+    messages = []
+    previous_time = 0.0
+    for event_time, event_type, channel, data1, data2 in native_events:
+        absolute_time = max(previous_time, float(event_time))
+        delta_time = absolute_time - previous_time
+        if event_type == 1:
+            message = SimpleNamespace(
+                type="note_on", time=delta_time, is_meta=False,
+                channel=channel, note=data1, velocity=data2,
+            )
+        elif event_type == 2:
+            message = SimpleNamespace(
+                type="note_off", time=delta_time, is_meta=False,
+                channel=channel, note=data1, velocity=data2,
+            )
+        elif event_type == 3:
+            message = SimpleNamespace(
+                type="control_change", time=delta_time, is_meta=False,
+                channel=channel, control=data1, value=data2,
+            )
+        else:
+            continue
+        messages.append(message)
+        previous_time = absolute_time
 
     active: dict[tuple[int, int], deque[tuple[float, int]]] = defaultdict(deque)
     pedal_down: dict[int, bool] = defaultdict(bool)
     sustained: dict[int, list[tuple[float, int, int]]] = defaultdict(list)
     notes: list[tuple[float, float, int, int]] = []
     current_time = 0.0
-    end_time = 0.0
 
     try:
-        for message in midi:
+        for message in messages:
             current_time += float(message.time)
-            end_time = current_time
-            if message.is_meta or not hasattr(message, "channel"):
-                continue
             if message.channel == 9 and not include_drums:
                 continue
 
             if message.type == "control_change" and message.control in {120, 121, 123}:
                 channel = message.channel
                 if message.control == 121 and respect_sustain:
-                    # Reset All Controllers resets the sustain pedal to off.
                     pedal_down[channel] = False
                     for start, pitch, velocity in sustained.pop(channel, []):
-                        notes.append(
-                            (start, max(start, current_time), pitch, velocity)
-                        )
+                        notes.append((start, max(start, current_time), pitch, velocity))
                 elif message.control in {120, 123}:
-                    # All Sound Off closes every voice immediately. All Notes
-                    # Off behaves like individual note_off events and therefore
-                    # still honors a currently held sustain pedal.
                     immediate = message.control == 120
                     for active_key, queue in list(active.items()):
                         active_channel, pitch = active_key
@@ -144,40 +133,24 @@ def read_midi(
                             continue
                         while queue:
                             start, velocity = queue.popleft()
-                            if (
-                                message.control == 123
-                                and respect_sustain
-                                and pedal_down[channel]
-                            ):
+                            if message.control == 123 and respect_sustain and pedal_down[channel]:
                                 sustained[channel].append((start, pitch, velocity))
                             else:
-                                notes.append(
-                                    (start, max(start, current_time), pitch, velocity)
-                                )
+                                notes.append((start, max(start, current_time), pitch, velocity))
                         active.pop(active_key, None)
                     if immediate:
                         for start, pitch, velocity in sustained.pop(channel, []):
-                            notes.append(
-                                (start, max(start, current_time), pitch, velocity)
-                            )
-            elif (
-                respect_sustain
-                and message.type == "control_change"
-                and message.control == 64
-            ):
+                            notes.append((start, max(start, current_time), pitch, velocity))
+            elif respect_sustain and message.type == "control_change" and message.control == 64:
                 channel = message.channel
                 was_down = pedal_down[channel]
                 is_down = message.value >= 64
                 pedal_down[channel] = is_down
                 if was_down and not is_down:
                     for start, pitch, velocity in sustained.pop(channel, []):
-                        notes.append(
-                            (start, max(start, current_time), pitch, velocity)
-                        )
+                        notes.append((start, max(start, current_time), pitch, velocity))
             elif message.type == "note_on" and message.velocity > 0:
-                active[(message.channel, message.note)].append(
-                    (current_time, int(message.velocity))
-                )
+                active[(message.channel, message.note)].append((current_time, int(message.velocity)))
             elif message.type == "note_off" or (
                 message.type == "note_on" and message.velocity == 0
             ):
@@ -185,30 +158,23 @@ def read_midi(
                 if queue:
                     start, velocity = queue.popleft()
                     if respect_sustain and pedal_down[message.channel]:
-                        sustained[message.channel].append(
-                            (start, message.note, velocity)
-                        )
+                        sustained[message.channel].append((start, message.note, velocity))
                     else:
-                        notes.append(
-                            (start, max(start, current_time), message.note, velocity)
-                        )
+                        notes.append((start, max(start, current_time), message.note, velocity))
     except (IndexError, TypeError, ValueError) as exc:
         raise ValueError(f"Повреждён MIDI-файл: {exc}") from exc
 
+    end_time = max(current_time, float(file_end_time))
     for (_, pitch), queue in active.items():
         while queue:
             start, velocity = queue.popleft()
             notes.append((start, max(end_time, start), pitch, velocity))
-
-    # If a file ends with sustain held, close sustained notes at the final
-    # event time instead of leaving them open indefinitely.
     for pending in sustained.values():
         for start, pitch, velocity in pending:
             notes.append((start, max(end_time, start), pitch, velocity))
 
     notes.sort(key=lambda item: (item[0], item[2], item[1]))
     return notes
-
 
 def best_phase(times: list[float], step: float, samples: int = 96) -> float:
     if not times:

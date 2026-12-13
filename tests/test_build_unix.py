@@ -78,9 +78,12 @@ def test_macos_command_uses_app_bundle_without_windows_options(tmp_path):
     assert "--include-package=astrakeys_ui" not in command
     assert "--include-package=mido" not in command
     assert "--include-package=pynput" in command
-    assert "--include-module=mido.backends.rtmidi" in command
+    assert "--include-module=mido.backends.rtmidi" not in command
+    assert "--include-package=midiutil" not in command
+    assert "--nofollow-import-to=mido*" in command
+    assert "--nofollow-import-to=midiutil*" in command
     assert "--noinclude-data-files=*.debug.pak" in command
-    assert "--noinclude-data-files=qtwebengine_devtools_resources.pak" in command
+    assert "--noinclude-data-files=*qtwebengine_devtools_resources.pak" in command
     assert "--include-package-data=certifi" not in command
 
 
