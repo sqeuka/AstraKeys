@@ -173,7 +173,7 @@ from astrakeys_core.update_manager import (
     parse_checksum_file,
     select_release,
 )
-from astrakeys_core.smf import write_midi_file
+from astrakeys_core.smf import native_smf_available, write_midi_file
 from astrakeys_converter import ConverterDialog
 
 HAS_MIDI = True
@@ -3193,7 +3193,8 @@ def _run_packaged_self_test(
             not IS_PACKAGED_EXECUTABLE or native_library_available()
         ),
         "native_midi_core": (
-            not IS_PACKAGED_EXECUTABLE or native_midi_available()
+            not IS_PACKAGED_EXECUTABLE
+            or (native_midi_available() and native_smf_available())
         ),
     }
     if sys.platform == "win32":
