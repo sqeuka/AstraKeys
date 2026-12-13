@@ -1,3 +1,4 @@
+import io
 from pathlib import Path
 
 import mido
@@ -33,7 +34,7 @@ def test_standard_midi_writer_emits_a_readable_type_zero_file(tmp_path: Path):
 
 
 def test_standard_midi_writer_embeds_requested_tempo():
-    midi = mido.MidiFile(file=encode_midi_file([(60, 0.0, 1.0, 100)], bpm=90))
+    midi = mido.MidiFile(file=io.BytesIO(encode_midi_file([(60, 0.0, 1.0, 100)], bpm=90)))
     tempo = next(message.tempo for message in midi.tracks[0] if message.type == "set_tempo")
     assert tempo == pytest.approx(60_000_000 / 90, abs=1)
 
