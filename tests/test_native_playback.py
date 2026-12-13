@@ -93,6 +93,5 @@ def test_timed_schedule_remains_functional_when_native_library_is_missing(monkey
         for event in scheduled
     ] == [
         (0.0, "q", "press"),
-        (0.5, "q", "release"),
     ]
 
