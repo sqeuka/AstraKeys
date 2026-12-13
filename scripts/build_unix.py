@@ -107,9 +107,9 @@ def _build_command(
         f"--output-filename={output_name}",
         f"--report={build_dir / 'nuitka-compilation-report.xml'}",
         "--include-module=astrakeys_converter",
+        "--nofollow-import-to=mido*",
+        "--nofollow-import-to=midiutil*",
         "--include-package=pynput",
-        "--include-module=mido.backends.rtmidi",
-        "--include-package=midiutil",
         "--include-module=sounddevice",
         "--include-module=rtmidi",
         # sounddevice ships optional Windows-only PortAudio DLLs alongside its

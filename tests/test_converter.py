@@ -521,16 +521,16 @@ def test_midi_reader_does_not_retry_unrelated_parse_errors(monkeypatch):
 
     calls = []
 
-    def fake_midi_file(filename, *, clip=False):
-        calls.append(clip)
-        raise OSError("MThd not found")
+    def fake_parser(filename):
+        calls.append(filename)
+        raise ValueError("MThd not found")
 
-    monkeypatch.setattr(converter.mido, "MidiFile", fake_midi_file)
+    monkeypatch.setattr(converter, "parse_midi_file", fake_parser)
 
     with pytest.raises(ValueError, match="Не удалось прочитать MIDI"):
         converter.read_midi("broken.mid")
 
-    assert calls == [False]
+    assert calls == [Path("broken.mid")]
 
 
 

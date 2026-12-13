@@ -173,19 +173,16 @@ from astrakeys_core.update_manager import (
     parse_checksum_file,
     select_release,
 )
+from astrakeys_core.smf import write_midi_file
 from astrakeys_converter import ConverterDialog
 
-try:
-    from midiutil import MIDIFile
-    HAS_MIDI = True
-except ImportError:
-    HAS_MIDI = False
+HAS_MIDI = True
 
 try:
-    import mido
+    import rtmidi
     HAS_MIDI_OUT = True
-except ImportError:
-    mido = None
+except Exception:  # noqa: BLE001 - external MIDI output is optional
+    rtmidi = None
     HAS_MIDI_OUT = False
 
 
@@ -1616,13 +1613,8 @@ class RobloxPianoBot(QtCore.QObject):
         if not HAS_MIDI or not events:
             return False
         try:
-            midi = MIDIFile(1)
-            track, channel = 0, 0
-            midi.addTempo(track, 0, 60)
-            for note, start_time, duration, velocity in recording_events_to_midi_notes(events):
-                midi.addNote(track, channel, note, start_time, duration, velocity)
-            with open(filename, "wb") as output:
-                midi.writeFile(output)
+            midi_notes = recording_events_to_midi_notes(events)
+            write_midi_file(filename, midi_notes, bpm=60.0)
             return os.path.isfile(filename) and os.path.getsize(filename) > 0
         except Exception as e:
             logger.error("MIDI export error: %s", e)
@@ -2627,14 +2619,7 @@ class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
                     tr("composer.empty")
                 )
                 return False
-            midi_file = MIDIFile(1)
-            midi_file.addTempo(0, 0, int(bpm))
-            for pitch, start_beats, duration_beats, velocity in midi_notes:
-                midi_file.addNote(
-                    0, 0, pitch, start_beats, duration_beats, velocity
-                )
-            with open(filename, "wb") as output:
-                midi_file.writeFile(output)
+            write_midi_file(filename, midi_notes, bpm=float(bpm))
             if not os.path.isfile(filename) or os.path.getsize(filename) <= 0:
                 raise OSError("MIDI export produced an empty file")
         except Exception as exc:
