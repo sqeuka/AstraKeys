@@ -505,3 +505,96 @@ pub unsafe extern "C" fn astrakeys_convert_recording_midi(
     converted.len() as i64
 
 }
+
+/// Normalize a Windows virtual-key code to its physical US-QWERTY character.
+///
+/// Returns an ASCII code point, or -1 when the key is not covered.
+/// The reported character flags preserve active-layout alphabetic case.
+#[no_mangle]
+pub extern "C" fn astrakeys_normalize_windows_vk(
+    virtual_key: u32,
+    shift_pressed: u8,
+    reported_alpha: u8,
+    reported_upper: u8,
+) -> i32 {
+    if shift_pressed > 1 || reported_alpha > 1 || reported_upper > 1 {
+        return -1;
+    }
+
+    if (0x41..=0x5A).contains(&virtual_key) {
+        let uppercase = if reported_alpha == 1 {
+            reported_upper == 1
+        } else {
+            shift_pressed == 1
+        };
+        return if uppercase {
+            virtual_key as i32
+        } else {
+            (virtual_key + 0x20) as i32
+        };
+    }
+
+    if (0x30..=0x39).contains(&virtual_key) {
+        if shift_pressed == 0 {
+            return virtual_key as i32;
+        }
+        return match virtual_key {
+            0x30 => 41,  // )
+            0x31 => 33,  // !
+            0x32 => 64,  // @
+            0x33 => 35,  // #
+            0x34 => 36,  // $
+            0x35 => 37,  // %
+            0x36 => 94,  // ^
+            0x37 => 38,  // &
+            0x38 => 42,  // *
+            0x39 => 40,  // (
+            _ => -1,
+        };
+    }
+
+    let (plain, shifted): (i32, i32) = match virtual_key {
+        0xBA => (59, 58),  // ; :
+        0xBB => (61, 43),  // = +
+        0xBC => (44, 60),  // , <
+        0xBD => (45, 95),  // - _
+        0xBE => (46, 62),  // . >
+        0xBF => (47, 63),  // / ?
+        0xC0 => (96, 126), // ` ~
+        0xDB => (91, 123), // [ {
+        0xDC => (92, 124), // backslash |
+        0xDD => (93, 125), // ] }
+        0xDE => (39, 34),  // apostrophe quote
+        0xE2 => (92, 62),  // ISO extra key: backslash >
+        _ => return -1,
+    };
+    if shift_pressed == 1 { shifted } else { plain }
+}
+
+#[cfg(test)]
+mod windows_vk_tests {
+    use super::astrakeys_normalize_windows_vk;
+
+    #[test]
+    fn maps_letters_and_preserves_caps_lock_case() {
+        assert_eq!(astrakeys_normalize_windows_vk(0x51, 0, 0, 0), 113);
+        assert_eq!(astrakeys_normalize_windows_vk(0x51, 1, 0, 0), 81);
+        assert_eq!(astrakeys_normalize_windows_vk(0x51, 0, 1, 1), 81);
+        assert_eq!(astrakeys_normalize_windows_vk(0x51, 1, 1, 0), 113);
+    }
+
+    #[test]
+    fn maps_shifted_digits_and_oem_symbols() {
+        assert_eq!(astrakeys_normalize_windows_vk(0x31, 0, 0, 0), 49);
+        assert_eq!(astrakeys_normalize_windows_vk(0x31, 1, 0, 0), 33);
+        assert_eq!(astrakeys_normalize_windows_vk(0xDB, 0, 0, 0), 91);
+        assert_eq!(astrakeys_normalize_windows_vk(0xDB, 1, 0, 0), 123);
+        assert_eq!(astrakeys_normalize_windows_vk(0xE2, 1, 0, 0), 62);
+    }
+
+    #[test]
+    fn rejects_unknown_keys_and_invalid_flags() {
+        assert_eq!(astrakeys_normalize_windows_vk(0xFF, 0, 0, 0), -1);
+        assert_eq!(astrakeys_normalize_windows_vk(0x51, 2, 0, 0), -1);
+    }
+}
