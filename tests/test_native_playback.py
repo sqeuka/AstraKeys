@@ -85,7 +85,7 @@ def test_timed_schedule_remains_functional_when_native_library_is_missing(monkey
             {"time": 4.0, "key": "w", "action": "press"},
         ],
         speed=2.0,
-        limit_seconds=1.0,
+        limit_seconds=1.5,
     )
 
     assert [
@@ -93,5 +93,6 @@ def test_timed_schedule_remains_functional_when_native_library_is_missing(monkey
         for event in scheduled
     ] == [
         (0.0, "q", "press"),
+        (0.5, "q", "release"),
     ]
 
