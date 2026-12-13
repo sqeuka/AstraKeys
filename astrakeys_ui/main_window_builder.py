@@ -33,6 +33,17 @@ def build_main_window(
     title_layout.setContentsMargins(16, 0, 14, 0)
     title_layout.setSpacing(8)
 
+    self.back_to_menu_btn = self._icon_btn(
+        "←", "navigation.back_to_menu", size=32
+    )
+    self.back_to_menu_btn.setObjectName("back_to_menu_btn")
+    self.back_to_menu_btn.setProperty("role", "back")
+    self.back_to_menu_btn.setCursor(
+        QtCore.Qt.CursorShape.PointingHandCursor
+    )
+    self.back_to_menu_btn.hide()
+    title_layout.addWidget(self.back_to_menu_btn)
+
     title = QtWidgets.QLabel("AstraKeys")
     title.setObjectName("app_title")
     title_layout.addWidget(title)
@@ -166,6 +177,7 @@ def build_main_window(
     def open_workspace_section(section: str):
         self.set_main_section(section)
         self.root_view_stack.setCurrentWidget(self.workspace_page)
+        self.back_to_menu_btn.setVisible(True)
         title.setVisible(True)
 
     for index, (section, title_key, description_key, symbol) in enumerate(
@@ -237,28 +249,6 @@ def build_main_window(
     workspace_layout.setContentsMargins(0, 0, 0, 0)
     workspace_layout.setSpacing(0)
 
-    workspace_toolbar = QtWidgets.QFrame()
-    workspace_toolbar.setObjectName("workspace_toolbar")
-    workspace_toolbar_layout = QtWidgets.QHBoxLayout(workspace_toolbar)
-    workspace_toolbar_layout.setContentsMargins(14, 7, 14, 7)
-    workspace_toolbar_layout.setSpacing(12)
-
-    self.back_to_menu_btn = self._tr_btn(
-        "navigation.back_to_menu", workspace_toolbar_layout
-    )
-    self.back_to_menu_btn.setObjectName("back_to_menu_btn")
-    self.back_to_menu_btn.setProperty("role", "back")
-    self.back_to_menu_btn.setFixedHeight(32)
-    self.back_to_menu_btn.setCursor(
-        QtCore.Qt.CursorShape.PointingHandCursor
-    )
-
-    self.workspace_section_label = QtWidgets.QLabel(
-        translate("navigation.autoplayer")
-    )
-    self.workspace_section_label.setObjectName("workspace_section_title")
-    workspace_toolbar_layout.addWidget(self.workspace_section_label, 1)
-
     def show_home_menu():
         if (
             getattr(self, "current_main_section", None) == "trainer"
@@ -266,16 +256,13 @@ def build_main_window(
         ):
             self.trainer_panel.deactivate()
         self.root_view_stack.setCurrentWidget(self.home_page)
+        self.back_to_menu_btn.hide()
         title.setVisible(False)
 
     self.back_to_menu_btn.clicked.connect(
         lambda _checked=False: show_home_menu()
     )
-    workspace_layout.addWidget(workspace_toolbar)
     self.root_view_stack.addWidget(self.workspace_page)
-    self._i18n_widgets.setdefault("navigation.back_to_menu", []).append(
-        ("text", self.back_to_menu_btn)
-    )
     title.setVisible(False)
 
     # Home cards are the only module selector. Keep this stack alive so
