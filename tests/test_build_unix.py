@@ -83,7 +83,7 @@ def test_macos_command_uses_app_bundle_without_windows_options(tmp_path):
     assert "--nofollow-import-to=mido*" in command
     assert "--nofollow-import-to=midiutil*" in command
     assert "--noinclude-data-files=*.debug.pak" in command
-    assert "--noinclude-data-files=qtwebengine_devtools_resources.pak" in command
+    assert "--noinclude-data-files=*qtwebengine_devtools_resources.pak" in command
     assert "--include-package-data=certifi" not in command
 
 
