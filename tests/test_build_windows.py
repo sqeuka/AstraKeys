@@ -65,6 +65,7 @@ def test_nuitka_command_includes_the_application_services_package(tmp_path):
     assert "--noinclude-data-files=*.debug.pak" in command
     assert "--noinclude-data-files=qtwebengine_devtools_resources.pak" in command
     assert "--noinclude-qt-translations" in command
+    assert "--include-package-data=certifi" not in command
 
 
 

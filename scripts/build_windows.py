@@ -202,7 +202,6 @@ def _build_command(
         "--include-module=win32con",
         "--include-module=win32api",
         "--include-module=win32timezone",
-        "--include-package-data=certifi",
     ]
     command.extend(icon_option())
     command.extend(_native_library_option())
