@@ -11,7 +11,7 @@ import ctypes
 import math
 import struct
 from pathlib import Path
-from typing import Iterable, Sequence
+from collections.abc import Iterable, Sequence
 
 from . import native_playback
 
