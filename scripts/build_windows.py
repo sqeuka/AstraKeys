@@ -174,6 +174,8 @@ def _build_command(
         "--enable-plugin=pyqt6",
         "--noinclude-qt-translations",
         "--noinclude-data-files=*.debug.pak",
+        # DevTools remote-debugging UI is not part of AstraKeys; normal browsing keeps its Chromium resources.
+        "--noinclude-data-files=qtwebengine_devtools_resources.pak",
         "--msvc=latest",
         "--assume-yes-for-downloads",
         "--windows-console-mode=disable",
