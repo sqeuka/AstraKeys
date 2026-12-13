@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from astrakeys_core.audio import synthesize_audio_block
+from astrakeys_core.audio import synthesize_audio_block_into
 from astrakeys_core.midi import recording_events_to_midi_notes
 from astrakeys_core.notes import (
     TIMED_MARKER,
@@ -184,8 +184,9 @@ def test_midi_export_closes_unreleased_notes():
     assert notes == [(54, 0.0, 0.25, 100)]
 
 
-def test_audio_synthesizer_returns_finite_stereo_samples():
-    import numpy as np
+def test_audio_synthesizer_returns_finite_stereo_samples_without_numpy():
+    import math
+    from array import array
 
     voices = {
         69: {
@@ -195,19 +196,29 @@ def test_audio_synthesizer_returns_finite_stereo_samples():
             "velocity": 0.8,
         }
     }
-    block, removed = synthesize_audio_block(
-        voices, current_frame=0, frames=512, sample_rate=44100, volume=0.7, np=np
+    buffer = bytearray(512 * 2 * 4)
+    removed = synthesize_audio_block_into(
+        voices,
+        current_frame=0,
+        frames=512,
+        sample_rate=44100,
+        volume=0.7,
+        output_buffer=buffer,
     )
-    assert block.shape == (512, 2)
-    assert block.dtype == np.float32
-    assert np.isfinite(block).all()
-    assert np.max(np.abs(block)) <= 0.9
-    assert np.array_equal(block[:, 0], block[:, 1])
+    samples = array("f")
+    samples.frombytes(buffer)
+
+    assert len(samples) == 1024
+    assert all(math.isfinite(sample) for sample in samples)
+    assert max(abs(sample) for sample in samples) <= 0.9
+    assert all(samples[index] == samples[index + 1] for index in range(0, 1024, 2))
+    assert any(abs(sample) > 0.0001 for sample in samples)
     assert removed == []
 
 
 def test_audio_synthesizer_marks_finished_release_voices():
-    import numpy as np
+    import math
+    from array import array
 
     voices = {
         60: {
@@ -217,10 +228,19 @@ def test_audio_synthesizer_marks_finished_release_voices():
             "velocity": 1.0,
         }
     }
-    block, removed = synthesize_audio_block(
-        voices, current_frame=44100, frames=512, sample_rate=44100, volume=1.0, np=np
+    buffer = bytearray(512 * 2 * 4)
+    removed = synthesize_audio_block_into(
+        voices,
+        current_frame=44100,
+        frames=512,
+        sample_rate=44100,
+        volume=1.0,
+        output_buffer=buffer,
     )
-    assert np.isfinite(block).all()
+    samples = array("f")
+    samples.frombytes(buffer)
+
+    assert all(math.isfinite(sample) for sample in samples)
     assert removed == [60]
 
 

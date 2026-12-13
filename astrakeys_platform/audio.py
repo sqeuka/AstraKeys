@@ -1,4 +1,4 @@
-"""Optional real-time audio output adapter for AstraKeys desktop builds."""
+"""Optional real-time audio output adapter with a NumPy-free runtime."""
 
 from __future__ import annotations
 
@@ -7,23 +7,30 @@ import threading
 from collections.abc import Callable
 from typing import Any
 
-from astrakeys_core.audio import synthesize_audio_block
+from astrakeys_core.audio import (
+    synthesize_audio_block,
+    synthesize_audio_block_into,
+)
+from astrakeys_core.native_audio import render_native_audio_block
 
 logger = logging.getLogger("AstraKeys.audio")
 
 try:
-    import numpy as _numpy
     import sounddevice as _sounddevice
 except Exception:  # noqa: BLE001 - audio is an optional runtime capability
-    _numpy = None
     _sounddevice = None
 
-AUDIO_AVAILABLE = _numpy is not None and _sounddevice is not None
+# RawOutputStream works with the Python buffer protocol; NumPy is not required.
+AUDIO_AVAILABLE = _sounddevice is not None
 _DEFAULT = object()
 
 
 class AudioNotePlayer:
-    """Small polyphonic ADSR audio-output service backed by sounddevice."""
+    """Small polyphonic ADSR audio-output service backed by sounddevice.
+
+    Packaged builds render blocks in Rust. A pure-Python buffer renderer keeps
+    source checkouts and systems without the native library functional too.
+    """
 
     SAMPLE_RATE = 44100
     BLOCK_SIZE = 256
@@ -34,15 +41,15 @@ class AudioNotePlayer:
         volume: float = 0.7,
         *,
         sounddevice_module: Any = _DEFAULT,
-        numpy_module: Any = _DEFAULT,
+        numpy_module: Any = None,
         synthesize_block: Callable[..., Any] = synthesize_audio_block,
     ):
         self._sounddevice = (
             _sounddevice if sounddevice_module is _DEFAULT else sounddevice_module
         )
-        self._numpy = _numpy if numpy_module is _DEFAULT else numpy_module
+        self._numpy = numpy_module
         self._synthesize_block = synthesize_block
-        self.ok = self._sounddevice is not None and self._numpy is not None
+        self.ok = self._sounddevice is not None
         self.sample_rate = self.SAMPLE_RATE
         self.volume = max(0.0, min(1.0, float(volume)))
         self._voices_lock = threading.Lock()
@@ -60,7 +67,7 @@ class AudioNotePlayer:
             if self._stream is not None:
                 return True
             try:
-                self._stream = self._sounddevice.OutputStream(
+                self._stream = self._sounddevice.RawOutputStream(
                     samplerate=self.sample_rate,
                     channels=2,
                     dtype="float32",
@@ -137,36 +144,89 @@ class AudioNotePlayer:
         except Exception:
             logger.debug("Audio stream close failed", exc_info=True)
 
+    @staticmethod
+    def _clear_output(outdata) -> None:
+        view = memoryview(outdata).cast("B")
+        view[:] = bytes(view.nbytes)
+
+    def _render_numpy_compatibility_block(
+        self, voices_snapshot, current_frame, frames, outdata
+    ):
+        """Preserve the injectable legacy synthesizer API for custom callers."""
+        stereo, remove_notes = self._synthesize_block(
+            voices_snapshot,
+            current_frame,
+            frames,
+            self.sample_rate,
+            self.volume,
+            self._numpy,
+        )
+        if stereo is None:
+            self._clear_output(outdata)
+            return remove_notes
+        source = memoryview(stereo).cast("B")
+        destination = memoryview(outdata).cast("B")
+        if source.nbytes != destination.nbytes:
+            raise ValueError("audio synthesizer returned a block with the wrong size")
+        destination[:] = source
+        return remove_notes
+
     def _callback(self, outdata, frames, time_info, status) -> None:
-        del time_info, status
+        del time_info
+        if status:
+            logger.debug("Audio callback status: %s", status)
         try:
-            if not self.ok or self._numpy is None:
-                outdata.fill(0.0)
+            if not self.ok:
+                self._clear_output(outdata)
                 return
             with self._voices_lock:
                 current_frame = self._frame
                 voices_snapshot = dict(self._voices)
 
-            stereo, remove_notes = self._synthesize_block(
+            finished_notes = render_native_audio_block(
                 voices_snapshot,
-                current_frame,
-                frames,
-                self.sample_rate,
-                self.volume,
-                self._numpy,
+                current_frame=current_frame,
+                frames=frames,
+                sample_rate=self.sample_rate,
+                volume=self.volume,
+                output_buffer=outdata,
             )
+            if finished_notes is None:
+                if self._numpy is not None:
+                    try:
+                        finished_notes = self._render_numpy_compatibility_block(
+                            voices_snapshot, current_frame, frames, outdata
+                        )
+                    except Exception:
+                        logger.debug(
+                            "Legacy audio renderer failed; using buffer fallback",
+                            exc_info=True,
+                        )
+                        finished_notes = synthesize_audio_block_into(
+                            voices_snapshot,
+                            current_frame,
+                            frames,
+                            self.sample_rate,
+                            self.volume,
+                            outdata,
+                        )
+                else:
+                    finished_notes = synthesize_audio_block_into(
+                        voices_snapshot,
+                        current_frame,
+                        frames,
+                        self.sample_rate,
+                        self.volume,
+                        outdata,
+                    )
+
             with self._voices_lock:
-                for note in remove_notes:
+                for note in finished_notes:
                     self._voices.pop(note, None)
                 self._frame += frames
-
-            if stereo is None:
-                outdata.fill(0.0)
-            else:
-                outdata[:, :] = stereo
         except Exception:
             logger.exception("Audio callback failed")
             try:
-                outdata.fill(0.0)
+                self._clear_output(outdata)
             except Exception:
                 logger.debug("Could not clear audio output buffer", exc_info=True)

@@ -598,3 +598,293 @@ mod windows_vk_tests {
         assert_eq!(astrakeys_normalize_windows_vk(0x51, 2, 0, 0), -1);
     }
 }
+
+
+// --- Built-in audio synthesis -------------------------------------------------
+
+const ERR_AUDIO_INVALID_RATE: i64 = -6;
+const ERR_AUDIO_INVALID_VOLUME: i64 = -7;
+const ERR_AUDIO_INVALID_VOICE: i64 = -8;
+const ERR_AUDIO_BUFFER_CAPACITY: i64 = -9;
+const NO_RELEASE_FRAME: u64 = u64::MAX;
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct AudioVoice {
+    pub note_id: u64,
+    pub frequency_hz: f64,
+    pub start_frame: u64,
+    /// u64::MAX means the note has not been released.
+    pub release_frame: u64,
+    pub velocity: f32,
+}
+
+/// Render one interleaved stereo float32 block without allocating memory.
+///
+/// finished_mask[i] is set when voice i has completed its 300 ms release
+/// tail. The caller owns all buffers, so this function is safe to call from an
+/// audio callback without allocating or taking any application locks.
+#[no_mangle]
+pub unsafe extern "C" fn astrakeys_synthesize_audio_block(
+    voices: *const AudioVoice,
+    voice_count: usize,
+    current_frame: u64,
+    frames: usize,
+    sample_rate: f64,
+    volume: f32,
+    output: *mut f32,
+    output_capacity: usize,
+    finished_mask: *mut u8,
+    finished_capacity: usize,
+) -> i64 {
+    if !sample_rate.is_finite() || sample_rate <= 0.0 {
+        return ERR_AUDIO_INVALID_RATE;
+    }
+    if !volume.is_finite() {
+        return ERR_AUDIO_INVALID_VOLUME;
+    }
+    if voice_count > 0 && voices.is_null() {
+        return ERR_NULL_POINTER;
+    }
+    if voice_count > 0 && finished_mask.is_null() {
+        return ERR_NULL_POINTER;
+    }
+    if finished_capacity < voice_count {
+        return ERR_AUDIO_BUFFER_CAPACITY;
+    }
+
+    let sample_count = match frames.checked_mul(2) {
+        Some(value) => value,
+        None => return ERR_AUDIO_BUFFER_CAPACITY,
+    };
+    if sample_count > 0 && output.is_null() {
+        return ERR_NULL_POINTER;
+    }
+    if output_capacity < sample_count {
+        return ERR_AUDIO_BUFFER_CAPACITY;
+    }
+
+    // SAFETY: the caller guarantees that each non-null pointer references the
+    // declared number of readable/writable elements for this call.
+    let voice_slice = if voice_count == 0 {
+        &[][..]
+    } else {
+        unsafe { slice::from_raw_parts(voices, voice_count) }
+    };
+    let samples = if sample_count == 0 {
+        &mut [][..]
+    } else {
+        unsafe { slice::from_raw_parts_mut(output, sample_count) }
+    };
+    let finished = if voice_count == 0 {
+        &mut [][..]
+    } else {
+        unsafe { slice::from_raw_parts_mut(finished_mask, voice_count) }
+    };
+
+    for mask in finished.iter_mut() {
+        *mask = 0;
+    }
+    samples.fill(0.0);
+
+    if frames == 0 || voice_slice.is_empty() {
+        return 0;
+    }
+
+    for voice in voice_slice {
+        if !voice.frequency_hz.is_finite()
+            || voice.frequency_hz < 0.0
+            || !voice.velocity.is_finite()
+        {
+            return ERR_AUDIO_INVALID_VOICE;
+        }
+    }
+
+    const ATTACK_SECONDS: f64 = 0.004;
+    const DECAY_SECONDS: f64 = 0.08;
+    const SUSTAIN_LEVEL: f64 = 0.65;
+    const RELEASE_SECONDS: f64 = 0.3;
+    const TWO_PI: f64 = 2.0 * std::f64::consts::PI;
+
+    let safe_volume = f64::from(volume).clamp(0.0, 1.0);
+    let last_frame = current_frame.saturating_add((frames - 1) as u64);
+
+    for (voice_index, voice) in voice_slice.iter().enumerate() {
+        if voice.release_frame != NO_RELEASE_FRAME {
+            let release_age =
+                (last_frame as f64 - voice.release_frame as f64) / sample_rate;
+            if release_age > RELEASE_SECONDS {
+                finished[voice_index] = 1;
+            }
+        }
+
+        let amplitude = 0.22 * f64::from(voice.velocity);
+        for frame_offset in 0..frames {
+            let absolute_frame = current_frame.saturating_add(frame_offset as u64);
+            let age_frames = absolute_frame as f64 - voice.start_frame as f64;
+            let age_seconds = age_frames.max(0.0) / sample_rate;
+
+            let mut envelope = if age_seconds < ATTACK_SECONDS {
+                age_seconds / ATTACK_SECONDS
+            } else if age_seconds < ATTACK_SECONDS + DECAY_SECONDS {
+                1.0
+                    - (1.0 - SUSTAIN_LEVEL)
+                        * ((age_seconds - ATTACK_SECONDS) / DECAY_SECONDS)
+            } else {
+                SUSTAIN_LEVEL
+            };
+
+            if voice.release_frame != NO_RELEASE_FRAME {
+                let release_age =
+                    (absolute_frame as f64 - voice.release_frame as f64) / sample_rate;
+                if release_age >= 0.0 {
+                    envelope *= (-8.0 * release_age).exp();
+                }
+            }
+
+            let phase = TWO_PI * voice.frequency_hz * age_frames / sample_rate;
+            let wave = phase.sin()
+                + 0.35 * (2.0 * phase).sin()
+                + 0.18 * (3.0 * phase).sin()
+                + 0.08 * (4.0 * phase).sin();
+            let sample = wave * amplitude * envelope;
+            let sample_index = frame_offset * 2;
+            samples[sample_index] += sample as f32;
+            samples[sample_index + 1] += sample as f32;
+        }
+    }
+
+    for frame in 0..frames {
+        let sample_index = frame * 2;
+        let left = f64::from(samples[sample_index]) * safe_volume;
+        let shaped = (left * 0.8).tanh() * 0.9;
+        let output_sample = shaped as f32;
+        samples[sample_index] = output_sample;
+        samples[sample_index + 1] = output_sample;
+    }
+
+    voice_count as i64
+}
+
+#[cfg(test)]
+mod audio_synthesis_tests {
+    use super::{astrakeys_synthesize_audio_block, AudioVoice, NO_RELEASE_FRAME};
+
+    #[test]
+    fn synthesizes_finite_stereo_samples() {
+        let voices = [AudioVoice {
+            note_id: 69,
+            frequency_hz: 440.0,
+            start_frame: 0,
+            release_frame: NO_RELEASE_FRAME,
+            velocity: 0.8,
+        }];
+        let mut output = [0.0_f32; 1024];
+        let mut finished = [0_u8; 1];
+
+        let result = unsafe {
+            astrakeys_synthesize_audio_block(
+                voices.as_ptr(),
+                voices.len(),
+                0,
+                512,
+                44_100.0,
+                0.7,
+                output.as_mut_ptr(),
+                output.len(),
+                finished.as_mut_ptr(),
+                finished.len(),
+            )
+        };
+
+        assert_eq!(result, 1);
+        assert!(output.iter().all(|sample| sample.is_finite()));
+        assert!(output.iter().any(|sample| sample.abs() > 0.0001));
+        for frame in 0..512 {
+            assert_eq!(output[frame * 2], output[frame * 2 + 1]);
+            assert!(output[frame * 2].abs() <= 0.9);
+        }
+        assert_eq!(finished, [0]);
+    }
+
+    #[test]
+    fn marks_a_voice_after_its_release_tail() {
+        let voices = [AudioVoice {
+            note_id: 60,
+            frequency_hz: 261.63,
+            start_frame: 0,
+            release_frame: 0,
+            velocity: 1.0,
+        }];
+        let mut output = [0.0_f32; 1024];
+        let mut finished = [0_u8; 1];
+
+        let result = unsafe {
+            astrakeys_synthesize_audio_block(
+                voices.as_ptr(),
+                voices.len(),
+                44_100,
+                512,
+                44_100.0,
+                1.0,
+                output.as_mut_ptr(),
+                output.len(),
+                finished.as_mut_ptr(),
+                finished.len(),
+            )
+        };
+
+        assert_eq!(result, 1);
+        assert_eq!(finished, [1]);
+    }
+
+    #[test]
+    fn empty_voice_list_outputs_silence() {
+        let mut output = [1.0_f32; 16];
+        let result = unsafe {
+            astrakeys_synthesize_audio_block(
+                std::ptr::null(),
+                0,
+                0,
+                8,
+                44_100.0,
+                1.0,
+                output.as_mut_ptr(),
+                output.len(),
+                std::ptr::null_mut(),
+                0,
+            )
+        };
+        assert_eq!(result, 0);
+        assert!(output.iter().all(|sample| *sample == 0.0));
+    }
+
+    #[test]
+    fn rejects_invalid_sample_rate_and_insufficient_buffer() {
+        let mut output = [0.0_f32; 8];
+        let mut finished = [0_u8; 1];
+        let voice = [AudioVoice {
+            note_id: 1,
+            frequency_hz: 440.0,
+            start_frame: 0,
+            release_frame: NO_RELEASE_FRAME,
+            velocity: 1.0,
+        }];
+
+        let invalid_rate = unsafe {
+            astrakeys_synthesize_audio_block(
+                voice.as_ptr(), 1, 0, 4, 0.0, 1.0,
+                output.as_mut_ptr(), output.len(), finished.as_mut_ptr(), 1,
+            )
+        };
+        assert_eq!(invalid_rate, -6);
+
+        let insufficient = unsafe {
+            astrakeys_synthesize_audio_block(
+                voice.as_ptr(), 1, 0, 4, 44_100.0, 1.0,
+                output.as_mut_ptr(), 4, finished.as_mut_ptr(), 1,
+            )
+        };
+        assert_eq!(insufficient, -9);
+    }
+}
