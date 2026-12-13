@@ -15,6 +15,7 @@ import tarfile
 from pathlib import Path
 
 from release_metadata import read_app_version
+from build_native import build_native_library, native_library_filename
 
 ROOT = Path(__file__).resolve().parents[1]
 APP_FILE = ROOT / "AstraKeys.py"
@@ -24,7 +25,19 @@ BUILD_CONFIG_FILE = ROOT / "astrakeys_core" / "build_config.py"
 BUNDLED_CATALOG_FILE = ROOT / "assets" / "bundled_playlist.json.gz"
 EXPECTED_NUITKA = "4.4"
 FLAVORS = ("full", "lite")
+NATIVE_LIBRARY_DIR = ROOT / "build" / "native"
 
+
+
+
+def _native_library_option(system: str) -> list[str]:
+    """Bundle the Rust playback library when the release build staged it."""
+    filename = native_library_filename(system)
+    library = NATIVE_LIBRARY_DIR / filename
+    if not library.is_file():
+        return []
+    target = (Path("astrakeys_core") / "native" / filename).as_posix()
+    return [f"--include-data-files={library}={target}"]
 
 def _supports_64bit_runtime(pointer_size: int | None = None) -> bool:
     """Return whether the current (or injected) pointer size is 64-bit."""
@@ -111,6 +124,8 @@ def _build_command(
         ])
     else:
         command.append("--linux-app-console-mode=disable")
+
+    command.extend(_native_library_option(system))
 
     if flavor == "lite":
         command.extend([
@@ -395,6 +410,7 @@ def run() -> None:
         cwd=ROOT,
         check=True,
     )
+    build_native_library(ROOT)
 
     results = []
     try:

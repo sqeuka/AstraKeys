@@ -9,6 +9,8 @@ import time
 from ctypes import wintypes
 from typing import Any
 
+from astrakeys_core.native_playback import spin_wait_ns as _native_spin_wait_ns
+
 
 class PrecisionWaiter:
     """Wait for short playback deadlines without coarse Windows sleep jitter.
@@ -151,8 +153,8 @@ class PrecisionWaiter:
         """Wait for a monotonic deadline, remaining cancellable between slices.
 
         Native waits are capped at 5 ms so transport changes remain responsive.
-        The final 2 ms use a tight monotonic loop to avoid a coarse sleep at the
-        exact note boundary.
+        The final 500 microseconds use the optional Rust spin primitive when
+        available, otherwise a bounded monotonic Python loop.
         """
         try:
             target = float(deadline)
@@ -168,11 +170,19 @@ class PrecisionWaiter:
             if cancel_fn is not None and cancel_fn():
                 return False
 
-            if remaining > 0.002:
-                self.wait(min(0.005, remaining - 0.002))
+            native_spin_window = 0.0005
+            if remaining > native_spin_window:
+                self.wait(min(0.005, remaining - native_spin_window))
                 continue
 
-            # Do not let a long OS timer overshoot the final short interval.
+            # Rust releases the GIL while spinning for the final 500
+            # microseconds. Transport cancellation is checked just before
+            # entering this bounded window.
+            spin_duration_ns = max(1, math.ceil(remaining * 1_000_000_000))
+            if _native_spin_wait_ns(spin_duration_ns):
+                return True
+
+            # Pure-Python fallback keeps the same bounded final-window behavior.
             while True:
                 remaining = target - time.perf_counter()
                 if remaining <= 0:

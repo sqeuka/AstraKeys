@@ -15,6 +15,7 @@ import sys
 from pathlib import Path
 
 from release_metadata import read_app_version
+from build_native import build_native_library, native_library_filename
 
 ROOT = Path(__file__).resolve().parents[1]
 APP_FILE = ROOT / "AstraKeys.py"
@@ -26,7 +27,19 @@ BUNDLED_CATALOG_FILE = ROOT / "assets" / "bundled_playlist.json.gz"
 EXPECTED_NUITKA = "4.4"
 FLAVORS = ("full", "lite")
 MAX_ICON_BYTES = 20 * 1024 * 1024
+NATIVE_LIBRARY_DIR = ROOT / "build" / "native"
 
+
+
+
+def _native_library_option() -> list[str]:
+    """Bundle the Rust playback library when the release build staged it."""
+    filename = native_library_filename("Windows")
+    library = NATIVE_LIBRARY_DIR / filename
+    if not library.is_file():
+        return []
+    target = (Path("astrakeys_core") / "native" / filename).as_posix()
+    return [f"--include-data-files={library}={target}"]
 
 def icon_option(icon_file: Path = ICON_FILE, max_bytes: int = MAX_ICON_BYTES) -> list[str]:
     """Return a Nuitka icon option only for a safe, reasonably small ICO file."""
@@ -190,6 +203,7 @@ def _build_command(
         "--include-package-data=certifi",
     ]
     command.extend(icon_option())
+    command.extend(_native_library_option())
     if flavor == "lite":
         # WebEngine is the Chromium-heavy optional component. The Lite build
         # deliberately leaves it out; AstraKeys falls back to the system browser.
@@ -353,6 +367,7 @@ def run() -> None:
         cwd=ROOT,
         check=True,
     )
+    build_native_library(ROOT)
 
     results = []
     try:
