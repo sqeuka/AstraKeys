@@ -40,6 +40,20 @@ def test_python_parser_fallback_works_without_native_library(tmp_path: Path, mon
     assert end_time == pytest.approx(1.5)
 
 
+def test_python_writer_fallback_works_without_native_library(monkeypatch):
+    from astrakeys_core import native_playback
+
+    monkeypatch.setattr(native_playback, "_NATIVE_LIBRARY", None)
+    data = encode_midi_file([(60, 0.0, 0.5, 96)], bpm=120)
+    midi = mido.MidiFile(file=io.BytesIO(data))
+
+    note_messages = [message for message in midi.tracks[0] if not message.is_meta]
+    assert [(message.type, message.note) for message in note_messages] == [
+        ("note_on", 60),
+        ("note_off", 60),
+    ]
+
+
 def test_standard_midi_writer_emits_a_readable_type_zero_file(tmp_path: Path):
     target = tmp_path / "written.mid"
 
