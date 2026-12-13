@@ -63,6 +63,7 @@ def test_nuitka_command_includes_the_application_services_package(tmp_path):
     assert "--include-module=pynput.mouse._win32" in command
     assert "--include-module=mido.backends.rtmidi" in command
     assert "--noinclude-data-files=*.debug.pak" in command
+    assert "--noinclude-data-files=qtwebengine_devtools_resources.pak" in command
     assert "--noinclude-qt-translations" in command
 
 
