@@ -54,6 +54,12 @@ def _library_function():
         return None
 
 
+
+def native_midi_available() -> bool:
+    """Return whether the optional Rust MIDI conversion symbol is available."""
+    return _library_function() is not None
+
+
 def convert_recording_events(events) -> list[tuple[int, float, float, int]] | None:
     """Convert supported recording events in Rust, or return None for fallback.
 
@@ -140,7 +146,7 @@ def convert_recording_events(events) -> list[tuple[int, float, float, int]] | No
             if not math.isfinite(duration):
                 return None
             duration = round(max(0.05, duration), 4)
-            releases.append((event_time, order, event, duration))
+            releases.append((event_time, _order, event, duration))
 
         min_time = min(
             max(0.0, event_time - duration)

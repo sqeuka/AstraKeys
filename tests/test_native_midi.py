@@ -88,3 +88,15 @@ def test_native_midi_matches_python_fallback_for_unsorted_and_legacy_events(monk
         monkeypatch.setattr(native_playback, "_NATIVE_LIBRARY", None)
         python_result = recording_events_to_midi_notes(events)
         assert native_result == python_result
+
+def test_native_midi_adapter_keeps_generator_fallback_reusable(monkeypatch):
+    monkeypatch.setattr(native_playback, "_NATIVE_LIBRARY", None)
+    events = (
+        event
+        for event in [
+            {"time": 0.0, "key": "q", "action": "press"},
+            {"time": 0.2, "key": "q", "action": "release"},
+        ]
+    )
+    assert recording_events_to_midi_notes(events) == [(53, 0.0, 0.2, 100)]
+
