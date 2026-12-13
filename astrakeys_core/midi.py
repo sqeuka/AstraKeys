@@ -1,5 +1,6 @@
 """Pure conversion from AstraKeys recording events to MIDI note tuples."""
 
+from .native_midi import convert_recording_events as _native_convert_recording_events
 from .notes import key_to_midi
 
 
@@ -10,6 +11,10 @@ def recording_events_to_midi_notes(events):
     Times are shifted so the earliest note begins at zero, matching the
     historical exporter. Notes left pressed at the end receive a short tail.
     """
+    native_result = _native_convert_recording_events(events)
+    if native_result is not None:
+        return native_result
+
     if not events:
         return []
 
