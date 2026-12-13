@@ -73,3 +73,26 @@ def test_rust_short_wait_refuses_long_uninterruptible_spins():
     assert native_playback.spin_wait_ns(
         native_playback.MAX_NATIVE_SPIN_NS + 1
     ) is False
+
+def test_timed_schedule_remains_functional_when_native_library_is_missing(monkeypatch):
+    from astrakeys_core.playback import build_timed_playback_schedule
+
+    monkeypatch.setattr(native_playback, "_NATIVE_LIBRARY", None)
+    scheduled = build_timed_playback_schedule(
+        [
+            {"time": 2.0, "key": "q", "action": "press"},
+            {"time": 3.0, "key": "q", "action": "release"},
+            {"time": 4.0, "key": "w", "action": "press"},
+        ],
+        speed=2.0,
+        limit_seconds=1.0,
+    )
+
+    assert [
+        (event.deadline_seconds, event.key, event.action)
+        for event in scheduled
+    ] == [
+        (0.0, "q", "press"),
+        (0.5, "q", "release"),
+    ]
+

@@ -108,6 +108,10 @@ def test_wait_until_uses_short_slices_and_reaches_deadline(monkeypatch):
         monotonic_now,
     )
     waiter = SimulatedWaiter(platform_name="Linux")
+    monkeypatch.setattr(
+        "astrakeys_platform.precision_wait._native_spin_wait_ns",
+        lambda _duration_ns: False,
+    )
 
     assert waiter.wait_until(0.012)
     assert waits
@@ -139,6 +143,10 @@ def test_wait_until_checks_cancellation_between_short_waits(monkeypatch):
         monotonic_now,
     )
     waiter = SimulatedWaiter(platform_name="Linux")
+    monkeypatch.setattr(
+        "astrakeys_platform.precision_wait._native_spin_wait_ns",
+        lambda _duration_ns: False,
+    )
 
     assert waiter.wait_until(1.0, cancel_fn=cancelled) is False
     assert waits == [0.005]
@@ -150,3 +158,31 @@ def test_wait_until_rejects_non_finite_deadlines():
 
     assert waiter.wait_until(float("inf")) is False
     assert waiter.wait_until(float("nan")) is False
+
+def test_wait_until_uses_native_spin_for_the_final_short_window(monkeypatch):
+    clock = [0.0]
+    waits = []
+
+    def monotonic_now():
+        return clock[0]
+
+    def native_spin(duration_ns):
+        waits.append(duration_ns)
+        clock[0] += duration_ns / 1_000_000_000
+        return True
+
+    monkeypatch.setattr(
+        "astrakeys_platform.precision_wait.time.perf_counter",
+        monotonic_now,
+    )
+    monkeypatch.setattr(
+        "astrakeys_platform.precision_wait._native_spin_wait_ns",
+        native_spin,
+    )
+
+    waiter = PrecisionWaiter(platform_name="Linux")
+
+    assert waiter.wait_until(0.0004) is True
+    assert len(waits) == 1
+    assert waits[0] == 400_000
+

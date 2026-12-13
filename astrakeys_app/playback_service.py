@@ -157,15 +157,20 @@ class TimedPlaybackService:
                     if target is None:
                         break
 
-                    remaining = target - time.perf_counter()
-                    if remaining <= 0:
+                    waited_for_deadline = waiter.wait_until(
+                        target,
+                        cancel_fn=lambda: (
+                            host.playback_stop
+                            or bool(getattr(host, "playback_paused", False))
+                            or bool(getattr(host, "freeze_note", False))
+                            or bool(getattr(host, "restart", False))
+                        ),
+                    )
+                    if waited_for_deadline:
                         break
-                    if remaining > 0.003:
-                        waiter.wait(min(0.005, remaining - 0.002))
-                        continue
-
-                    if time.perf_counter() >= target:
-                        break
+                    # A stop, pause, freeze or restart interrupted the bounded
+                    # wait. Re-enter the transport-state checks before dispatch.
+                    continue
 
                 if restarted:
                     continue
