@@ -9,8 +9,8 @@ from __future__ import annotations
 
 import json
 import re
-from http.client import HTTPException
 from collections.abc import Iterator, Mapping
+from http.client import HTTPException
 from typing import Any, Self
 from urllib.error import HTTPError as _UrllibHTTPError
 from urllib.request import Request, urlopen
