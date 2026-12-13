@@ -8,6 +8,8 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from typing import TypeVar
 
+from .native_playback import schedule_timed_events as _native_schedule_timed_events
+
 T = TypeVar("T")
 
 
@@ -293,10 +295,34 @@ def build_timed_playback_schedule(
         if not isinstance(key, str) or not key.strip():
             raise ValueError("Playback event key must be a non-empty string.")
 
-        if playback_limit and event_time / playback_speed > playback_limit:
-            continue
-
         prepared.append((event_time, order, key, action, bool(event.get("ctrl", False))))
+
+    native_schedule = _native_schedule_timed_events(
+        [
+            (event_time, key, action, ctrl)
+            for event_time, _order, key, action, ctrl in prepared
+        ],
+        speed=playback_speed,
+        limit_seconds=playback_limit,
+    )
+    if native_schedule is not None:
+        return [
+            ScheduledPlaybackEvent(
+                deadline_seconds=deadline,
+                key=key,
+                action=action,
+                ctrl=ctrl,
+            )
+            for deadline, key, action, ctrl in native_schedule
+        ]
+
+    # Keep the original Python implementation as a complete fallback when the
+    # optional Rust library is missing or fails to load.
+    if playback_limit:
+        prepared = [
+            item for item in prepared
+            if item[0] / playback_speed <= playback_limit
+        ]
 
     # Stable sorting protects playback from malformed ordering without changing
     # the original order of simultaneous press/release events.

@@ -93,3 +93,22 @@ def test_packaged_smoke_test_runs_quick_capability_check(tmp_path, monkeypatch):
     assert "--self-test-gui" not in captured["command"]
     assert "--self-test-screenshot-dir" not in captured["command"]
     assert captured["timeout"] == 120
+
+def test_native_playback_library_is_bundled_when_staged(tmp_path, monkeypatch):
+    library = tmp_path / "astrakeys_playback.dll"
+    library.write_bytes(b"native playback")
+    monkeypatch.setattr(build_windows, "NATIVE_LIBRARY_DIR", tmp_path)
+
+    command = build_windows._build_command(
+        "lite",
+        "1.5.3",
+        build_windows.EXPECTED_NUITKA,
+        tmp_path,
+        tmp_path / "AstraKeys-lite.exe",
+    )
+
+    assert (
+        f"--include-data-files={library}=astrakeys_core/native/astrakeys_playback.dll"
+        in command
+    )
+

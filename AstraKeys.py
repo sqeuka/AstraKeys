@@ -87,6 +87,7 @@ from astrakeys_core.recording_editor import (
 )
 from astrakeys_core.midi import recording_events_to_midi_notes
 from astrakeys_core.composition import composition_to_midi_notes
+from astrakeys_core.native_playback import native_library_available
 from astrakeys_core.playback import (
     build_note_delay_schedule,
     build_note_release_schedule,
@@ -3196,6 +3197,11 @@ def _run_packaged_self_test(
             and callable(synthesize_audio_block)
         ),
         "midi_converter": callable(convert_notes),
+        # All published desktop packages now include the native playback core.
+        # Source-tree self-tests remain compatible with the Python fallback.
+        "native_playback_core": (
+            not IS_PACKAGED_EXECUTABLE or native_library_available()
+        ),
     }
     if sys.platform == "win32":
         checks["windows_api"] = WINDOWS_BACKEND.available
