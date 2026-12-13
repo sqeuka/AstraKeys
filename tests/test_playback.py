@@ -4,6 +4,7 @@ import pytest
 
 from astrakeys_core.playback import (
     build_note_delay_schedule,
+    build_pedal_playback_schedule,
     build_timed_playback_schedule,
     choose_keyboard_mistake_keys,
     no_pedal_timing,
@@ -218,6 +219,22 @@ def test_mistake_percentage_is_applied_as_a_per_note_probability():
 )
 def test_normalize_bpm_removes_auto_hold_zero_mode(value, expected):
     assert normalize_bpm(value) == expected
+
+
+def test_pedal_schedule_preserves_order_and_ignores_recorded_time_fields():
+    events = [
+        {"time": "not-a-number", "key": "q", "action": "press"},
+        {"time": -900, "key": "q", "action": "release"},
+        {"time": None, "key": "w", "action": "press", "ctrl": True},
+    ]
+
+    scheduled = build_pedal_playback_schedule(events, start_index=1)
+
+    assert [(event.key, event.action, event.ctrl) for event in scheduled] == [
+        ("q", "release", False),
+        ("w", "press", True),
+    ]
+    assert all(event.deadline_seconds == 0.0 for event in scheduled)
 
 
 def test_tempo_controls_are_visible_only_without_pedal():
