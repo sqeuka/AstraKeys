@@ -68,6 +68,22 @@ def test_nuitka_command_includes_the_application_services_package(tmp_path):
 
 
 
+def test_full_build_keeps_webengine_but_excludes_devtools_resources(tmp_path):
+    command = build_windows._build_command(
+        "full",
+        "1.5.7",
+        build_windows.EXPECTED_NUITKA,
+        tmp_path,
+        tmp_path / "AstraKeys-full.exe",
+    )
+
+    assert "--noinclude-data-files=qtwebengine_devtools_resources.pak" in command
+    assert not any(
+        option.startswith("--nofollow-import-to=PyQt6.QtWebEngine")
+        for option in command
+    )
+
+
 def test_packaged_smoke_test_runs_quick_capability_check(tmp_path, monkeypatch):
     exe_file = tmp_path / "AstraKeys-full.exe"
     exe_file.write_bytes(b"MZ" + b"\0" * (1024 * 1024))
