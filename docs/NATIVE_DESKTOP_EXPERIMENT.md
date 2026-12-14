@@ -24,6 +24,9 @@ the current production application.
 - Native no-pedal playback for ordinary notes/chords and timed notation, sent
   through Enigo after a three-second countdown; tempo is adjustable from
   40–300 BPM in 5 BPM steps, and Stop cancels and releases keys.
+- Built-in synth audio preview through CPAL on the default audio device, with
+  preallocated callback buffers, lock-free command dispatch and a cancellable
+  frame-clock scheduler.
 - Standard MIDI import (.mid/.midi/.kar) into timed notation on a 0.1 ms grid,
   with tempo-map timing, simultaneous notes and extended Ctrl-range key mapping.
   Percussion is filtered by default; sustain CC64 is ignored by default.
@@ -37,9 +40,9 @@ It copies the file once into \`AstraKeys-Native-Preview/playlist.json\`; all
 subsequent mutations are confined to that preview copy.
 
 This is not yet a production replacement. Global/background keyboard input,
-global hotkeys, pedal-bound playback, MIDI device I/O, audio/video transcription,
-sustain-pedal import options, transpose support, and update support are still
-missing. Standard MIDI import and export are available in the Converter workspace.
+global hotkeys, pedal-bound playback, MIDI device I/O, sample-based piano
+instruments, audio/video transcription, sustain-pedal import options, transpose
+support, and update support are still missing. Standard MIDI import and export are available in the Converter workspace.
 Standard MIDI export is available from the Converter workspace. Player
 playback currently supports no-pedal mode only. Keyboard output uses Enigo's
 default Linux X11 backend; Linux Wayland is not enabled. macOS may require

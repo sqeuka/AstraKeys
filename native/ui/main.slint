@@ -132,6 +132,7 @@ export component MainWindow inherits Window {
     in-out property <string> active-section: "player";
     in-out property <string> status: "Loading local playlist…";
     in-out property <bool> playback-active: false;
+    in-out property <bool> audio-playback-active: false;
     in-out property <string> playback-bpm-label: "120 BPM";
     in-out property <string> midi-import-path: "";
     in property <[SongItem]> songs: [];
@@ -157,6 +158,8 @@ export component MainWindow inherits Window {
     callback section-selected(string);
     callback play-requested();
     callback playback-stop-requested();
+    callback audio-preview-requested();
+    callback audio-stop-requested();
     callback playback-bpm-adjust(int);
     callback midi-export-requested();
     callback midi-import-requested();
@@ -790,24 +793,35 @@ export component MainWindow inherits Window {
                                 }
 
                                 if !root.playback-active: ActionButton {
+                                    caption: "♫  Audio preview";
+                                    clicked => { root.audio-preview-requested(); }
+                                }
+                                if !root.playback-active: ActionButton {
                                     caption: "▶  Play after 3s";
                                     primary: true;
                                     clicked => { root.play-requested(); }
                                 }
-                                if root.playback-active: Text {
-                                    text: "Tempo locked while the song is playing.";
-                                    color: #d9b45f;
-                                    font-size: 10px;
-                                }
-                                if root.playback-active: ActionButton {
-                                    caption: "■  Stop playback";
+                                if root.playback-active && !root.audio-playback-active: ActionButton {
+                                    caption: "■  Stop keyboard playback";
                                     primary: true;
                                     clicked => { root.playback-stop-requested(); }
                                 }
+                                if root.audio-playback-active: ActionButton {
+                                    caption: "■  Stop audio preview";
+                                    primary: true;
+                                    clicked => { root.audio-stop-requested(); }
+                                }
+                                if root.playback-active: Text {
+                                    text: "Tempo locked while playback is active.";
+                                    color: #d9b45f;
+                                    font-size: 10px;
+                                }
                                 Text {
-                                    text: root.playback-active
-                                        ? "Keyboard events are being sent to the currently focused application."
-                                        : "A 3-second countdown lets you switch to the target app before playback starts.";
+                                    text: root.audio-playback-active
+                                        ? "Built-in synthesized tones play through the default audio output. This is separate from keyboard playback."
+                                        : root.playback-active
+                                            ? "Keyboard events are being sent to the currently focused application."
+                                            : "Audio preview uses the built-in synth; keyboard playback sends key events after a 3-second countdown.";
                                     color: #718094;
                                     font-size: 9px;
                                     wrap: word-wrap;

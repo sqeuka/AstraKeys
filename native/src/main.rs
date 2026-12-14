@@ -6,11 +6,15 @@ use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+use astrakeys_native_spike::audio_output::{
+    run_audio_schedule, AudioPlaybackResult, NativeAudioOutput,
+};
 use astrakeys_native_spike::keyboard_output::NativeKeyboardOutput;
 use astrakeys_native_spike::midi_export::export_song_to_midi_bytes;
 use astrakeys_native_spike::midi_import::import_midi_file;
 use astrakeys_native_spike::playback::{
-    build_song_playback_schedule, run_timed_schedule, PlaybackRunResult,
+    build_song_audio_schedule, build_song_playback_schedule, run_timed_schedule,
+    PlaybackRunResult,
 };
 use astrakeys_native_spike::playlist::{
     default_playlist_paths, load_or_import_preview_playlist, save_playlist, SongRecord,
@@ -35,6 +39,16 @@ fn post_playback_progress(weak: slint::Weak<MainWindow>, message: String) {
 fn post_playback_finished(weak: slint::Weak<MainWindow>, message: String) {
     let _ = slint::invoke_from_event_loop(move || {
         if let Some(ui) = weak.upgrade() {
+            ui.set_playback_active(false);
+            ui.set_status(message.into());
+        }
+    });
+}
+
+fn post_audio_finished(weak: slint::Weak<MainWindow>, message: String) {
+    let _ = slint::invoke_from_event_loop(move || {
+        if let Some(ui) = weak.upgrade() {
+            ui.set_audio_playback_active(false);
             ui.set_playback_active(false);
             ui.set_status(message.into());
         }
@@ -442,6 +456,7 @@ fn main() -> Result<(), slint::PlatformError> {
     let trainer_state = Rc::new(RefCell::new(None::<TrainerSession>));
     let trainer_started_at = Rc::new(RefCell::new(Instant::now()));
     let playback_cancel = Arc::new(AtomicBool::new(false));
+    let audio_cancel = Arc::new(AtomicBool::new(false));
     let playback_bpm = Rc::new(Cell::new(120));
     let ui = MainWindow::new()?;
     ui.set_playback_bpm_label("120 BPM".into());
@@ -457,10 +472,12 @@ fn main() -> Result<(), slint::PlatformError> {
     let section_trainer = trainer_state.clone();
     let section_epoch = trainer_started_at.clone();
     let section_playback_cancel = playback_cancel.clone();
+    let section_audio_cancel = audio_cancel.clone();
     ui.on_section_selected(move |section| {
         if let Some(ui) = weak.upgrade() {
             if section.as_str() != "player" && ui.get_playback_active() {
                 section_playback_cancel.store(true, Ordering::Release);
+                section_audio_cancel.store(true, Ordering::Release);
             }
             if section.as_str() == "trainer" {
                 // The Trainer reads the persisted playlist snapshot. Do not silently
@@ -623,6 +640,7 @@ fn main() -> Result<(), slint::PlatformError> {
     let weak = ui.as_weak();
     let select_state = state.clone();
     let select_playback_cancel = playback_cancel.clone();
+    let select_audio_cancel = audio_cancel.clone();
     ui.on_song_selected(move |index| {
         if let Some(ui) = weak.upgrade() {
             let state = select_state.borrow();
@@ -632,6 +650,7 @@ fn main() -> Result<(), slint::PlatformError> {
             }
 
             select_playback_cancel.store(true, Ordering::Release);
+            select_audio_cancel.store(true, Ordering::Release);
             let selected = usize::try_from(index)
                 .ok()
                 .filter(|value| *value < state.songs.len());
@@ -649,6 +668,7 @@ fn main() -> Result<(), slint::PlatformError> {
     });
 
     let playback_worker = Rc::new(RefCell::new(None::<JoinHandle<()>>));
+    let audio_worker = Rc::new(RefCell::new(None::<JoinHandle<()>>));
 
     let weak = ui.as_weak();
     let tempo_state = playback_bpm.clone();
@@ -750,6 +770,128 @@ fn main() -> Result<(), slint::PlatformError> {
     });
 
     let weak = ui.as_weak();
+    let audio_state = state.clone();
+    let audio_bpm = playback_bpm.clone();
+    let audio_cancel_for_start = audio_cancel.clone();
+    let audio_worker_for_start = audio_worker.clone();
+    ui.on_audio_preview_requested(move || {
+        let Some(ui) = weak.upgrade() else {
+            return;
+        };
+        if ui.get_playback_active() {
+            ui.set_status("Stop the current playback before starting audio preview.".into());
+            return;
+        }
+
+        let song = {
+            let state = audio_state.borrow();
+            if has_unsaved_edits(&ui, &state) {
+                Err("Save the current song before starting audio preview.".to_owned())
+            } else {
+                usize::try_from(ui.get_selected_song())
+                    .ok()
+                    .and_then(|index| state.songs.get(index).cloned())
+                    .ok_or_else(|| "Select a song before starting audio preview.".to_owned())
+            }
+        };
+        let song = match song {
+            Ok(song) => song,
+            Err(message) => {
+                ui.set_status(message.into());
+                return;
+            }
+        };
+
+        let bpm = audio_bpm.get();
+        let schedule = match build_song_audio_schedule(&song.content, bpm, 1.0) {
+            Ok(schedule) if !schedule.is_empty() => schedule,
+            Ok(_) => {
+                ui.set_status("The selected song contains no playable notes.".into());
+                return;
+            }
+            Err(error) => {
+                let message = match error {
+                    astrakeys_native_spike::playback::PlaybackScheduleError::EmptySong => {
+                        "The selected song contains no playable notes."
+                    }
+                    astrakeys_native_spike::playback::PlaybackScheduleError::UnsupportedTranspose => {
+                        "Audio preview does not support transpose markers yet."
+                    }
+                    other => {
+                        ui.set_status(format!("Could not prepare audio preview: {other:?}").into());
+                        return;
+                    }
+                };
+                ui.set_status(message.into());
+                return;
+            }
+        };
+
+        if let Some(previous) = audio_worker_for_start.borrow_mut().take() {
+            let _ = previous.join();
+        }
+
+        audio_cancel_for_start.store(false, Ordering::Release);
+        ui.set_audio_playback_active(true);
+        ui.set_playback_active(true);
+        ui.set_status(format!("Starting built-in audio preview at {bpm} BPM…").into());
+
+        let worker_weak = ui.as_weak();
+        let cancel = audio_cancel_for_start.clone();
+        let handle = thread::Builder::new()
+            .name("astrakeys-native-audio-preview".to_owned())
+            .spawn(move || {
+                let output = match NativeAudioOutput::connect() {
+                    Ok(output) => output,
+                    Err(error) => {
+                        post_audio_finished(
+                            worker_weak,
+                            format!("Audio output unavailable: {error}"),
+                        );
+                        return;
+                    }
+                };
+
+                post_playback_progress(
+                    worker_weak.clone(),
+                    format!(
+                        "Built-in synth preview is playing through the default audio device at {bpm} BPM."
+                    ),
+                );
+
+                let result = run_audio_schedule(&schedule, &output, || {
+                    cancel.load(Ordering::Acquire)
+                });
+                let message = match result {
+                    Ok(AudioPlaybackResult::Completed) => "Audio preview finished.".to_owned(),
+                    Ok(AudioPlaybackResult::Cancelled) => "Audio preview stopped.".to_owned(),
+                    Err(error) => format!("Audio preview stopped after an output error: {error}"),
+                };
+                post_audio_finished(worker_weak, message);
+            });
+
+        match handle {
+            Ok(handle) => *audio_worker_for_start.borrow_mut() = Some(handle),
+            Err(error) => {
+                ui.set_audio_playback_active(false);
+                ui.set_playback_active(false);
+                ui.set_status(format!("Could not start audio preview worker: {error}").into());
+            }
+        }
+    });
+
+    let weak = ui.as_weak();
+    let audio_cancel_for_stop = audio_cancel.clone();
+    ui.on_audio_stop_requested(move || {
+        if let Some(ui) = weak.upgrade() {
+            if ui.get_audio_playback_active() {
+                audio_cancel_for_stop.store(true, Ordering::Release);
+                ui.set_status("Stopping audio preview and fading out active notes…".into());
+            }
+        }
+    });
+
+    let weak = ui.as_weak();
     let play_state = state.clone();
     let play_bpm = playback_bpm.clone();
     let play_cancel = playback_cancel.clone();
@@ -812,6 +954,7 @@ fn main() -> Result<(), slint::PlatformError> {
         }
 
         play_cancel.store(false, Ordering::Release);
+        ui.set_audio_playback_active(false);
         ui.set_playback_active(true);
         ui.set_status(
             format!("Preparing keyboard output at {bpm} BPM. Playback starts after a 3-second countdown.")
@@ -1079,7 +1222,11 @@ fn main() -> Result<(), slint::PlatformError> {
 
     let run_result = ui.run();
     playback_cancel.store(true, Ordering::Release);
+    audio_cancel.store(true, Ordering::Release);
     if let Some(worker) = playback_worker.borrow_mut().take() {
+        let _ = worker.join();
+    }
+    if let Some(worker) = audio_worker.borrow_mut().take() {
         let _ = worker.join();
     }
     run_result

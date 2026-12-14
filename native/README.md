@@ -39,6 +39,9 @@ Official references:
 - Measures key hold duration for timed notes, with a ±15% target tolerance and
   separate too-short/too-long feedback.
 - Clears incomplete chord and held-key state when the practice area loses focus.
+- Provides a CPAL built-in synth audio preview through the default output device,
+  using the Rust block synthesizer with preallocated callback buffers and a
+  lock-free command queue.
 - Starts no-pedal playback for ordinary notes/chords and timed notation, with a
   three-second focus-switch countdown, adjustable 40–300 BPM tempo (5 BPM
   steps), and a Stop control; active keys are released on completion,
@@ -54,11 +57,13 @@ Official references:
 
 This is not a production replacement. The Trainer reads keys only while its
 practice area is focused inside the app; global/background keyboard capture,
-global hotkeys, pedal-bound playback, MIDI device I/O, audio/video transcription,
-sustain-pedal import options, transpose handling, and release/update workflows
-are still missing. Standard MIDI import (.mid/.midi/.kar) and export are
+global hotkeys, pedal-bound playback, MIDI device I/O, sample-based piano
+instruments, audio/video transcription, sustain-pedal import options, transpose
+handling, and release/update workflows are still missing. Standard MIDI import (.mid/.midi/.kar) and export are
 implemented.
-The Player currently supports experimental no-pedal playback only.
+The Player supports experimental no-pedal keyboard playback and built-in
+synth audio preview; this is not a sampled piano instrument and does not send
+MIDI to external devices.
 
 Keyboard output currently uses Enigo's default Linux X11 backend; Linux Wayland
 input is not enabled. macOS may require Accessibility permission. Windows
