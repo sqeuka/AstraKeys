@@ -20,7 +20,7 @@ pub struct SongRecord {
     pub content: String,
 }
 
-/// Resolve the platform's per-user data root without creating directories.
+/// Check path absoluteness using the operating system whose policy is tested.
 fn is_absolute_for_os(path: &Path, operating_system: &str) -> bool {
     if operating_system.eq_ignore_ascii_case("windows") {
         path.is_absolute()
