@@ -195,6 +195,10 @@ impl AudioCallbackState {
                     }
                 }
                 AudioCommand::ReleaseAll { release_frame } => {
+                    // A Stop must also discard voices whose start time is still
+                    // in the future; otherwise an already-queued note could sound
+                    // after the transport has been cancelled.
+                    self.voices.retain(|voice| voice.start_frame < release_frame);
                     for voice in &mut self.voices {
                         if voice.release_frame == NO_RELEASE_FRAME
                             || voice.release_frame > release_frame
@@ -643,6 +647,24 @@ mod tests {
         let mut device_buffer = vec![0.0_f32; 256 * 2];
         state.render(&mut device_buffer, 2);
         assert_eq!(state.voices[0].release_frame, 150);
+    }
+
+    #[test]
+    fn immediate_stop_discards_notes_that_have_not_started_yet() {
+        let (mut state, commands, _frame_clock) = callback_state(48_000.0);
+        commands.push(AudioCommand::Press {
+            note_id: 53,
+            frequency_hz: 440.0,
+            start_frame: 300,
+        }).unwrap();
+        commands.push(AudioCommand::ReleaseAll {
+            release_frame: 150,
+        }).unwrap();
+
+        let mut device_buffer = vec![0.0_f32; 256 * 2];
+        state.render(&mut device_buffer, 2);
+        assert!(state.voices.is_empty());
+        assert!(state.stereo_buffer.iter().all(|sample| *sample == 0.0));
     }
 
     #[test]
