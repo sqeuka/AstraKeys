@@ -32,13 +32,19 @@ Official references:
   drafts when a save or other operation fails.
 - Keeps the native notation, timed-event, playback-scheduling, and trainer
   logic in a platform-independent Rust core.
+- Provides a dedicated Trainer workspace with current/upcoming notes, progress,
+  key accuracy and relative rhythm feedback.
+- Scores key presses from the focused in-window practice area, including
+  Ctrl/Shift/Alt requirements and shifted symbols.
 
 ## Still not implemented
 
-This is not a production replacement. The preview does not yet connect to live
-global keyboard input, MIDI devices, audio output, or actual playback. Trainer
-scoring is present in the core but is not connected to a live keyboard input
-source. The production Python/PyQt app remains the only complete application.
+This is not a production replacement. The Trainer reads keys only while its
+practice area is focused inside the app; global/background keyboard capture is
+not connected. Hold-duration scoring, MIDI device I/O, audio output, and actual
+playback are also not implemented in the prototype. The current Trainer scores
+correct keys/modifiers and relative onset timing for timed notation. The
+production Python/PyQt app remains the only complete application.
 
 ## Build and test
 
