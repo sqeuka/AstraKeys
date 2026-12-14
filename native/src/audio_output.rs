@@ -248,7 +248,7 @@ impl AudioCallbackState {
 fn build_audio_stream<T>(
     device: &cpal::Device,
     config: StreamConfig,
-    callback_state: AudioCallbackState,
+    mut callback_state: AudioCallbackState,
     callback_error: Arc<AtomicBool>,
 ) -> Result<Stream, AudioOutputError>
 where
