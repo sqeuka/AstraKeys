@@ -474,7 +474,7 @@ fn extract_timed_tokens(text: &str) -> Vec<TimedToken> {
         }
 
         let start = index;
-        let mut token_end;
+        let token_end;
         if chars[index] == '[' {
             let close = chars[index + 1..]
                 .iter()

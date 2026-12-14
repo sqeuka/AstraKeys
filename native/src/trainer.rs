@@ -812,4 +812,18 @@ mod tests {
         assert_eq!(session.pending_keys(), vec!['w']);
         assert_eq!(session.upcoming().len(), 1);
     }
+    
+    #[test]
+    fn empty_and_completed_sessions_expose_an_empty_modifier_group() {
+        let empty = TrainerSession::new(Vec::new(), 160.0);
+        assert_eq!(empty.current_group(), ModifierGroup::default());
+
+        let mut completed =
+            TrainerSession::new(extract_practice_notes("q", 0, None), 160.0);
+        assert_eq!(
+            completed.press('q', 1.0, TrainerInputModifiers::InferFromKey),
+            PracticeResult::Completed
+        );
+        assert_eq!(completed.current_group(), ModifierGroup::default());
+    }
 }
