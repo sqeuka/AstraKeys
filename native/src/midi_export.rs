@@ -5,8 +5,7 @@ use std::ptr;
 
 use astrakeys_playback::midi_file::{astrakeys_write_midi_file, MidiWriteNote};
 
-use crate::notation::key_to_midi;
-use crate::notation::TimedAction;
+use crate::notation::{key_to_midi, sanitize_note_text, TimedAction, TIMED_MARKER};
 use crate::playback::{
     build_song_playback_schedule, PlaybackScheduleError, ScheduledPlaybackEvent,
 };
@@ -109,6 +108,43 @@ fn notes_from_schedule(
     Ok(notes)
 }
 
+fn notes_from_plain_schedule(
+    schedule: &[ScheduledPlaybackEvent],
+    bpm: i32,
+) -> Result<Vec<MidiWriteNote>, MidiExportError> {
+    // Plain text has note onsets but no authored key-up timestamps. Use a
+    // musical 90% gate of the beat interval rather than the 35 ms keyboard
+    // pulse used by the live no-pedal player.
+    let beats_per_second = f64::from(bpm) / 60.0;
+    let default_duration_beats = 0.9;
+    let mut notes = Vec::new();
+
+    for event in schedule.iter().filter(|event| event.action == TimedAction::Press) {
+        for character in event.key.chars() {
+            let pitch = key_to_midi(character)
+                .and_then(|value| u8::try_from(value).ok())
+                .filter(|value| *value <= 127)
+                .ok_or(MidiExportError::UnsupportedKey(character))?;
+            notes.push(MidiWriteNote {
+                pitch,
+                velocity: 100,
+                start_beats: event.deadline_seconds * beats_per_second,
+                duration_beats: default_duration_beats,
+            });
+        }
+    }
+
+    notes.sort_by(|left, right| {
+        left.start_beats
+            .total_cmp(&right.start_beats)
+            .then_with(|| left.pitch.cmp(&right.pitch))
+    });
+    if notes.is_empty() {
+        return Err(MidiExportError::NoPlayableNotes);
+    }
+    Ok(notes)
+}
+
 fn encode_midi(notes: &[MidiWriteNote], bpm: i32) -> Result<Vec<u8>, MidiExportError> {
     let required = unsafe {
         astrakeys_write_midi_file(
@@ -152,9 +188,15 @@ pub fn export_song_to_midi_bytes(song: &str, bpm: i32) -> Result<Vec<u8>, MidiEx
     if !(40..=300).contains(&bpm) {
         return Err(MidiExportError::InvalidTempo);
     }
-    let schedule = build_song_playback_schedule(song, bpm, 1.0)
+    let normalized = sanitize_note_text(song);
+    let is_timed = normalized.starts_with(TIMED_MARKER);
+    let schedule = build_song_playback_schedule(&normalized, bpm, 1.0)
         .map_err(MidiExportError::Schedule)?;
-    let notes = notes_from_schedule(&schedule, bpm)?;
+    let notes = if is_timed {
+        notes_from_schedule(&schedule, bpm)?
+    } else {
+        notes_from_plain_schedule(&schedule, bpm)?
+    };
     encode_midi(&notes, bpm)
 }
 
@@ -198,7 +240,8 @@ mod tests {
         assert_eq!(presses.len(), 3);
         assert_eq!(releases.len(), 3);
         assert!(presses.iter().all(|event| event.time_seconds == 0.0));
-        assert!(releases.iter().all(|event| (event.time_seconds - 0.035).abs() < 0.001));
+        // A plain quarter-beat notation cell gets a 90% musical gate at 120 BPM.
+        assert!(releases.iter().all(|event| (event.time_seconds - 0.45).abs() < 0.001));
     }
 
     #[test]
