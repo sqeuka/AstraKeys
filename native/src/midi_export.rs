@@ -44,7 +44,9 @@ struct ActiveNote {
 }
 
 fn finish_note(notes: &mut Vec<MidiWriteNote>, active: ActiveNote, end_seconds: f64, bpm: i32) {
-    let duration_seconds = (end_seconds - active.start_seconds).max(0.05);
+    // Preserve the actual key-down/key-up duration. The SMF writer rounds
+    // to 480 PPQ and enforces a one-tick minimum for zero-length notes.
+    let duration_seconds = (end_seconds - active.start_seconds).max(0.0);
     let beats_per_second = f64::from(bpm) / 60.0;
     notes.push(MidiWriteNote {
         pitch: active.pitch,
@@ -256,6 +258,20 @@ mod tests {
         assert_eq!(events[0].event_type, 1);
         assert_eq!(events[1].event_type, 2);
         assert!((events[1].time_seconds - 0.12).abs() < 0.001);
+    }
+
+    #[test]
+    fn rounds_zero_length_notes_to_one_midi_tick_not_a_fixed_hold() {
+        let bytes = export_song_to_midi_bytes(
+            "q {0ms press} q {0ms release}",
+            120,
+        )
+        .unwrap();
+        let events = parse(&bytes);
+        assert_eq!(events.len(), 2);
+        assert_eq!(events[0].event_type, 1);
+        assert_eq!(events[1].event_type, 2);
+        assert!((events[1].time_seconds - (0.5 / 480.0)).abs() < 0.00001);
     }
 
     #[test]
