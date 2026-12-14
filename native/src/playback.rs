@@ -112,7 +112,7 @@ pub fn build_song_playback_schedule(
         return Err(PlaybackScheduleError::UnsupportedTranspose);
     }
 
-    let (interval_seconds, tap_seconds) = no_pedal_timing(bpm, speed);
+    let (interval_seconds, tap_seconds) = no_pedal_timing(bpm, 1.0);
     let events = if normalized.starts_with(TIMED_MARKER) {
         parse_timed_note_text(
             &normalized,
@@ -559,6 +559,16 @@ mod tests {
             presses,
             vec![(0.0, "q"), (0.5, "w"), (1.0, "e"), (1.5, "asd")]
         );
+    }
+
+    #[test]
+    fn plain_song_schedule_applies_speed_only_once() {
+        let schedule = build_song_playback_schedule("qw", 120, 2.0).unwrap();
+        let second_press = schedule
+            .iter()
+            .find(|event| event.action == TimedAction::Press && event.key == "w")
+            .unwrap();
+        assert_eq!(second_press.deadline_seconds, 0.25);
     }
 
     #[test]

@@ -1,7 +1,15 @@
 use slint::{ComponentHandle, SharedString, VecModel};
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
 
+use astrakeys_native_spike::keyboard_output::NativeKeyboardOutput;
+use astrakeys_native_spike::playback::{
+    build_song_playback_schedule, run_timed_schedule, PlaybackRunResult,
+};
 use astrakeys_native_spike::playlist::{
     default_playlist_paths, load_or_import_preview_playlist, save_playlist, SongRecord,
 };
@@ -12,9 +20,24 @@ use astrakeys_native_spike::trainer::{
 use astrakeys_native_spike::notation::{
     get_keyboard_parts, is_valid_key, sanitize_note_text, TIMED_MARKER,
 };
-use std::time::Instant;
-
 slint::include_modules!();
+
+fn post_playback_progress(weak: slint::Weak<MainWindow>, message: String) {
+    let _ = slint::invoke_from_event_loop(move || {
+        if let Some(ui) = weak.upgrade() {
+            ui.set_status(message.into());
+        }
+    });
+}
+
+fn post_playback_finished(weak: slint::Weak<MainWindow>, message: String) {
+    let _ = slint::invoke_from_event_loop(move || {
+        if let Some(ui) = weak.upgrade() {
+            ui.set_playback_active(false);
+            ui.set_status(message.into());
+        }
+    });
+}
 
 struct AppState {
     songs: Vec<SongRecord>,
@@ -510,17 +533,162 @@ fn main() -> Result<(), slint::PlatformError> {
         }
     });
 
+    let playback_cancel = Arc::new(AtomicBool::new(false));
+    let playback_worker = Rc::new(RefCell::new(None::<JoinHandle<()>>));
+
     let weak = ui.as_weak();
     let play_state = state.clone();
+    let play_cancel = playback_cancel.clone();
+    let play_worker = playback_worker.clone();
     ui.on_play_requested(move || {
-        if let Some(ui) = weak.upgrade() {
+        let Some(ui) = weak.upgrade() else {
+            return;
+        };
+        if ui.get_playback_active() {
+            return;
+        }
+
+        let song = {
             let state = play_state.borrow();
-            let message = if state.songs.is_empty() {
-                "Playlist is empty. Add a song before playback can be tested."
+            if has_unsaved_edits(&ui, &state) {
+                Err("Save the current song before starting playback.".to_owned())
             } else {
-                "The selected song is stored locally. Live keyboard playback is not connected in this preview."
-            };
-            ui.set_status(message.into());
+                usize::try_from(ui.get_selected_song())
+                    .ok()
+                    .and_then(|index| state.songs.get(index).cloned())
+                    .ok_or_else(|| "Select a song before starting playback.".to_owned())
+            }
+        };
+        let song = match song {
+            Ok(song) => song,
+            Err(message) => {
+                ui.set_status(message.into());
+                return;
+            }
+        };
+
+        let schedule = match build_song_playback_schedule(&song.content, 120, 1.0) {
+            Ok(schedule) if !schedule.is_empty() => schedule,
+            Ok(_) => {
+                ui.set_status("The selected song contains no playable notes.".into());
+                return;
+            }
+            Err(error) => {
+                let message = match error {
+                    astrakeys_native_spike::playback::PlaybackScheduleError::EmptySong => {
+                        "The selected song contains no playable notes."
+                    }
+                    astrakeys_native_spike::playback::PlaybackScheduleError::UnsupportedTranspose => {
+                        "This native preview does not support transpose markers yet."
+                    }
+                    other => {
+                        ui.set_status(format!("Could not prepare playback: {other:?}").into());
+                        return;
+                    }
+                };
+                ui.set_status(message.into());
+                return;
+            }
+        };
+
+        // A previous worker may have just queued its completion callback.
+        if let Some(previous) = play_worker.borrow_mut().take() {
+            let _ = previous.join();
+        }
+
+        play_cancel.store(false, Ordering::Release);
+        ui.set_playback_active(true);
+        ui.set_status("Preparing keyboard output. Playback starts after a 3-second countdown.".into());
+
+        let worker_weak = ui.as_weak();
+        let cancel = play_cancel.clone();
+        let handle = thread::Builder::new()
+            .name("astrakeys-native-playback".to_owned())
+            .spawn(move || {
+                let mut output = match NativeKeyboardOutput::connect() {
+                    Ok(output) => output,
+                    Err(error) => {
+                        post_playback_finished(
+                            worker_weak,
+                            format!("Keyboard output unavailable: {error}"),
+                        );
+                        return;
+                    }
+                };
+
+                for remaining in (1..=3).rev() {
+                    if cancel.load(Ordering::Acquire) {
+                        let _ = output.release_all();
+                        post_playback_finished(
+                            worker_weak,
+                            "Playback cancelled before the first note.".to_owned(),
+                        );
+                        return;
+                    }
+                    post_playback_progress(
+                        worker_weak.clone(),
+                        format!("Playback starts in {remaining}… switch to the target application."),
+                    );
+                    for _ in 0..20 {
+                        if cancel.load(Ordering::Acquire) {
+                            let _ = output.release_all();
+                            post_playback_finished(
+                                worker_weak,
+                                "Playback cancelled before the first note.".to_owned(),
+                            );
+                            return;
+                        }
+                        thread::sleep(Duration::from_millis(50));
+                    }
+                }
+
+                if cancel.load(Ordering::Acquire) {
+                    let _ = output.release_all();
+                    post_playback_finished(
+                        worker_weak,
+                        "Playback cancelled before the first note.".to_owned(),
+                    );
+                    return;
+                }
+
+                post_playback_progress(
+                    worker_weak.clone(),
+                    "Playing the selected song in no-pedal mode…".to_owned(),
+                );
+                let result = run_timed_schedule(&schedule, &mut output, || {
+                    cancel.load(Ordering::Acquire)
+                });
+                let message = match result {
+                    Ok(PlaybackRunResult::Completed) => {
+                        "Playback finished. All simulated keys were released.".to_owned()
+                    }
+                    Ok(PlaybackRunResult::Cancelled) => {
+                        "Playback stopped. All simulated keys were released.".to_owned()
+                    }
+                    Err(error) => {
+                        format!("Playback stopped after an input error: {error}")
+                    }
+                };
+                post_playback_finished(worker_weak, message);
+            });
+
+        match handle {
+            Ok(handle) => *play_worker.borrow_mut() = Some(handle),
+            Err(error) => {
+                ui.set_playback_active(false);
+                ui.set_status(format!("Could not start playback worker: {error}").into());
+            }
+        }
+    });
+
+    let stop_cancel = playback_cancel.clone();
+    let weak = ui.as_weak();
+    ui.on_playback_stop_requested(move || {
+        if let Some(ui) = weak.upgrade() {
+            if ui.get_playback_active() {
+                stop_cancel.store(true, Ordering::Release);
+                ui.set_status("Stopping playback and releasing held keys…".into());
+            }
         }
     });
 
@@ -691,7 +859,12 @@ fn main() -> Result<(), slint::PlatformError> {
         }
     });
 
-    ui.run()
+    let run_result = ui.run();
+    playback_cancel.store(true, Ordering::Release);
+    if let Some(worker) = playback_worker.borrow_mut().take() {
+        let _ = worker.join();
+    }
+    run_result
 }
 
 #[cfg(test)]

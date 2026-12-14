@@ -131,6 +131,7 @@ export component MainWindow inherits Window {
 
     in-out property <string> active-section: "player";
     in-out property <string> status: "Loading local playlist…";
+    in-out property <bool> playback-active: false;
     in property <[SongItem]> songs: [];
     in property <string> song-count: "0 SONGS";
     in property <string> content-count: "0 chars";
@@ -153,6 +154,7 @@ export component MainWindow inherits Window {
 
     callback section-selected(string);
     callback play-requested();
+    callback playback-stop-requested();
     callback add-song-requested();
     callback save-song-requested();
     callback remove-song-requested();
@@ -723,12 +725,20 @@ export component MainWindow inherits Window {
 
                                 Rectangle { vertical-stretch: 1; }
 
-                                ActionButton {
-                                    caption: "▶  Test playback";
+                                if !root.playback-active: ActionButton {
+                                    caption: "▶  Play after 3s";
+                                    primary: true;
                                     clicked => { root.play-requested(); }
                                 }
+                                if root.playback-active: ActionButton {
+                                    caption: "■  Stop playback";
+                                    primary: true;
+                                    clicked => { root.playback-stop-requested(); }
+                                }
                                 Text {
-                                    text: "Live keyboard output is not connected in this prototype yet.";
+                                    text: root.playback-active
+                                        ? "Keyboard events are being sent to the currently focused application."
+                                        : "A 3-second countdown lets you switch to the target app before playback starts.";
                                     color: #718094;
                                     font-size: 9px;
                                     wrap: word-wrap;

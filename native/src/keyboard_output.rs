@@ -131,10 +131,6 @@ impl<E: KeyEmitter> KeyboardOutput<E> {
         &self.emitter
     }
 
-    pub fn into_emitter(self) -> E {
-        self.emitter
-    }
-
     pub fn held_key_count(&self) -> usize {
         self.held.len()
     }
@@ -254,16 +250,29 @@ impl<E: KeyEmitter> KeyboardOutput<E> {
         let mut first_error = None;
 
         for key in keys {
-            if let Err(error) = self.release_physical_key(key) {
-                first_error.get_or_insert(error);
+            if let Some(held) = self.held.remove(&key) {
+                if let Err(error) = self.emitter.emit(
+                    OutputKey::Character(key),
+                    KeyDirection::Release,
+                ) {
+                    first_error.get_or_insert(KeyboardOutputError(error));
+                }
+
+                for modifier in held.modifiers.into_iter().rev() {
+                    let state = &mut self.modifiers[modifier.index()];
+                    state.users = state.users.saturating_sub(1);
+                }
             }
         }
 
+        // Even when a key-up failed, always try every modifier-up. Leaving
+        // Shift/Ctrl/Alt held is worse than returning a cleanup error.
         for modifier in Modifier::ALL {
-            let state = self.modifiers[modifier.index()];
-            if state.users == 0 && state.is_down {
+            let state = &mut self.modifiers[modifier.index()];
+            state.users = 0;
+            if state.is_down {
                 match self.emitter.emit(modifier.key(), KeyDirection::Release) {
-                    Ok(()) => self.modifiers[modifier.index()].is_down = false,
+                    Ok(()) => state.is_down = false,
                     Err(error) => {
                         first_error.get_or_insert(KeyboardOutputError(error));
                     }
@@ -337,6 +346,12 @@ impl<E: KeyEmitter> KeyboardOutput<E> {
         for key in keys.iter().copied().rev() {
             let _ = self.release_physical_key(key);
         }
+    }
+}
+
+impl<E: KeyEmitter> Drop for KeyboardOutput<E> {
+    fn drop(&mut self) {
+        let _ = self.release_all();
     }
 }
 
@@ -462,6 +477,23 @@ mod tests {
             ]
         );
         assert_eq!(output.held_key_count(), 0);
+    }
+
+    #[test]
+    fn release_all_attempts_modifier_release_even_when_a_key_up_fails() {
+        let mut emitter = FakeEmitter {
+            // Shift-down, Q-down, then fail Q-up during release_all.
+            fail_on_attempt: Some(3),
+            ..FakeEmitter::default()
+        };
+        let mut output = KeyboardOutput::new(emitter);
+        output.press_chord("Q", false).unwrap();
+
+        assert!(output.release_all().is_err());
+        assert_eq!(output.held_key_count(), 0);
+        assert!(output.emitter().events.ends_with(&[
+            (OutputKey::Shift, KeyDirection::Release),
+        ]));
     }
 
     #[test]
