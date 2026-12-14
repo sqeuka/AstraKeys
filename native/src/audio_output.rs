@@ -45,11 +45,15 @@ enum AudioCommand {
     Press {
         note_id: u64,
         frequency_hz: f64,
+        start_frame: u64,
     },
     Release {
         note_id: u64,
+        release_frame: u64,
     },
-    ReleaseAll,
+    ReleaseAll {
+        release_frame: u64,
+    },
 }
 
 trait OutputSample: Sized + Copy {
@@ -141,15 +145,20 @@ impl AudioCallbackState {
                 AudioCommand::Press {
                     note_id,
                     frequency_hz,
+                    start_frame,
                 } => {
                     // Retriggering the same physical note starts a fresh voice
                     // and gives the earlier voice its release envelope.
                     for voice in self
                         .voices
                         .iter_mut()
-                        .filter(|voice| voice.note_id == note_id && voice.release_frame == NO_RELEASE_FRAME)
+                        .filter(|voice| voice.note_id == note_id)
                     {
-                        voice.release_frame = current_frame;
+                        if voice.release_frame == NO_RELEASE_FRAME
+                            || voice.release_frame > start_frame
+                        {
+                            voice.release_frame = start_frame;
+                        }
                     }
 
                     if self.voices.len() >= MAX_VOICES {
@@ -168,22 +177,29 @@ impl AudioCallbackState {
                     self.voices.push(AudioVoice {
                         note_id,
                         frequency_hz,
-                        start_frame: current_frame,
+                        start_frame,
                         release_frame: NO_RELEASE_FRAME,
                         velocity: 0.82,
                     });
                 }
-                AudioCommand::Release { note_id } => {
+                AudioCommand::Release {
+                    note_id,
+                    release_frame,
+                } => {
                     if let Some(voice) = self.voices.iter_mut().rfind(|voice| {
-                        voice.note_id == note_id && voice.release_frame == NO_RELEASE_FRAME
+                        voice.note_id == note_id
+                            && (voice.release_frame == NO_RELEASE_FRAME
+                                || voice.release_frame > release_frame)
                     }) {
-                        voice.release_frame = current_frame;
+                        voice.release_frame = release_frame;
                     }
                 }
-                AudioCommand::ReleaseAll => {
+                AudioCommand::ReleaseAll { release_frame } => {
                     for voice in &mut self.voices {
-                        if voice.release_frame == NO_RELEASE_FRAME {
-                            voice.release_frame = current_frame;
+                        if voice.release_frame == NO_RELEASE_FRAME
+                            || voice.release_frame > release_frame
+                        {
+                            voice.release_frame = release_frame;
                         }
                     }
                 }
@@ -336,7 +352,12 @@ impl NativeAudioOutput {
         self.frame_clock.load(Ordering::Acquire)
     }
 
-    pub fn press_key(&self, key: char, ctrl: bool) -> Result<(), AudioOutputError> {
+    pub fn press_key_at(
+        &self,
+        key: char,
+        ctrl: bool,
+        start_frame: u64,
+    ) -> Result<(), AudioOutputError> {
         let pitch = midi_pitch_for_key(key, ctrl)
             .ok_or_else(|| AudioOutputError(format!("No audio pitch mapping exists for {key:?}.")))?;
         let semitones = f64::from(pitch) - 69.0;
@@ -345,24 +366,36 @@ impl NativeAudioOutput {
             .push(AudioCommand::Press {
                 note_id: u64::from(pitch),
                 frequency_hz,
+                start_frame,
             })
             .map_err(|_| AudioOutputError("Audio command queue is full.".to_owned()))
     }
 
-    pub fn release_key(&self, key: char, ctrl: bool) -> Result<(), AudioOutputError> {
+    pub fn release_key_at(
+        &self,
+        key: char,
+        ctrl: bool,
+        release_frame: u64,
+    ) -> Result<(), AudioOutputError> {
         let pitch = midi_pitch_for_key(key, ctrl)
             .ok_or_else(|| AudioOutputError(format!("No audio pitch mapping exists for {key:?}.")))?;
         self.commands
             .push(AudioCommand::Release {
                 note_id: u64::from(pitch),
+                release_frame,
             })
             .map_err(|_| AudioOutputError("Audio command queue is full.".to_owned()))
     }
 
     /// Enqueue an emergency note-off for every active voice, even when the
-    /// queue is full. Older pending commands are discarded to make room.
+    /// queue is full. Earlier release times always win, so stop can override
+    /// a note-off already scheduled in the future.
     pub fn release_all(&self) {
-        let mut command = AudioCommand::ReleaseAll;
+        self.release_all_at(self.current_frame());
+    }
+
+    fn release_all_at(&self, release_frame: u64) {
+        let mut command = AudioCommand::ReleaseAll { release_frame };
         loop {
             match self.commands.push(command) {
                 Ok(()) => return,
@@ -431,8 +464,9 @@ pub enum AudioPlaybackResult {
     Cancelled,
 }
 
-/// Play a no-pedal schedule through the built-in synth on the default output
-/// device. Audio time comes from the device frame clock, not a coarse wall timer.
+/// Play a schedule using absolute device-frame timestamps. Commands are
+/// enqueued 30 ms before their target so the audio callback can apply them at
+/// the exact sample inside a device buffer rather than at the next buffer edge.
 pub fn run_audio_schedule<C>(
     schedule: &[ScheduledPlaybackEvent],
     output: &NativeAudioOutput,
@@ -441,7 +475,13 @@ pub fn run_audio_schedule<C>(
 where
     C: Fn() -> bool,
 {
-    let origin_frame = output.current_frame();
+    const LOOKAHEAD_MS: f64 = 30.0;
+    const RELEASE_TAIL_SECONDS: f64 = 0.32;
+
+    let sample_rate = f64::from(output.sample_rate());
+    let lookahead_frames = (sample_rate * LOOKAHEAD_MS / 1000.0).round() as u64;
+    let origin_frame = output.current_frame().saturating_add(lookahead_frames);
+    let mut last_event_frame = origin_frame;
 
     for event in schedule {
         if !event.deadline_seconds.is_finite() || event.deadline_seconds < 0.0 {
@@ -449,18 +489,20 @@ where
             return Err(AudioOutputError("Playback event has an invalid audio deadline.".to_owned()));
         }
 
-        let offset_frames = (event.deadline_seconds * f64::from(output.sample_rate())).round();
+        let offset_frames = (event.deadline_seconds * sample_rate).round();
         if !offset_frames.is_finite() || offset_frames > u64::MAX as f64 {
             output.release_all();
             return Err(AudioOutputError("Playback event exceeds the supported audio timeline.".to_owned()));
         }
-        let deadline = origin_frame.saturating_add(offset_frames as u64);
-        match output.wait_until_frame(deadline, &should_cancel) {
+        let target_frame = origin_frame.saturating_add(offset_frames as u64);
+        let enqueue_deadline = target_frame.saturating_sub(lookahead_frames);
+
+        match output.wait_until_frame(enqueue_deadline, &should_cancel) {
             Ok(true) => {}
             Ok(false) => {
                 output.release_all();
                 let fade_deadline = output.current_frame().saturating_add(
-                    (f64::from(output.sample_rate()) * 0.32) as u64,
+                    (sample_rate * RELEASE_TAIL_SECONDS) as u64,
                 );
                 let _ = output.wait_until_frame(fade_deadline, &|| false);
                 return Ok(AudioPlaybackResult::Cancelled);
@@ -473,27 +515,75 @@ where
 
         for key in event.key.chars() {
             let result = match event.action {
-                TimedAction::Press => output.press_key(key, event.ctrl),
-                TimedAction::Release => output.release_key(key, event.ctrl),
+                TimedAction::Press => output.press_key_at(key, event.ctrl, target_frame),
+                TimedAction::Release => output.release_key_at(key, event.ctrl, target_frame),
             };
             if let Err(error) = result {
                 output.release_all();
                 return Err(error);
             }
         }
+        last_event_frame = last_event_frame.max(target_frame);
     }
 
-    output.release_all();
-    let fade_deadline = output.current_frame().saturating_add(
-        (f64::from(output.sample_rate()) * 0.32) as u64,
-    );
-    let _ = output.wait_until_frame(fade_deadline, &|| false);
-    Ok(AudioPlaybackResult::Completed)
+    // Close any key still held after the final scheduled event. The timestamp
+    // remains sample-accurate even though the command is sent ahead of time.
+    output.release_all_at(last_event_frame);
+    let fade_deadline = last_event_frame
+        .saturating_add((sample_rate * RELEASE_TAIL_SECONDS) as u64);
+
+    match output.wait_until_frame(fade_deadline, &should_cancel) {
+        Ok(true) => Ok(AudioPlaybackResult::Completed),
+        Ok(false) => {
+            // An immediate stop overrides any future release timestamp already
+            // queued for the end of the song.
+            output.release_all();
+            let final_fade = output.current_frame()
+                .saturating_add((sample_rate * RELEASE_TAIL_SECONDS) as u64);
+            let _ = output.wait_until_frame(final_fade, &|| false);
+            Ok(AudioPlaybackResult::Cancelled)
+        }
+        Err(error) => {
+            output.release_all();
+            Err(error)
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::midi_pitch_for_key;
+    use super::{
+        midi_pitch_for_key, AudioCallbackState, AudioCommand, MAX_AUDIO_FRAMES,
+    };
+    use crossbeam_queue::ArrayQueue;
+    use std::sync::{
+        atomic::{AtomicBool, AtomicU64, Ordering},
+        Arc,
+    };
+
+    fn rms(samples: &[f32]) -> f32 {
+        let mean_square = samples
+            .iter()
+            .map(|sample| sample * sample)
+            .sum::<f32>()
+            / samples.len() as f32;
+        mean_square.sqrt()
+    }
+
+    fn callback_state(
+        sample_rate: f64,
+    ) -> (AudioCallbackState, Arc<ArrayQueue<AudioCommand>>, Arc<AtomicU64>) {
+        let commands = Arc::new(ArrayQueue::new(16));
+        let frame_clock = Arc::new(AtomicU64::new(100));
+        let callback_error = Arc::new(AtomicBool::new(false));
+        let state = AudioCallbackState::new(
+            commands.clone(),
+            frame_clock.clone(),
+            callback_error,
+            sample_rate,
+        );
+        (state, commands, frame_clock)
+    }
 
     #[test]
     fn maps_standard_and_extended_ctrl_keys_to_original_pitches() {
@@ -503,5 +593,76 @@ mod tests {
         assert_eq!(midi_pitch_for_key('y', true), Some(97));
         assert_eq!(midi_pitch_for_key('q', true), Some(31));
         assert_eq!(midi_pitch_for_key('?', true), None);
+    }
+
+    #[test]
+    fn timestamped_press_and_release_are_applied_inside_the_audio_buffer() {
+        let (mut state, commands, frame_clock) = callback_state(48_000.0);
+        commands.push(AudioCommand::Press {
+            note_id: 53,
+            frequency_hz: 440.0,
+            start_frame: 120,
+        }).unwrap();
+        commands.push(AudioCommand::Release {
+            note_id: 53,
+            release_frame: 1_000,
+        }).unwrap();
+
+        let mut device_buffer = vec![0.0_f32; MAX_AUDIO_FRAMES * 2];
+        state.render(&mut device_buffer, 2);
+
+        // The first 20 frames precede the target note-on at frame 120.
+        assert!(state.stereo_buffer[..40].iter().all(|sample| *sample == 0.0));
+
+        let active = rms(&state.stereo_buffer[300 * 2..800 * 2]);
+        let released = rms(&state.stereo_buffer[5_000 * 2..5_500 * 2]);
+        assert!(active > 0.01, "the note should sound after its start frame");
+        assert!(
+            released < active * 0.7,
+            "the note should have faded after its scheduled release frame"
+        );
+        assert_eq!(frame_clock.load(Ordering::Acquire), 100 + MAX_AUDIO_FRAMES as u64);
+    }
+
+    #[test]
+    fn an_immediate_stop_overrides_a_future_release_frame() {
+        let (mut state, commands, _frame_clock) = callback_state(48_000.0);
+        commands.push(AudioCommand::Press {
+            note_id: 53,
+            frequency_hz: 440.0,
+            start_frame: 100,
+        }).unwrap();
+        commands.push(AudioCommand::Release {
+            note_id: 53,
+            release_frame: 5_000,
+        }).unwrap();
+        commands.push(AudioCommand::ReleaseAll {
+            release_frame: 150,
+        }).unwrap();
+
+        let mut device_buffer = vec![0.0_f32; 256 * 2];
+        state.render(&mut device_buffer, 2);
+        assert_eq!(state.voices[0].release_frame, 150);
+    }
+
+    #[test]
+    fn retrigger_closes_the_previous_voice_at_the_new_note_timestamp() {
+        let (mut state, commands, _frame_clock) = callback_state(48_000.0);
+        commands.push(AudioCommand::Press {
+            note_id: 53,
+            frequency_hz: 440.0,
+            start_frame: 120,
+        }).unwrap();
+        commands.push(AudioCommand::Press {
+            note_id: 53,
+            frequency_hz: 440.0,
+            start_frame: 240,
+        }).unwrap();
+
+        let mut device_buffer = vec![0.0_f32; 512 * 2];
+        state.render(&mut device_buffer, 2);
+        assert_eq!(state.voices.len(), 2);
+        assert_eq!(state.voices[0].release_frame, 240);
+        assert_eq!(state.voices[1].start_frame, 240);
     }
 }
