@@ -106,6 +106,24 @@ impl AppState {
     }
 }
 
+fn song_draft_is_dirty(song: &SongRecord, title: &str, content: &str) -> bool {
+    song.name != title || song.content != content
+}
+
+fn has_unsaved_edits(ui: &MainWindow, state: &AppState) -> bool {
+    let index = ui.get_selected_song();
+    let Some(song) = usize::try_from(index)
+        .ok()
+        .and_then(|index| state.songs.get(index))
+    else {
+        return false;
+    };
+
+    let title = ui.get_edit_title().to_string();
+    let content = ui.get_edit_content().to_string();
+    song_draft_is_dirty(song, &title, &content)
+}
+
 fn song_items(songs: &[SongRecord]) -> Vec<SongItem> {
     songs
         .iter()
@@ -194,29 +212,34 @@ fn main() -> Result<(), slint::PlatformError> {
     let weak = ui.as_weak();
     let add_state = state.clone();
     ui.on_add_song_requested(move || {
-        let (result, selected, status) = {
-            let mut state = add_state.borrow_mut();
-            match state.add_song() {
-                Ok(index) => (
-                    Ok(()),
-                    Some(index),
-                    "New song added. Enter its title and notes, then save.".to_owned(),
-                ),
-                Err(error) => (Err(()), None, error),
-            }
-        };
-
         if let Some(ui) = weak.upgrade() {
-            let state = add_state.borrow();
-            let selected = if result.is_ok() {
-                selected
-            } else if state.songs.is_empty() {
-                None
-            } else {
-                Some(ui.get_selected_song().max(0) as usize)
-                    .filter(|index| *index < state.songs.len())
+            let (selected, status, refresh) = {
+                let mut state = add_state.borrow_mut();
+                if has_unsaved_edits(&ui, &state) {
+                    (
+                        None,
+                        "Save the current song before adding another one.".to_owned(),
+                        false,
+                    )
+                } else {
+                    match state.add_song() {
+                        Ok(index) => (
+                            Some(index),
+                            "New song added. Enter its title and notes, then save.".to_owned(),
+                            true,
+                        ),
+                        Err(error) => (None, error, false),
+                    }
+                }
             };
-            refresh_playlist_ui(&ui, &state, selected, &status);
+
+            if refresh {
+                let state = add_state.borrow();
+                refresh_playlist_ui(&ui, &state, selected, &status);
+            } else {
+                // Preserve the unsaved draft when an operation is blocked or fails.
+                ui.set_status(status.into());
+            }
         }
     });
 
@@ -227,22 +250,29 @@ fn main() -> Result<(), slint::PlatformError> {
             let index = ui.get_selected_song();
             let title = ui.get_edit_title().to_string();
             let content = ui.get_edit_content().to_string();
-            let (selected, status) = {
+            let (selected, status, refresh) = {
                 let mut state = save_state.borrow_mut();
                 if index < 0 {
-                    (None, "Select a song before saving.".to_owned())
+                    (None, "Select a song before saving.".to_owned(), false)
                 } else {
                     match state.update_song(index as usize, title, content) {
                         Ok(()) => (
                             Some(index as usize),
                             "Song saved to the native preview playlist.".to_owned(),
+                            true,
                         ),
-                        Err(error) => (Some(index as usize), error),
+                        Err(error) => (Some(index as usize), error, false),
                     }
                 }
             };
-            let state = save_state.borrow();
-            refresh_playlist_ui(&ui, &state, selected, &status);
+
+            if refresh {
+                let state = save_state.borrow();
+                refresh_playlist_ui(&ui, &state, selected, &status);
+            } else {
+                // A failed disk write must not erase the user's text from the editor.
+                ui.set_status(status.into());
+            }
         }
     });
 
@@ -251,19 +281,34 @@ fn main() -> Result<(), slint::PlatformError> {
     ui.on_remove_song_requested(move || {
         if let Some(ui) = weak.upgrade() {
             let index = ui.get_selected_song();
-            let (selected, status) = {
+            let (selected, status, refresh) = {
                 let mut state = remove_state.borrow_mut();
-                if index < 0 {
-                    (None, "Select a song before removing it.".to_owned())
+                if has_unsaved_edits(&ui, &state) {
+                    (
+                        None,
+                        "Save the current song before removing it.".to_owned(),
+                        false,
+                    )
+                } else if index < 0 {
+                    (None, "Select a song before removing it.".to_owned(), false)
                 } else {
                     match state.remove_song(index as usize) {
-                        Ok(next) => (next, "Song removed from the native preview playlist.".to_owned()),
-                        Err(error) => (Some(index as usize), error),
+                        Ok(next) => (
+                            next,
+                            "Song removed from the native preview playlist.".to_owned(),
+                            true,
+                        ),
+                        Err(error) => (Some(index as usize), error, false),
                     }
                 }
             };
-            let state = remove_state.borrow();
-            refresh_playlist_ui(&ui, &state, selected, &status);
+
+            if refresh {
+                let state = remove_state.borrow();
+                refresh_playlist_ui(&ui, &state, selected, &status);
+            } else {
+                ui.set_status(status.into());
+            }
         }
     });
 
@@ -272,13 +317,24 @@ fn main() -> Result<(), slint::PlatformError> {
     ui.on_song_selected(move |index| {
         if let Some(ui) = weak.upgrade() {
             let state = select_state.borrow();
-            let selected = usize::try_from(index).ok().filter(|value| *value < state.songs.len());
-            let status = if selected.is_some() {
-                "Song selected. Edit its title or notation, then save."
+            if has_unsaved_edits(&ui, &state) {
+                ui.set_status("Save the current song before switching to another one.".into());
+                return;
+            }
+
+            let selected = usize::try_from(index)
+                .ok()
+                .filter(|value| *value < state.songs.len());
+            if let Some(selected) = selected {
+                refresh_playlist_ui(
+                    &ui,
+                    &state,
+                    Some(selected),
+                    "Song selected. Edit its title or notation, then save.",
+                );
             } else {
-                "No song is selected."
-            };
-            refresh_playlist_ui(&ui, &state, selected, status);
+                ui.set_status("No song is selected.".into());
+            }
         }
     });
 
@@ -307,4 +363,21 @@ fn main() -> Result<(), slint::PlatformError> {
     });
 
     ui.run()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn editor_draft_is_only_dirty_when_title_or_notation_changes() {
+        let song = SongRecord {
+            name: "Original".into(),
+            content: "[qwe] rty".into(),
+        };
+
+        assert!(!song_draft_is_dirty(&song, "Original", "[qwe] rty"));
+        assert!(song_draft_is_dirty(&song, "Renamed", "[qwe] rty"));
+        assert!(song_draft_is_dirty(&song, "Original", "[qwe] asd"));
+    }
 }
