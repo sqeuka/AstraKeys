@@ -139,6 +139,16 @@ export component MainWindow inherits Window {
     in-out property <string> edit-title: "";
     in-out property <string> edit-content: "";
     in property <bool> save-enabled: true;
+    in-out property <string> trainer-song: "No song selected";
+    in-out property <string> trainer-current-note: "—";
+    in-out property <string> trainer-next-notes: "Choose a song in the Editor first.";
+    in-out property <string> trainer-progress: "0%";
+    in-out property <string> trainer-accuracy: "—";
+    in-out property <string> trainer-rhythm: "—";
+    in-out property <string> trainer-correct: "0";
+    in-out property <string> trainer-wrong: "0";
+    in-out property <string> trainer-hint: "No song selected.";
+    in-out property <string> trainer-feedback: "Choose a song with notes to begin.";
 
     callback section-selected(string);
     callback play-requested();
@@ -146,6 +156,8 @@ export component MainWindow inherits Window {
     callback save-song-requested();
     callback remove-song-requested();
     callback song-selected(int);
+    callback trainer-key-pressed(string, bool, bool, bool, bool);
+    callback trainer-restart-requested();
     callback about-requested();
 
     VerticalBox {
@@ -317,7 +329,9 @@ export component MainWindow inherits Window {
                                 font-weight: 700;
                             }
                             Text {
-                                text: "Edit songs locally. The original AstraKeys playlist remains untouched.";
+                                text: root.active-section == "trainer"
+                                    ? "Practice the selected song. Rhythm scoring is available for timed notation."
+                                    : "Edit songs locally. The original AstraKeys playlist remains untouched.";
                                 color: #8492a2;
                                 font-size: 11px;
                             }
@@ -325,162 +339,240 @@ export component MainWindow inherits Window {
 
                         Rectangle { horizontal-stretch: 1; }
 
-                        ActionButton {
+                        if root.active-section != "trainer": ActionButton {
                             caption: "＋  Add song";
                             primary: true;
                             clicked => { root.add-song-requested(); }
                         }
                     }
 
-                    HorizontalBox {
+                    if root.active-section == "trainer": Rectangle {
+                        horizontal-stretch: 1;
+                        background: #121a23;
+                        border-radius: 14px;
+                        border-width: 1px;
+                        border-color: #293746;
+
+                        VerticalBox {
+                            padding: 22px;
+                            spacing: 16px;
+
+                            HorizontalBox {
+                                alignment: center;
+                                Text {
+                                    text: "PRACTICE SESSION";
+                                    color: #d9b45f;
+                                    font-size: 10px;
+                                    font-weight: 750;
+                                    letter-spacing: 1.2px;
+                                }
+                                Rectangle { horizontal-stretch: 1; }
+                                Text {
+                                    text: root.trainer-song;
+                                    color: #a4b1c0;
+                                    font-size: 10px;
+                                }
+                            }
+
+                            Rectangle {
+                                height: 1px;
+                                background: #2a3745;
+                            }
+
+                            HorizontalBox {
+                                spacing: 14px;
+
+                                Rectangle {
+                                    horizontal-stretch: 1;
+                                    background: #0d131a;
+                                    border-radius: 12px;
+                                    border-width: 1px;
+                                    border-color: #344252;
+
+                                    VerticalBox {
+                                        padding: 18px;
+                                        spacing: 6px;
+                                        Text {
+                                            text: "CURRENT NOTE";
+                                            color: #d9b45f;
+                                            font-size: 10px;
+                                            font-weight: 700;
+                                            letter-spacing: 1px;
+                                        }
+                                        Text {
+                                            text: root.trainer-current-note;
+                                            color: #f3d58c;
+                                            font-size: 42px;
+                                            font-weight: 800;
+                                            horizontal-alignment: center;
+                                            vertical-alignment: center;
+                                        }
+                                        Text {
+                                            text: root.trainer-hint;
+                                            color: #aab6c4;
+                                            font-size: 12px;
+                                            horizontal-alignment: center;
+                                            wrap: word-wrap;
+                                        }
+                                    }
+                                }
+
+                                Rectangle {
+                                    width: 210px;
+                                    background: #0d131a;
+                                    border-radius: 12px;
+                                    border-width: 1px;
+                                    border-color: #344252;
+
+                                    VerticalBox {
+                                        padding: 16px;
+                                        spacing: 12px;
+                                        Text {
+                                            text: "SESSION";
+                                            color: #d9b45f;
+                                            font-size: 10px;
+                                            font-weight: 700;
+                                            letter-spacing: 1px;
+                                        }
+                                        HorizontalBox {
+                                            alignment: center;
+                                            Text { text: "Progress"; color: #98a7b7; font-size: 11px; }
+                                            Rectangle { horizontal-stretch: 1; }
+                                            Text { text: root.trainer-progress; color: #edf1f5; font-size: 14px; font-weight: 700; }
+                                        }
+                                        HorizontalBox {
+                                            alignment: center;
+                                            Text { text: "Accuracy"; color: #98a7b7; font-size: 11px; }
+                                            Rectangle { horizontal-stretch: 1; }
+                                            Text { text: root.trainer-accuracy; color: #edf1f5; font-size: 14px; font-weight: 700; }
+                                        }
+                                        HorizontalBox {
+                                            alignment: center;
+                                            Text { text: "Rhythm"; color: #98a7b7; font-size: 11px; }
+                                            Rectangle { horizontal-stretch: 1; }
+                                            Text { text: root.trainer-rhythm; color: #edf1f5; font-size: 14px; font-weight: 700; }
+                                        }
+                                        Rectangle { height: 1px; background: #2a3745; }
+                                        HorizontalBox {
+                                            alignment: center;
+                                            Text { text: "Correct"; color: #98a7b7; font-size: 11px; }
+                                            Rectangle { horizontal-stretch: 1; }
+                                            Text { text: root.trainer-correct; color: #d9c18a; font-size: 12px; font-weight: 700; }
+                                        }
+                                        HorizontalBox {
+                                            alignment: center;
+                                            Text { text: "Wrong"; color: #98a7b7; font-size: 11px; }
+                                            Rectangle { horizontal-stretch: 1; }
+                                            Text { text: root.trainer-wrong; color: #d9a09a; font-size: 12px; font-weight: 700; }
+                                        }
+                                    }
+                                }
+                            }
+
+                            Rectangle {
+                                background: #0d131a;
+                                border-radius: 10px;
+                                border-width: 1px;
+                                border-color: #2b3948;
+                                padding: 14px;
+                                VerticalBox {
+                                    spacing: 7px;
+                                    Text {
+                                        text: "UP NEXT";
+                                        color: #d9b45f;
+                                        font-size: 9px;
+                                        font-weight: 750;
+                                        letter-spacing: 1px;
+                                    }
+                                    Text {
+                                        text: root.trainer-next-notes;
+                                        color: #c3ceda;
+                                        font-size: 14px;
+                                        wrap: word-wrap;
+                                    }
+                                }
+                            }
+
+                            Rectangle {
+                                height: 120px;
+                                background: #161f29;
+                                border-radius: 11px;
+                                border-width: 1px;
+                                border-color: #3a4653;
+
+                                FocusScope {
+                                    width: 100%;
+                                    height: 100%;
+                                    focus-on-click: true;
+                                    key-pressed(event) => {
+                                        if (root.active-section == "trainer") {
+                                            if (!event.repeat) {
+                                                root.trainer-key-pressed(
+                                                    event.text,
+                                                    event.modifiers.control,
+                                                    event.modifiers.shift,
+                                                    event.modifiers.alt,
+                                                    event.repeat
+                                                );
+                                            }
+                                            accept
+                                        } else {
+                                            reject
+                                        }
+                                    }
+
+                                    VerticalBox {
+                                        padding: 14px;
+                                        spacing: 6px;
+                                        Text {
+                                            text: "KEYBOARD INPUT AREA";
+                                            color: #e2bd69;
+                                            font-size: 10px;
+                                            font-weight: 750;
+                                            letter-spacing: 1px;
+                                            horizontal-alignment: center;
+                                        }
+                                        Text {
+                                            text: "Click here to focus, then play the notes with your keyboard.";
+                                            color: #a4b1c0;
+                                            font-size: 12px;
+                                            horizontal-alignment: center;
+                                            vertical-alignment: center;
+                                            wrap: word-wrap;
+                                        }
+                                        Text {
+                                            text: root.trainer-feedback;
+                                            color: #e3e9ef;
+                                            font-size: 11px;
+                                            horizontal-alignment: center;
+                                            wrap: word-wrap;
+                                        }
+                                    }
+                                }
+                            }
+
+                            HorizontalBox {
+                                alignment: center;
+                                Text {
+                                    text: "Keyboard input is captured only while this app window is focused.";
+                                    color: #758597;
+                                    font-size: 10px;
+                                }
+                                Rectangle { horizontal-stretch: 1; }
+                                ActionButton {
+                                    caption: "↻  Restart";
+                                    primary: true;
+                                    clicked => { root.trainer-restart-requested(); }
+                                }
+                            }
+                        }
+                    } else: HorizontalBox {
                         spacing: 14px;
                         vertical-stretch: 1;
 
                         Rectangle {
                             horizontal-stretch: 6;
                             background: #121a23;
-                            border-radius: 13px;
-                            border-width: 1px;
-                            border-color: #25313f;
-
-                            VerticalBox {
-                                padding: 18px;
-                                spacing: 10px;
-
-                                Text {
-                                    text: "SONG TITLE";
-                                    color: #d8b45e;
-                                    font-size: 10px;
-                                    font-weight: 750;
-                                    letter-spacing: 1.1px;
-                                }
-
-                                Rectangle {
-                                    height: 44px;
-                                    background: #0d131a;
-                                    border-radius: 8px;
-                                    border-width: 1px;
-                                    border-color: #2b3948;
-                                    HorizontalBox {
-                                        padding-left: 10px;
-                                        padding-right: 10px;
-                                        alignment: center;
-                                        TextInput {
-                                            text <=> root.edit-title;
-                                            color: #edf1f5;
-                                            font-size: 14px;
-                                            vertical-alignment: center;
-                                        }
-                                    }
-                                }
-
-                                HorizontalBox {
-                                    alignment: center;
-                                    Text {
-                                        text: "NOTATION";
-                                        color: #d8b45e;
-                                        font-size: 10px;
-                                        font-weight: 750;
-                                        letter-spacing: 1.1px;
-                                    }
-                                    Rectangle { horizontal-stretch: 1; }
-                                    Text {
-                                        text: root.content-count;
-                                        color: #718094;
-                                        font-size: 9px;
-                                    }
-                                }
-
-                                TextEdit {
-                                    text <=> root.edit-content;
-                                    font-size: 13px;
-                                    vertical-stretch: 1;
-                                    min-height: 220px;
-                                }
-
-                                HorizontalBox {
-                                    spacing: 9px;
-                                    alignment: center;
-                                    ActionButton {
-                                        caption: "Save changes";
-                                        primary: true;
-                                        clicked => { root.save-song-requested(); }
-                                    }
-                                    ActionButton {
-                                        caption: "Remove";
-                                        clicked => { root.remove-song-requested(); }
-                                    }
-                                }
-
-                                Text {
-                                    text: root.save-enabled ? "Changes are saved in the native preview folder." : "Saving is disabled to protect an unreadable playlist.";
-                                    color: #8190a0;
-                                    font-size: 9px;
-                                    wrap: word-wrap;
-                                }
-                            }
-                        }
-
-                        Rectangle {
-                            horizontal-stretch: 5;
-                            background: #121a23;
-                            border-radius: 13px;
-                            border-width: 1px;
-                            border-color: #25313f;
-
-                            VerticalBox {
-                                padding: 16px;
-                                spacing: 9px;
-
-                                HorizontalBox {
-                                    alignment: center;
-                                    Text {
-                                        text: "PLAYLIST";
-                                        color: #e9edf2;
-                                        font-size: 12px;
-                                        font-weight: 750;
-                                        letter-spacing: 1px;
-                                    }
-                                    Rectangle { horizontal-stretch: 1; }
-                                    Text {
-                                        text: root.song-count;
-                                        color: #778799;
-                                        font-size: 9px;
-                                    }
-                                }
-
-                                for song[index] in root.songs: SongRow {
-                                    song-title: song.title;
-                                    detail: song.detail;
-                                    active: root.selected-song == index;
-                                    chosen => {
-                                        root.song-selected(index);
-                                    }
-                                }
-
-                                if !root.has-songs: Text {
-                                    text: "No songs yet. Add one or copy your desktop playlist into this preview.";
-                                    color: #8090a1;
-                                    font-size: 11px;
-                                    wrap: word-wrap;
-                                }
-
-                                Rectangle { vertical-stretch: 1; }
-
-                                ActionButton {
-                                    caption: "▶  Test playback";
-                                    clicked => { root.play-requested(); }
-                                }
-                                Text {
-                                    text: "Live keyboard output is not connected in this prototype yet.";
-                                    color: #718094;
-                                    font-size: 9px;
-                                    wrap: word-wrap;
-                                }
-                            }
-                        }
-                    }
-
                     Rectangle {
                         height: 48px;
                         background: #121a23;
