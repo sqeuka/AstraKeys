@@ -566,7 +566,9 @@ export component MainWindow inherits Window {
                                 }
                             }
                         }
-                    } else: HorizontalBox {
+                    }
+
+                    if root.active-section != "trainer": HorizontalBox {
                         spacing: 14px;
                         vertical-stretch: 1;
 
