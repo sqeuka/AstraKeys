@@ -39,6 +39,12 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Test native Rust playback core
+        run: cargo test --locked --manifest-path native/playback/Cargo.toml
+
       - name: Install Linux system dependencies
         if: runner.os == 'Linux'
         run: |
@@ -56,6 +62,9 @@ jobs:
         uses: actions/setup-python@v7
         with:
           python-version: "3.11.9"
+
+      - name: Build native playback library for Python integration tests
+        run: python scripts/build_native.py
 
       - name: Install dependencies
         run: |
@@ -104,6 +113,9 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
 
       - name: Set up Python
         uses: actions/setup-python@v7
@@ -171,6 +183,9 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
 
       - name: Install Linux build and display dependencies
         if: runner.os == 'Linux'

@@ -14,6 +14,7 @@ import sys
 import tarfile
 from pathlib import Path
 
+from build_native import build_native_library, native_library_filename
 from release_metadata import read_app_version
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -24,7 +25,19 @@ BUILD_CONFIG_FILE = ROOT / "astrakeys_core" / "build_config.py"
 BUNDLED_CATALOG_FILE = ROOT / "assets" / "bundled_playlist.json.gz"
 EXPECTED_NUITKA = "4.4"
 FLAVORS = ("full", "lite")
+NATIVE_LIBRARY_DIR = ROOT / "build" / "native"
 
+
+
+
+def _native_library_option(system: str) -> list[str]:
+    """Bundle the Rust playback library when the release build staged it."""
+    filename = native_library_filename(system)
+    library = NATIVE_LIBRARY_DIR / filename
+    if not library.is_file():
+        return []
+    target = (Path("astrakeys_core") / "native" / filename).as_posix()
+    return [f"--include-data-files={library}={target}"]
 
 def _supports_64bit_runtime(pointer_size: int | None = None) -> bool:
     """Return whether the current (or injected) pointer size is 64-bit."""
@@ -81,6 +94,9 @@ def _build_command(
         "--mode=app",
         "--enable-plugin=pyqt6",
         "--noinclude-qt-translations",
+        "--noinclude-data-files=*.debug.pak",
+        # DevTools remote-debugging UI is not part of AstraKeys; normal browsing keeps its Chromium resources.
+        "--noinclude-data-files=*qtwebengine_devtools_resources.pak",
         "--assume-yes-for-downloads",
         "--company-name=AstraKeys",
         f"--product-name={output_name}",
@@ -90,18 +106,12 @@ def _build_command(
         f"--output-dir={DIST_DIR}",
         f"--output-filename={output_name}",
         f"--report={build_dir / 'nuitka-compilation-report.xml'}",
-        "--include-package=astrakeys_core",
         "--include-module=astrakeys_converter",
+        "--nofollow-import-to=mido*",
+        "--nofollow-import-to=midiutil*",
         "--include-package=pynput",
-        "--include-package=astrakeys_platform",
-        "--include-package=astrakeys_ui",
-        "--include-package=astrakeys_app",
-        "--include-package=mido",
-        "--include-module=mido.backends.rtmidi",
-        "--include-package=midiutil",
         "--include-module=sounddevice",
         "--include-module=rtmidi",
-        "--include-package-data=certifi",
         # sounddevice ships optional Windows-only PortAudio DLLs alongside its
         # macOS/Linux backends. They are never used by Unix targets and must not
         # be passed to the native linker/compiler as cross-architecture inputs.
@@ -115,6 +125,8 @@ def _build_command(
         ])
     else:
         command.append("--linux-app-console-mode=disable")
+
+    command.extend(_native_library_option(system))
 
     if flavor == "lite":
         command.extend([
@@ -399,6 +411,7 @@ def run() -> None:
         cwd=ROOT,
         check=True,
     )
+    build_native_library(ROOT)
 
     results = []
     try:

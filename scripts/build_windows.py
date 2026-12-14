@@ -14,6 +14,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+from build_native import build_native_library, native_library_filename
 from release_metadata import read_app_version
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -26,7 +27,19 @@ BUNDLED_CATALOG_FILE = ROOT / "assets" / "bundled_playlist.json.gz"
 EXPECTED_NUITKA = "4.4"
 FLAVORS = ("full", "lite")
 MAX_ICON_BYTES = 20 * 1024 * 1024
+NATIVE_LIBRARY_DIR = ROOT / "build" / "native"
 
+
+
+
+def _native_library_option() -> list[str]:
+    """Bundle the Rust playback library when the release build staged it."""
+    filename = native_library_filename("Windows")
+    library = NATIVE_LIBRARY_DIR / filename
+    if not library.is_file():
+        return []
+    target = (Path("astrakeys_core") / "native" / filename).as_posix()
+    return [f"--include-data-files={library}={target}"]
 
 def icon_option(icon_file: Path = ICON_FILE, max_bytes: int = MAX_ICON_BYTES) -> list[str]:
     """Return a Nuitka icon option only for a safe, reasonably small ICO file."""
@@ -160,6 +173,9 @@ def _build_command(
         "--mode=onefile",
         "--enable-plugin=pyqt6",
         "--noinclude-qt-translations",
+        "--noinclude-data-files=*.debug.pak",
+        # DevTools remote-debugging UI is not part of AstraKeys; normal browsing keeps its Chromium resources.
+        "--noinclude-data-files=*qtwebengine_devtools_resources.pak",
         "--msvc=latest",
         "--assume-yes-for-downloads",
         "--windows-console-mode=disable",
@@ -175,26 +191,20 @@ def _build_command(
         f"--output-dir={DIST_DIR}",
         f"--output-filename={exe_file.name}",
         f"--report={report_file}",
-        "--include-package=astrakeys_core",
         "--include-module=astrakeys_converter",
-        "--include-package=pynput",
-        "--include-package=astrakeys_platform",
-        "--include-package=astrakeys_ui",
-        "--include-package=astrakeys_app",
+        "--nofollow-import-to=mido*",
+        "--nofollow-import-to=midiutil*",
         "--include-module=pynput.keyboard._win32",
         "--include-module=pynput.mouse._win32",
-        "--include-package=mido",
-        "--include-module=mido.backends.rtmidi",
-        "--include-package=midiutil",
         "--include-module=sounddevice",
         "--include-module=rtmidi",
         "--include-module=win32gui",
         "--include-module=win32con",
         "--include-module=win32api",
         "--include-module=win32timezone",
-        "--include-package-data=certifi",
     ]
     command.extend(icon_option())
+    command.extend(_native_library_option())
     if flavor == "lite":
         # WebEngine is the Chromium-heavy optional component. The Lite build
         # deliberately leaves it out; AstraKeys falls back to the system browser.
@@ -358,6 +368,7 @@ def run() -> None:
         cwd=ROOT,
         check=True,
     )
+    build_native_library(ROOT)
 
     results = []
     try:

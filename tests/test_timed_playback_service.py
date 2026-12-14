@@ -102,9 +102,11 @@ def test_timed_playback_ignores_absolute_timestamps_when_pedal_controls_events(m
     host = FakePlaybackHost()
     host.auto_play_no_pedal = False
     host.hold_star = True
+    host.speed = float("nan")
+    host.playback_limit = 0.001
     host.playback_events = [
-        {"time": 45.0, "key": "q", "action": "press"},
-        {"time": 90.0, "key": "q", "action": "release"},
+        {"time": "invalid", "key": "q", "action": "press"},
+        {"time": -90.0, "key": "q", "action": "release"},
     ]
     sleeps = []
 

@@ -1,3 +1,5 @@
+from array import array
+
 from astrakeys_platform.audio import AudioNotePlayer
 
 
@@ -22,17 +24,13 @@ class FakeSoundDevice:
     def __init__(self):
         self.streams = []
 
-    def OutputStream(self, **kwargs):
+    def RawOutputStream(self, **kwargs):
         stream = FakeStream(**kwargs)
         self.streams.append(stream)
         return stream
 
 
-class FakeNumpy:
-    pass
-
-
-def test_audio_player_is_gracefully_disabled_without_optional_dependencies():
+def test_audio_player_is_gracefully_disabled_without_sounddevice():
     player = AudioNotePlayer(sounddevice_module=None, numpy_module=None)
 
     assert player.ok is False
@@ -43,27 +41,23 @@ def test_audio_player_is_gracefully_disabled_without_optional_dependencies():
     player.close()
 
 
-def test_audio_player_opens_only_one_stream():
+def test_audio_player_opens_one_raw_stream_without_numpy():
     sounddevice = FakeSoundDevice()
-    player = AudioNotePlayer(
-        sounddevice_module=sounddevice,
-        numpy_module=FakeNumpy(),
-    )
+    player = AudioNotePlayer(sounddevice_module=sounddevice)
 
+    assert player.ok is True
     assert player._ensure_stream() is True
     assert player._ensure_stream() is True
     assert len(sounddevice.streams) == 1
     assert sounddevice.streams[0].started
     assert sounddevice.streams[0].kwargs["samplerate"] == 44100
+    assert sounddevice.streams[0].kwargs["dtype"] == "float32"
+    assert sounddevice.streams[0].kwargs["channels"] == 2
 
 
 def test_audio_player_tracks_note_lifecycle_and_closes_stream():
     sounddevice = FakeSoundDevice()
-    player = AudioNotePlayer(
-        volume=1.5,
-        sounddevice_module=sounddevice,
-        numpy_module=FakeNumpy(),
-    )
+    player = AudioNotePlayer(volume=1.5, sounddevice_module=sounddevice)
     player.note_on(69, velocity=64)
 
     assert player.volume == 1.0
@@ -86,10 +80,7 @@ def test_audio_player_tracks_note_lifecycle_and_closes_stream():
 
 def test_audio_player_limits_polyphony_to_oldest_voice():
     sounddevice = FakeSoundDevice()
-    player = AudioNotePlayer(
-        sounddevice_module=sounddevice,
-        numpy_module=FakeNumpy(),
-    )
+    player = AudioNotePlayer(sounddevice_module=sounddevice)
     player.MAX_VOICES = 2
     player.note_on(60)
     player._frame = 100
@@ -99,3 +90,22 @@ def test_audio_player_limits_polyphony_to_oldest_voice():
 
     assert 60 not in player._voices
     assert set(player._voices) == {62, 64}
+
+
+def test_audio_callback_falls_back_to_python_buffer_renderer(monkeypatch):
+    from astrakeys_platform import audio as audio_module
+
+    monkeypatch.setattr(audio_module, "render_native_audio_block", lambda *args, **kwargs: None)
+    sounddevice = FakeSoundDevice()
+    player = AudioNotePlayer(sounddevice_module=sounddevice)
+    player.note_on(69)
+
+    output = bytearray(player.BLOCK_SIZE * 2 * 4)
+    player._callback(output, player.BLOCK_SIZE, None, None)
+    samples = array("f")
+    samples.frombytes(output)
+
+    assert len(samples) == player.BLOCK_SIZE * 2
+    assert any(abs(sample) > 0.0001 for sample in samples)
+    assert all(samples[index] == samples[index + 1] for index in range(0, len(samples), 2))
+    assert player._frame == player.BLOCK_SIZE

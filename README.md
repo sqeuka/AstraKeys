@@ -30,7 +30,7 @@
 
 <sub>
 <!-- ASTRAKEYS:VERSION:START -->
-<img src="https://img.shields.io/badge/version-v1.5.7-d4af37?style=flat-square&labelColor=0a0a0a" alt="Version v1.5.7">
+<img src="https://img.shields.io/badge/version-v1.5.9-d4af37?style=flat-square&labelColor=0a0a0a" alt="Version v1.5.9">
 <!-- ASTRAKEYS:VERSION:END -->
 <img src="https://img.shields.io/badge/Windows_10/11-0078D6?style=flat-square&logo=windows11&logoColor=white&labelColor=0a0a0a" alt="Windows 10/11">
 <img src="https://img.shields.io/badge/Python_3.10+-3776AB?style=flat-square&logo=python&logoColor=white&labelColor=0a0a0a" alt="Python 3.10+">
@@ -72,11 +72,15 @@
 ## 🆕 What's new
 
 <!-- ASTRAKEYS:CHANGELOG:START -->
-<p><strong>Current version: <code>v1.5.7</code></strong> · <a href="CHANGELOG.md">Full changelog</a></p>
+<p><strong>Current version: <code>v1.5.9</code></strong> · <a href="CHANGELOG.md">Full changelog</a></p>
 
-### v1.5.7
+### v1.5.9
 
-- Include the native Android companion as one APK alongside the Windows Full and Lite builds in this release.
+- Move Standard MIDI File import and export into the native Rust core, retaining multi-track tempo maps, SMPTE timing, running status, sustain pedal and controller handling; source runs retain a standard-library fallback.
+- Switch MIDI device output to python-rtmidi directly and remove Mido and MIDIUtil from runtime dependencies.
+- Replace requests with a standard-library HTTP client and remove the unused requests/urllib3 dependency stack and bundled certifi data.
+- Exclude unused Qt WebEngine DevTools resources from packages while preserving the browser resources required by Full.
+- Reduce package sizes versus v1.5.8 by approximately 1.3 MiB per Windows edition, 1.6 MiB per Linux edition, 12.8 MiB for macOS Full and 1.7 MiB for macOS Lite.
 <!-- ASTRAKEYS:CHANGELOG:END -->
 
 <br>
@@ -427,14 +431,14 @@ For an evidence-based external assessment, see [Independent technical review gui
 
 ```text
 Roblox notation ──► parser ──► scheduler ──┬─► pynput        (клавиши в игру)
-                                          ├─► mido + loopMIDI (MIDI out)
+                                          ├─► python-rtmidi + loopMIDI (MIDI out)
                                           └─► sounddevice    (локальный синтез)
 ```
 
 - **UI** — PyQt6
 - **Input emulation** — `pynput` (`keyboard._win32`)
-- **MIDI** — `mido` + `python-rtmidi`
-- **Audio** — `sounddevice` + `numpy` (ADSR-синтез)
+- **MIDI** — Rust SMF parser/writer + `python-rtmidi` (pure-Python stdlib fallback for source runs)
+- **Audio** — `sounddevice` + native Rust ADSR synthesizer (NumPy is not required)
 - **Overlay** — `pywin32` (`win32gui` / `win32con`)
 
 <br>
@@ -561,7 +565,7 @@ The release manifest shows whether the executable was Authenticode-signed. Signi
 <br>
 
 ```bash
-pip install sounddevice numpy
+pip install sounddevice
 ```
 
 Затем включи **"Speaker audio"** на вкладке Parameters.
@@ -648,8 +652,7 @@ Issues are public. Include the app version, Full/Lite edition and steps to repro
 <img src="https://img.shields.io/badge/PyQt6-41CD52?style=for-the-badge&logo=qt&logoColor=white&labelColor=0a0a0a" alt="PyQt6">
 <img src="https://img.shields.io/badge/pynput-e05a4d?style=for-the-badge&labelColor=0a0a0a" alt="pynput">
 <img src="https://img.shields.io/badge/sounddevice-5cb85c?style=for-the-badge&labelColor=0a0a0a" alt="sounddevice">
-<img src="https://img.shields.io/badge/NumPy-013243?style=for-the-badge&logo=numpy&logoColor=white&labelColor=0a0a0a" alt="NumPy">
-<img src="https://img.shields.io/badge/mido-d4af37?style=for-the-badge&labelColor=0a0a0a" alt="mido">
+<img src="https://img.shields.io/badge/Rust%20MIDI-core-d4af37?style=for-the-badge&labelColor=0a0a0a" alt="Rust MIDI core">
 <img src="https://img.shields.io/badge/Nuitka-FFD43B?style=for-the-badge&logo=python&logoColor=0a0a0a&labelColor=0a0a0a" alt="Nuitka">
 </p>
 

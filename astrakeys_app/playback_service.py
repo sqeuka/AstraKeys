@@ -13,6 +13,7 @@ from collections.abc import Mapping, Sequence
 from typing import Any, Protocol
 
 from astrakeys_core.playback import (
+    build_pedal_playback_schedule,
     build_timed_playback_schedule,
     should_wait_for_timed_event,
 )
@@ -25,6 +26,7 @@ class TimedPlaybackHost(Protocol):
     """Minimal runtime contract required by the timed playback executor."""
 
     playback_events: Sequence[Mapping[str, Any]]
+    auto_play_no_pedal: bool
     playback_stop: bool
     playback_paused: bool
     playback_start_index: int
@@ -69,13 +71,20 @@ class TimedPlaybackService:
             except Exception:
                 logger.exception("Could not refresh the UI after timed playback")
 
+        pedal_mode = not bool(getattr(host, "auto_play_no_pedal", True))
         try:
-            scheduled_events = build_timed_playback_schedule(
-                host.playback_events,
-                speed=getattr(host, "speed", 1.0),
-                start_index=getattr(host, "playback_start_index", 0),
-                limit_seconds=getattr(host, "playback_limit", 0),
-            )
+            if pedal_mode:
+                scheduled_events = build_pedal_playback_schedule(
+                    host.playback_events,
+                    start_index=getattr(host, "playback_start_index", 0),
+                )
+            else:
+                scheduled_events = build_timed_playback_schedule(
+                    host.playback_events,
+                    speed=getattr(host, "speed", 1.0),
+                    start_index=getattr(host, "playback_start_index", 0),
+                    limit_seconds=getattr(host, "playback_limit", 0),
+                )
         except (TypeError, ValueError, OverflowError) as exc:
             logger.warning("Invalid playback event schedule: %s", exc)
             scheduled_events = []
@@ -103,7 +112,6 @@ class TimedPlaybackService:
 
                 scheduled = scheduled_events[event_index]
                 action = scheduled.action
-                pedal_mode = not bool(getattr(host, "auto_play_no_pedal", True))
                 target = (
                     start + scheduled.deadline_seconds + host.playback_elapsed
                     if not pedal_mode
@@ -149,15 +157,28 @@ class TimedPlaybackService:
                     if target is None:
                         break
 
-                    remaining = target - time.perf_counter()
-                    if remaining <= 0:
-                        break
-                    if remaining > 0.003:
-                        waiter.wait(min(0.005, remaining - 0.002))
-                        continue
-
-                    if time.perf_counter() >= target:
-                        break
+                    waited_for_deadline = waiter.wait_until(
+                        target,
+                        cancel_fn=lambda: (
+                            host.playback_stop
+                            or bool(getattr(host, "playback_paused", False))
+                            or bool(getattr(host, "freeze_note", False))
+                            or bool(getattr(host, "restart", False))
+                        ),
+                    )
+                    if waited_for_deadline:
+                        interrupted = bool(
+                            host.playback_stop
+                            or getattr(host, "playback_paused", False)
+                            or getattr(host, "freeze_note", False)
+                            or getattr(host, "restart", False)
+                        )
+                        if not interrupted:
+                            break
+                    # A stop, pause, freeze or restart interrupted the bounded
+                    # wait, or arrived at its final sub-millisecond boundary.
+                    # Re-enter the transport-state checks before dispatch.
+                    continue
 
                 if restarted:
                     continue

@@ -320,6 +320,9 @@ jobs:
         with:
           ref: ${{ needs.prepare_release.outputs.release_sha }}
 
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+
       - name: Set up Python
         uses: actions/setup-python@v7
         with:
@@ -547,6 +550,9 @@ jobs:
         uses: actions/checkout@v7
         with:
           ref: ${{ needs.prepare_release.outputs.release_sha }}
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
 
       - name: Install Linux native build and Qt dependencies
         if: runner.os == 'Linux'

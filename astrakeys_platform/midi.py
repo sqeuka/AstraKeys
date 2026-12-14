@@ -1,4 +1,4 @@
-"""MIDI output device service for AstraKeys desktop editions."""
+"""MIDI output device service using python-rtmidi directly."""
 
 import logging
 import threading
@@ -9,16 +9,15 @@ logger = logging.getLogger("AstraKeys.midi")
 
 
 class MidiOutputService:
-    """Owns the MIDI output port and balances overlapping note-on/off events."""
+    """Owns the RtMidi output port and balances overlapping note events."""
 
-    def __init__(self, *, mido_module: Any = _DEFAULT):
-        if mido_module is _DEFAULT:
+    def __init__(self, *, rtmidi_module: Any = _DEFAULT):
+        if rtmidi_module is _DEFAULT:
             try:
-                import mido as mido_module
+                import rtmidi as rtmidi_module
             except Exception:  # noqa: BLE001 - MIDI output is optional
-                mido_module = None
-
-        self._mido = mido_module
+                rtmidi_module = None
+        self._rtmidi = rtmidi_module
         self._port = None
         self._port_name = ""
         self._note_counts: dict[int, int] = {}
@@ -26,7 +25,7 @@ class MidiOutputService:
 
     @property
     def available(self) -> bool:
-        return self._mido is not None
+        return self._rtmidi is not None
 
     @property
     def port(self):
@@ -44,26 +43,40 @@ class MidiOutputService:
         if not self.available:
             return []
         try:
-            return list(self._mido.get_output_names())
+            output = self._rtmidi.MidiOut()
+            return list(output.get_ports())
         except Exception as exc:  # noqa: BLE001 - backend errors differ by MIDI driver
             logger.debug("Could not enumerate MIDI output devices: %s", exc)
             return []
 
     def open_port(self, port_name: str) -> tuple[bool, str | None]:
         if not self.available:
-            return False, "mido not installed"
+            return False, "rtmidi not installed"
         normalized_name = str(port_name or "").strip()
         if not normalized_name:
             return False, "MIDI output port name is empty"
 
+        output = None
         try:
             with self._lock:
                 self._close_locked()
-                self._port = self._mido.open_output(normalized_name)
+                output = self._rtmidi.MidiOut()
+                names = list(output.get_ports())
+                try:
+                    port_index = names.index(normalized_name)
+                except ValueError as exc:
+                    raise ValueError(f"MIDI output port not found: {normalized_name}") from exc
+                output.open_port(port_index)
+                self._port = output
                 self._port_name = normalized_name
             return True, None
         except Exception as exc:  # noqa: BLE001 - backend errors differ by MIDI driver
             logger.warning("Could not open MIDI output %r: %s", normalized_name, exc)
+            if output is not None:
+                try:
+                    output.close_port()
+                except Exception:
+                    logger.debug("Could not close partially opened MIDI port", exc_info=True)
             with self._lock:
                 self._port = None
                 self._port_name = ""
@@ -74,9 +87,7 @@ class MidiOutputService:
         if self._port is None:
             return
         try:
-            self._port.send(
-                self._mido.Message("note_off", note=int(note), velocity=0)
-            )
+            self._port.send_message([0x80, int(note), 0])
         except Exception as exc:  # noqa: BLE001 - device can disappear during release
             logger.debug("Could not release MIDI note %s: %s", note, exc)
 
@@ -85,7 +96,7 @@ class MidiOutputService:
             for note in tuple(self._note_counts):
                 self._send_note_off_locked(note)
             try:
-                self._port.close()
+                self._port.close_port()
             except Exception as exc:  # noqa: BLE001 - device can disappear during close
                 logger.debug("Could not close MIDI output port: %s", exc)
         self._port = None
@@ -101,20 +112,22 @@ class MidiOutputService:
             return
         try:
             note_number = int(note)
+            velocity_number = int(velocity)
         except (TypeError, ValueError, OverflowError):
             return
+        if not 0 <= note_number <= 127:
+            return
+        velocity_number = max(1, min(127, velocity_number))
         with self._lock:
             if self._port is None:
                 return
             count = self._note_counts.get(note_number, 0)
             if count == 0:
-                self._port.send(
-                    self._mido.Message(
-                        "note_on",
-                        note=note_number,
-                        velocity=max(0, min(127, int(velocity))),
-                    )
-                )
+                try:
+                    self._port.send_message([0x90, note_number, velocity_number])
+                except Exception as exc:  # noqa: BLE001 - device can disappear during playback
+                    logger.debug("Could not send MIDI note %s: %s", note_number, exc)
+                    return
             self._note_counts[note_number] = count + 1
 
     def note_off(self, note: int | None) -> None:
@@ -123,6 +136,8 @@ class MidiOutputService:
         try:
             note_number = int(note)
         except (TypeError, ValueError, OverflowError):
+            return
+        if not 0 <= note_number <= 127:
             return
         with self._lock:
             if self._port is None:

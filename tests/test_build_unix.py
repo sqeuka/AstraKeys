@@ -72,7 +72,19 @@ def test_macos_command_uses_app_bundle_without_windows_options(tmp_path):
     assert "--noinclude-data-files=*.dll" in command
     assert not any("macos-app-mode" in option for option in command)
     assert not any("windows-" in option for option in command)
-    assert "--include-package=astrakeys_app" in command
+    assert "--include-package=astrakeys_app" not in command
+    assert "--include-package=astrakeys_core" not in command
+    assert "--include-package=astrakeys_platform" not in command
+    assert "--include-package=astrakeys_ui" not in command
+    assert "--include-package=mido" not in command
+    assert "--include-package=pynput" in command
+    assert "--include-module=mido.backends.rtmidi" not in command
+    assert "--include-package=midiutil" not in command
+    assert "--nofollow-import-to=mido*" in command
+    assert "--nofollow-import-to=midiutil*" in command
+    assert "--noinclude-data-files=*.debug.pak" in command
+    assert "--noinclude-data-files=*qtwebengine_devtools_resources.pak" in command
+    assert "--include-package-data=certifi" not in command
 
 
 def test_linux_command_creates_desktop_entry_without_windows_options(tmp_path):
@@ -85,7 +97,7 @@ def test_linux_command_creates_desktop_entry_without_windows_options(tmp_path):
     assert "--noinclude-dlls=*.dll" in command
     assert "--noinclude-data-files=*.dll" in command
     assert not any("windows-" in option or "macos-" in option for option in command)
-    assert "--include-package=astrakeys_platform" in command
+    assert "--include-package=astrakeys_platform" not in command
 
 
 def test_lite_command_excludes_webengine_and_full_command_keeps_catalog(tmp_path, monkeypatch):
@@ -214,3 +226,16 @@ def test_packaged_smoke_test_runs_gui_and_requires_screenshot_evidence(
     )
     assert len(report["gui_screenshots"]) == 6
     assert captured["env"]["QT_QPA_PLATFORM"] == "offscreen"
+
+def test_native_playback_library_is_bundled_for_unix_targets(tmp_path, monkeypatch):
+    library = tmp_path / "libastrakeys_playback.so"
+    library.write_bytes(b"native playback")
+    monkeypatch.setattr(build_unix, "NATIVE_LIBRARY_DIR", tmp_path)
+
+    command = build_unix._build_command("lite", "1.5.3", "Linux", tmp_path)
+
+    assert (
+        f"--include-data-files={library}=astrakeys_core/native/libastrakeys_playback.so"
+        in command
+    )
+

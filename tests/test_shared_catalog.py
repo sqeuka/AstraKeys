@@ -4,8 +4,8 @@ import json
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
-import requests
 
+from astrakeys_core import http as requests
 from astrakeys_core.shared_catalog import (
     CATALOG_MIRROR_URLS,
     RIGHTS_CONFIRMATION,

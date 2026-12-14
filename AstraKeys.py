@@ -26,7 +26,7 @@ import math
 import platform
 from datetime import datetime
 
-import requests  # Backward-compatible AstraKeys.requests test/plugin hook.
+from astrakeys_core import http as requests  # Backward-compatible AstraKeys.requests test/plugin hook.
 
 from PyQt6 import QtWidgets, QtCore, QtGui
 
@@ -87,6 +87,9 @@ from astrakeys_core.recording_editor import (
 )
 from astrakeys_core.midi import recording_events_to_midi_notes
 from astrakeys_core.composition import composition_to_midi_notes
+from astrakeys_core.native_playback import native_library_available
+from astrakeys_core.native_audio import native_audio_available
+from astrakeys_core.native_midi import native_midi_available
 from astrakeys_core.playback import (
     build_note_delay_schedule,
     build_note_release_schedule,
@@ -170,19 +173,16 @@ from astrakeys_core.update_manager import (
     parse_checksum_file,
     select_release,
 )
+from astrakeys_core.smf import native_smf_available, write_midi_file
 from astrakeys_converter import ConverterDialog
 
-try:
-    from midiutil import MIDIFile
-    HAS_MIDI = True
-except ImportError:
-    HAS_MIDI = False
+HAS_MIDI = True
 
 try:
-    import mido
+    import rtmidi
     HAS_MIDI_OUT = True
-except ImportError:
-    mido = None
+except Exception:  # noqa: BLE001 - external MIDI output is optional
+    rtmidi = None
     HAS_MIDI_OUT = False
 
 
@@ -193,7 +193,7 @@ except ImportError:
 #                            CONSTANTS
 # ═══════════════════════════════════════════════════════════════════
 
-CURRENT_VERSION = "1.5.7"
+CURRENT_VERSION = "1.5.9"
 GITHUB_OWNER = "sqeuka"
 GITHUB_REPO = "AstraKeys"
 BUILD_FLAVOR = _BUILD_FLAVOR if _BUILD_FLAVOR in {"full", "lite"} else "full"
@@ -1613,13 +1613,8 @@ class RobloxPianoBot(QtCore.QObject):
         if not HAS_MIDI or not events:
             return False
         try:
-            midi = MIDIFile(1)
-            track, channel = 0, 0
-            midi.addTempo(track, 0, 60)
-            for note, start_time, duration, velocity in recording_events_to_midi_notes(events):
-                midi.addNote(track, channel, note, start_time, duration, velocity)
-            with open(filename, "wb") as output:
-                midi.writeFile(output)
+            midi_notes = recording_events_to_midi_notes(events)
+            write_midi_file(filename, midi_notes, bpm=60.0)
             return os.path.isfile(filename) and os.path.getsize(filename) > 0
         except Exception as e:
             logger.error("MIDI export error: %s", e)
@@ -2624,14 +2619,7 @@ class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
                     tr("composer.empty")
                 )
                 return False
-            midi_file = MIDIFile(1)
-            midi_file.addTempo(0, 0, int(bpm))
-            for pitch, start_beats, duration_beats, velocity in midi_notes:
-                midi_file.addNote(
-                    0, 0, pitch, start_beats, duration_beats, velocity
-                )
-            with open(filename, "wb") as output:
-                midi_file.writeFile(output)
+            write_midi_file(filename, midi_notes, bpm=float(bpm))
             if not os.path.isfile(filename) or os.path.getsize(filename) <= 0:
                 raise OSError("MIDI export produced an empty file")
         except Exception as exc:
@@ -3184,6 +3172,9 @@ def _run_packaged_self_test(
             HAS_WEBENGINE if BUILD_FLAVOR == "full" else not HAS_WEBENGINE
         ),
         "audio_stack": HAS_AUDIO,
+        "native_audio_core": (
+            not IS_PACKAGED_EXECUTABLE or native_audio_available()
+        ),
         "midi_export": HAS_MIDI,
         "midi_output": HAS_MIDI_OUT,
         "keyboard_input": (
@@ -3196,6 +3187,15 @@ def _run_packaged_self_test(
             and callable(synthesize_audio_block)
         ),
         "midi_converter": callable(convert_notes),
+        # All published desktop packages now include the native playback core.
+        # Source-tree self-tests remain compatible with the Python fallback.
+        "native_playback_core": (
+            not IS_PACKAGED_EXECUTABLE or native_library_available()
+        ),
+        "native_midi_core": (
+            not IS_PACKAGED_EXECUTABLE
+            or (native_midi_available() and native_smf_available())
+        ),
     }
     if sys.platform == "win32":
         checks["windows_api"] = WINDOWS_BACKEND.available

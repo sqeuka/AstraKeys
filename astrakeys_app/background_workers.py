@@ -6,9 +6,9 @@ import os
 import sys
 import threading
 
-import requests
 from PyQt6 import QtCore
 
+from astrakeys_core import http as requests
 from astrakeys_core.playlist_library import load_playlist_sources
 from astrakeys_core.shared_catalog import load_shared_catalog
 from astrakeys_core.update_manager import fetch_release_catalog, parse_checksum_file

@@ -8,6 +8,8 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from typing import TypeVar
 
+from .native_playback import schedule_timed_events as _native_schedule_timed_events
+
 T = TypeVar("T")
 
 
@@ -192,6 +194,49 @@ class ScheduledPlaybackEvent:
     ctrl: bool = False
 
 
+def build_pedal_playback_schedule(
+    events: Iterable[Mapping[str, object]],
+    *,
+    start_index: int = 0,
+) -> list[ScheduledPlaybackEvent]:
+    """Build a pedal-driven event stream without consulting recorded timing.
+
+    Pedal mode follows the source event order and live pedal transitions.
+    Recorded timestamps, BPM, speed and playback limits do not participate.
+    """
+    try:
+        first_index = max(0, int(start_index))
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError("Playback start index must be an integer.") from exc
+
+    source_events = list(events)
+    if first_index >= len(source_events):
+        return []
+
+    scheduled: list[ScheduledPlaybackEvent] = []
+    for event in source_events[first_index:]:
+        if not isinstance(event, Mapping):
+            raise TypeError("Playback events must be mappings.")
+
+        action = str(event.get("action", "")).strip().casefold()
+        if action not in {"press", "release"}:
+            raise ValueError("Playback event action must be 'press' or 'release'.")
+
+        key = event.get("key")
+        if not isinstance(key, str) or not key.strip():
+            raise ValueError("Playback event key must be a non-empty string.")
+
+        scheduled.append(
+            ScheduledPlaybackEvent(
+                deadline_seconds=0.0,
+                key=key,
+                action=action,
+                ctrl=bool(event.get("ctrl", False)),
+            )
+        )
+    return scheduled
+
+
 def build_timed_playback_schedule(
     events: Iterable[Mapping[str, object]],
     *,
@@ -250,10 +295,34 @@ def build_timed_playback_schedule(
         if not isinstance(key, str) or not key.strip():
             raise ValueError("Playback event key must be a non-empty string.")
 
-        if playback_limit and event_time / playback_speed > playback_limit:
-            continue
-
         prepared.append((event_time, order, key, action, bool(event.get("ctrl", False))))
+
+    native_schedule = _native_schedule_timed_events(
+        [
+            (event_time, key, action, ctrl)
+            for event_time, _order, key, action, ctrl in prepared
+        ],
+        speed=playback_speed,
+        limit_seconds=playback_limit,
+    )
+    if native_schedule is not None:
+        return [
+            ScheduledPlaybackEvent(
+                deadline_seconds=deadline,
+                key=key,
+                action=action,
+                ctrl=ctrl,
+            )
+            for deadline, key, action, ctrl in native_schedule
+        ]
+
+    # Keep the original Python implementation as a complete fallback when the
+    # optional Rust library is missing or fails to load.
+    if playback_limit:
+        prepared = [
+            item for item in prepared
+            if item[0] / playback_speed <= playback_limit
+        ]
 
     # Stable sorting protects playback from malformed ordering without changing
     # the original order of simultaneous press/release events.

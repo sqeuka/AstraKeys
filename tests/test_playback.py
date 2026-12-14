@@ -4,6 +4,7 @@ import pytest
 
 from astrakeys_core.playback import (
     build_note_delay_schedule,
+    build_pedal_playback_schedule,
     build_timed_playback_schedule,
     choose_keyboard_mistake_keys,
     no_pedal_timing,
@@ -220,6 +221,22 @@ def test_normalize_bpm_removes_auto_hold_zero_mode(value, expected):
     assert normalize_bpm(value) == expected
 
 
+def test_pedal_schedule_preserves_order_and_ignores_recorded_time_fields():
+    events = [
+        {"time": "not-a-number", "key": "q", "action": "press"},
+        {"time": -900, "key": "q", "action": "release"},
+        {"time": None, "key": "w", "action": "press", "ctrl": True},
+    ]
+
+    scheduled = build_pedal_playback_schedule(events, start_index=1)
+
+    assert [(event.key, event.action, event.ctrl) for event in scheduled] == [
+        ("q", "release", False),
+        ("w", "press", True),
+    ]
+    assert all(event.deadline_seconds == 0.0 for event in scheduled)
+
+
 def test_tempo_controls_are_visible_only_without_pedal():
     assert should_show_bpm_controls(False) is True
     assert should_show_bpm_controls(True) is False
@@ -364,3 +381,46 @@ def test_shared_timeline_returns_empty_for_out_of_range_start_or_empty_events():
 def test_shared_timeline_rejects_invalid_events_and_clock_settings(events, kwargs):
     with pytest.raises(ValueError):
         build_timed_playback_schedule(events, **kwargs)
+
+def test_timed_schedule_uses_the_native_result_without_changing_event_metadata(
+    monkeypatch,
+):
+    from astrakeys_core import playback
+
+    captured = {}
+
+    def fake_native(events, *, speed, limit_seconds):
+        captured["events"] = list(events)
+        captured["speed"] = speed
+        captured["limit_seconds"] = limit_seconds
+        return [
+            (0.0, "w", "press", True),
+            (0.25, "q", "release", False),
+        ]
+
+    monkeypatch.setattr(playback, "_native_schedule_timed_events", fake_native)
+    scheduled = playback.build_timed_playback_schedule(
+        [
+            {"time": 5.0, "key": "q", "action": "release"},
+            {"time": 5.5, "key": "w", "action": "press", "ctrl": True},
+        ],
+        speed=2.0,
+        limit_seconds=3.0,
+    )
+
+    assert captured == {
+        "events": [
+            (5.0, "q", "release", False),
+            (5.5, "w", "press", True),
+        ],
+        "speed": 2.0,
+        "limit_seconds": 3.0,
+    }
+    assert [
+        (event.deadline_seconds, event.key, event.action, event.ctrl)
+        for event in scheduled
+    ] == [
+        (0.0, "w", "press", True),
+        (0.25, "q", "release", False),
+    ]
+

@@ -53,9 +53,39 @@ def test_nuitka_command_includes_the_application_services_package(tmp_path):
         exe_file,
     )
 
-    assert "--include-package=astrakeys_app" in command
+    assert "--include-package=astrakeys_app" not in command
+    assert "--include-package=astrakeys_core" not in command
+    assert "--include-package=astrakeys_platform" not in command
+    assert "--include-package=astrakeys_ui" not in command
+    assert "--include-package=pynput" not in command
+    assert "--include-package=mido" not in command
+    assert "--include-module=pynput.keyboard._win32" in command
+    assert "--include-module=pynput.mouse._win32" in command
+    assert "--include-module=mido.backends.rtmidi" not in command
+    assert "--include-package=midiutil" not in command
+    assert "--nofollow-import-to=mido*" in command
+    assert "--nofollow-import-to=midiutil*" in command
+    assert "--noinclude-data-files=*.debug.pak" in command
+    assert "--noinclude-data-files=*qtwebengine_devtools_resources.pak" in command
     assert "--noinclude-qt-translations" in command
+    assert "--include-package-data=certifi" not in command
 
+
+
+def test_full_build_keeps_webengine_but_excludes_devtools_resources(tmp_path):
+    command = build_windows._build_command(
+        "full",
+        "1.5.7",
+        build_windows.EXPECTED_NUITKA,
+        tmp_path,
+        tmp_path / "AstraKeys-full.exe",
+    )
+
+    assert "--noinclude-data-files=*qtwebengine_devtools_resources.pak" in command
+    assert not any(
+        option.startswith("--nofollow-import-to=PyQt6.QtWebEngine")
+        for option in command
+    )
 
 
 def test_packaged_smoke_test_runs_quick_capability_check(tmp_path, monkeypatch):
@@ -84,3 +114,22 @@ def test_packaged_smoke_test_runs_quick_capability_check(tmp_path, monkeypatch):
     assert "--self-test-gui" not in captured["command"]
     assert "--self-test-screenshot-dir" not in captured["command"]
     assert captured["timeout"] == 120
+
+def test_native_playback_library_is_bundled_when_staged(tmp_path, monkeypatch):
+    library = tmp_path / "astrakeys_playback.dll"
+    library.write_bytes(b"native playback")
+    monkeypatch.setattr(build_windows, "NATIVE_LIBRARY_DIR", tmp_path)
+
+    command = build_windows._build_command(
+        "lite",
+        "1.5.3",
+        build_windows.EXPECTED_NUITKA,
+        tmp_path,
+        tmp_path / "AstraKeys-lite.exe",
+    )
+
+    assert (
+        f"--include-data-files={library}=astrakeys_core/native/astrakeys_playback.dll"
+        in command
+    )
+

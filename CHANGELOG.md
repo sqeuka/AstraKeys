@@ -4,6 +4,20 @@
 
 
 
+
+
+## 1.5.9
+
+
+- Move Standard MIDI File import and export into the native Rust core, retaining multi-track tempo maps, SMPTE timing, running status, sustain pedal and controller handling; source runs retain a standard-library fallback.
+- Switch MIDI device output to python-rtmidi directly and remove Mido and MIDIUtil from runtime dependencies.
+- Replace requests with a standard-library HTTP client and remove the unused requests/urllib3 dependency stack and bundled certifi data.
+- Exclude unused Qt WebEngine DevTools resources from packages while preserving the browser resources required by Full.
+- Reduce package sizes versus v1.5.8 by approximately 1.3 MiB per Windows edition, 1.6 MiB per Linux edition, 12.8 MiB for macOS Full and 1.7 MiB for macOS Lite.
+
+## 1.5.8
+
+- Include the native Android companion as one APK alongside the Windows Full and Lite builds in this release.
 ## 1.5.7
 
 - Include the native Android companion as one APK alongside the Windows Full and Lite builds in this release.
