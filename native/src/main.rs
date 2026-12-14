@@ -1,4 +1,4 @@
-use slint::{ComponentHandle, Model, SharedString, VecModel};
+use slint::{ComponentHandle, SharedString, VecModel};
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -125,6 +125,7 @@ fn refresh_playlist_ui(
     let model = Rc::new(VecModel::from(song_items(&state.songs)));
     ui.set_songs(model.into());
     ui.set_song_count(format!("{} SONGS", state.songs.len()).into());
+    ui.set_has_songs(!state.songs.is_empty());
 
     match selected.and_then(|index| state.songs.get(index).map(|song| (index, song))) {
         Some((index, song)) => {
@@ -139,6 +140,7 @@ fn refresh_playlist_ui(
         }
     }
 
+    ui.set_content_count(format!("{} chars", ui.get_edit_content().chars().count()).into());
     ui.set_save_enabled(state.writes_enabled);
     ui.set_status(status.into());
 }

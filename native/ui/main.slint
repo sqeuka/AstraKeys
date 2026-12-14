@@ -133,6 +133,8 @@ export component MainWindow inherits Window {
     in-out property <string> status: "Loading local playlist…";
     in property <[SongItem]> songs: [];
     in property <string> song-count: "0 SONGS";
+    in property <string> content-count: "0 chars";
+    in property <bool> has-songs: false;
     in-out property <int> selected-song: -1;
     in-out property <string> edit-title: "";
     in-out property <string> edit-content: "";
@@ -383,7 +385,7 @@ export component MainWindow inherits Window {
                                     }
                                     Rectangle { horizontal-stretch: 1; }
                                     Text {
-                                        text: root.edit-content.length + " chars";
+                                        text: root.content-count;
                                         color: #718094;
                                         font-size: 9px;
                                     }
@@ -456,7 +458,7 @@ export component MainWindow inherits Window {
                                     }
                                 }
 
-                                if root.songs.length == 0: Text {
+                                if !root.has-songs: Text {
                                     text: "No songs yet. Add one or copy your desktop playlist into this preview.";
                                     color: #8090a1;
                                     font-size: 11px;

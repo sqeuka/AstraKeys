@@ -149,7 +149,7 @@ pub fn save_playlist(path: &Path, songs: &[SongRecord]) -> Result<(), String> {
 
     let payload: Vec<Value> = songs
         .iter()
-        .map(|song| json!({"name": song.name, "content": song.content}))
+        .map(|song| json!({"name": &song.name, "content": &song.content}))
         .collect();
     let mut bytes = serde_json::to_vec_pretty(&payload)
         .map_err(|error| format!("Could not serialize playlist: {error}"))?;
