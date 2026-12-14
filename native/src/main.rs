@@ -1073,8 +1073,9 @@ mod tests {
             .expect("first MIDI export should succeed");
         let second = export_song_file(&song, 120, &preview_path)
             .expect("second MIDI export should succeed");
+        let export_dir = directory.join("exports");
 
-        assert_eq!(first.parent(), Some(directory.join("exports").as_path()));
+        assert_eq!(first.parent(), Some(export_dir.as_path()));
         assert_ne!(first, second);
         let bytes = std::fs::read(&first).expect("first export should be readable");
         assert!(bytes.starts_with(b"MThd"));
