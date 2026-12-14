@@ -603,9 +603,7 @@ impl TrainerSession {
         let actual = timestamp - held.pressed_at;
         let error_ms = (actual - expected) * 1000.0;
         let relative_error = (actual - expected).abs() / expected;
-        let score = (100.0
-            * (1.0 - relative_error / HOLD_DURATION_TOLERANCE_RATIO))
-            .clamp(0.0, 100.0);
+        let score = (100.0 * (1.0 - relative_error)).clamp(0.0, 100.0);
         self.duration_errors_ms.push(error_ms);
         self.duration_scores.push(round_ties_even(score));
         self.last_duration_error_ms = Some(error_ms);
@@ -773,7 +771,7 @@ mod tests {
         );
         assert_eq!(session.release('q', 1.105), HoldDurationResult::WithinTolerance);
         assert_eq!(session.duration_scored(), 1);
-        assert_eq!(session.duration_accuracy(), Some(92));
+        assert_eq!(session.duration_accuracy(), Some(88));
     }
 
     #[test]
@@ -782,13 +780,13 @@ mod tests {
         let mut short = TrainerSession::new(extract_practice_notes(&short_song, 0, None), 160.0);
         short.press('q', 1.0, TrainerInputModifiers::InferFromKey);
         assert_eq!(short.release('q', 1.095), HoldDurationResult::TooShort);
-        assert_eq!(short.duration_accuracy(), Some(0));
+        assert_eq!(short.duration_accuracy(), Some(79));
 
         let long_song = format!("{TIMED_MARKER}q {{0ms press}} q {{120ms release}}");
         let mut long = TrainerSession::new(extract_practice_notes(&long_song, 0, None), 160.0);
         long.press('q', 1.0, TrainerInputModifiers::InferFromKey);
         assert_eq!(long.release('q', 1.145), HoldDurationResult::TooLong);
-        assert_eq!(long.duration_accuracy(), Some(0));
+        assert_eq!(long.duration_accuracy(), Some(79));
     }
 
     #[test]
