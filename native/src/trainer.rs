@@ -251,6 +251,7 @@ pub fn extract_practice_notes(
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PracticeResult {
+    Ready,
     Ignored,
     Duplicate,
     Wrong,
@@ -299,7 +300,7 @@ impl TrainerSession {
             timing_errors_ms: Vec::new(),
             timing_scores: Vec::new(),
             last_timing_error_ms: None,
-            last_result: PracticeResult::Ignored,
+            last_result: PracticeResult::Ready,
         };
         session.restart();
         session
@@ -317,7 +318,7 @@ impl TrainerSession {
         self.timing_errors_ms.clear();
         self.timing_scores.clear();
         self.last_timing_error_ms = None;
-        self.last_result = PracticeResult::Ignored;
+        self.last_result = PracticeResult::Ready;
     }
 
     pub fn current(&self) -> Option<&PracticeNote> {
@@ -427,8 +428,9 @@ impl TrainerSession {
         };
 
         if self.pending.contains(&key) {
-            self.last_result = PracticeResult::Duplicate;
-            return self.last_result;
+            // Match the Python trainer: duplicate key-downs return a result,
+            // but do not replace the last meaningful session feedback.
+            return PracticeResult::Duplicate;
         }
         if !group.keys.contains(&key) || actual_modifiers != group.modifiers {
             self.wrong += 1;
@@ -623,6 +625,46 @@ mod tests {
             session.press('e', 2.2, TrainerInputModifiers::InferFromKey),
             PracticeResult::Completed
         );
+    }
+
+    #[test]
+    fn one_timed_note_establishes_a_baseline_without_scoring_rhythm() {
+        let song = format!(
+            "{TIMED_MARKER}q {{250ms press}} q {{400ms release}}"
+        );
+        let mut session =
+            TrainerSession::new(extract_practice_notes(&song, 0, None), 160.0);
+
+        assert_eq!(
+            session.press('q', 12.5, TrainerInputModifiers::InferFromKey),
+            PracticeResult::Completed
+        );
+        assert!(session.timing_errors_ms().is_empty());
+        assert_eq!(session.timing_scored(), 0);
+        assert_eq!(session.timing_accuracy(), None);
+        assert_eq!(session.last_timing_error_ms(), None);
+    }
+
+    #[test]
+    fn ready_and_duplicate_results_preserve_python_trainer_state_semantics() {
+        let mut session =
+            TrainerSession::new(extract_practice_notes("[we]", 0, None), 160.0);
+
+        assert_eq!(session.last_result(), PracticeResult::Ready);
+        assert_eq!(
+            session.press('w', 1.0, TrainerInputModifiers::InferFromKey),
+            PracticeResult::Partial
+        );
+        assert_eq!(session.last_result(), PracticeResult::Partial);
+        assert_eq!(
+            session.press('w', 1.1, TrainerInputModifiers::InferFromKey),
+            PracticeResult::Duplicate
+        );
+        // Python returns "duplicate" without mutating last_result.
+        assert_eq!(session.last_result(), PracticeResult::Partial);
+
+        session.restart();
+        assert_eq!(session.last_result(), PracticeResult::Ready);
     }
 
     #[test]
