@@ -5,6 +5,11 @@ use std::rc::Rc;
 use astrakeys_native_spike::playlist::{
     default_playlist_paths, load_or_import_preview_playlist, save_playlist, SongRecord,
 };
+use astrakeys_native_spike::trainer::{
+    extract_practice_notes, ModifierMask, PracticeResult, TrainerInputModifiers, TrainerSession,
+};
+use astrakeys_native_spike::notation::is_valid_key;
+use std::time::Instant;
 
 slint::include_modules!();
 
@@ -163,6 +168,111 @@ fn refresh_playlist_ui(
     ui.set_status(status.into());
 }
 
+fn trainer_feedback(session: &TrainerSession) -> &'static str {
+    match session.last_result() {
+        PracticeResult::Ready => "Ready — click the input area and play the notes.",
+        PracticeResult::Ignored => "Waiting for input.",
+        PracticeResult::Duplicate => "This key is already held for the current note.",
+        PracticeResult::Wrong => "Wrong key or modifier. Try the current note again.",
+        PracticeResult::Partial => "Part of the chord is correct. Continue the chord.",
+        PracticeResult::Correct => "Correct. Continue to the next note.",
+        PracticeResult::Completed => "Practice complete. Restart to try again.",
+    }
+}
+
+fn trainer_hint(session: &TrainerSession) -> String {
+    let group = session.current_group();
+    if group.keys.is_empty() {
+        return "All notes completed.".to_owned();
+    }
+
+    let mut modifiers = Vec::new();
+    if group.modifiers.contains(ModifierMask::CTRL) {
+        modifiers.push("Ctrl");
+    }
+    if group.modifiers.contains(ModifierMask::SHIFT) {
+        modifiers.push("Shift");
+    }
+    if group.modifiers.contains(ModifierMask::ALT) {
+        modifiers.push("Alt");
+    }
+    let keys: String = group.keys.iter().collect();
+    if modifiers.is_empty() {
+        format!("Play: {keys}")
+    } else {
+        format!("Hold {} and play: {keys}", modifiers.join(" + "))
+    }
+}
+
+fn refresh_trainer_ui(
+    ui: &MainWindow,
+    session: Option<&TrainerSession>,
+    song_name: &str,
+    feedback_override: Option<&str>,
+) {
+    ui.set_trainer_song(song_name.into());
+    let Some(session) = session else {
+        ui.set_trainer_current_note("—".into());
+        ui.set_trainer_next_notes("Choose a song in the Editor first.".into());
+        ui.set_trainer_progress("0%".into());
+        ui.set_trainer_accuracy("—".into());
+        ui.set_trainer_rhythm("—".into());
+        ui.set_trainer_correct("0".into());
+        ui.set_trainer_wrong("0".into());
+        ui.set_trainer_hint("No song selected.".into());
+        ui.set_trainer_feedback(
+            feedback_override.unwrap_or("Choose a song with notes to begin.").into(),
+        );
+        return;
+    };
+
+    let current = session
+        .current()
+        .map(|note| note.label())
+        .unwrap_or_else(|| "✓".to_owned());
+    let upcoming = session
+        .upcoming()
+        .iter()
+        .skip(1)
+        .take(5)
+        .map(|note| note.label())
+        .collect::<Vec<_>>()
+        .join("   ·   ");
+
+    ui.set_trainer_current_note(current.into());
+    ui.set_trainer_next_notes(
+        if upcoming.is_empty() {
+            "End of sequence".to_owned()
+        } else {
+            upcoming
+        }
+        .into(),
+    );
+    ui.set_trainer_progress(format!("{}%", session.progress()).into());
+    ui.set_trainer_accuracy(
+        session
+            .accuracy()
+            .map(|value| format!("{value}%"))
+            .unwrap_or_else(|| "—".to_owned())
+            .into(),
+    );
+    ui.set_trainer_rhythm(
+        session
+            .timing_accuracy()
+            .map(|value| format!("{value}%"))
+            .unwrap_or_else(|| "—".to_owned())
+            .into(),
+    );
+    ui.set_trainer_correct(session.correct().to_string().into());
+    ui.set_trainer_wrong(session.wrong().to_string().into());
+    ui.set_trainer_hint(trainer_hint(session).into());
+    ui.set_trainer_feedback(
+        feedback_override
+            .unwrap_or_else(|| trainer_feedback(session))
+            .into(),
+    );
+}
+
 fn main() -> Result<(), slint::PlatformError> {
     let (production_path, preview_path) = default_playlist_paths();
     let (songs, writes_enabled, initial_status) =
@@ -187,6 +297,8 @@ fn main() -> Result<(), slint::PlatformError> {
         preview_path,
         writes_enabled,
     }));
+    let trainer_state = Rc::new(RefCell::new(None::<TrainerSession>));
+    let trainer_started_at = Rc::new(RefCell::new(Instant::now()));
     let ui = MainWindow::new()?;
 
     {
@@ -196,16 +308,53 @@ fn main() -> Result<(), slint::PlatformError> {
     }
 
     let weak = ui.as_weak();
+    let section_state = state.clone();
+    let section_trainer = trainer_state.clone();
+    let section_epoch = trainer_started_at.clone();
     ui.on_section_selected(move |section| {
         if let Some(ui) = weak.upgrade() {
-            let message = match section.as_str() {
-                "player" => "Player workspace selected. Keyboard playback is not connected in this preview.",
-                "trainer" => "Trainer workspace selected. Native scoring is in the core; live keyboard input is not connected yet.",
-                "editor" => "Editor workspace selected. Songs can be edited in the native playlist panel.",
-                "converter" => "Converter workspace selected. MIDI device and conversion workflows remain in the production app.",
-                _ => "Workspace selected.",
-            };
-            ui.set_status(message.into());
+            if section == "trainer" {
+                let selected = usize::try_from(ui.get_selected_song()).ok();
+                let song = selected.and_then(|index| {
+                    section_state.borrow().songs.get(index).cloned()
+                });
+                match song {
+                    Some(song) => {
+                        let notes = extract_practice_notes(&song.content, 0, None);
+                        let session = TrainerSession::new(notes, 160.0);
+                        *section_trainer.borrow_mut() = Some(session);
+                        *section_epoch.borrow_mut() = Instant::now();
+                        let trainer = section_trainer.borrow();
+                        refresh_trainer_ui(
+                            &ui,
+                            trainer.as_ref(),
+                            &song.name,
+                            None,
+                        );
+                        let count = trainer.as_ref().map(|value| value.upcoming().len()).unwrap_or(0);
+                        ui.set_status(
+                            if count == 0 {
+                                "The selected song contains no playable notes.".into()
+                            } else {
+                                format!("Trainer loaded: {} notes. Click the practice area to focus it.", count).into()
+                            },
+                        );
+                    }
+                    None => {
+                        *section_trainer.borrow_mut() = None;
+                        refresh_trainer_ui(&ui, None, "No song selected", None);
+                        ui.set_status("Open the Editor and select a song before starting the Trainer.".into());
+                    }
+                }
+            } else {
+                let message = match section.as_str() {
+                    "player" => "Player workspace selected. Live keyboard output is not connected in this preview.",
+                    "editor" => "Editor workspace selected. Songs can be edited in the native playlist panel.",
+                    "converter" => "Converter workspace selected. MIDI device and conversion workflows remain in the production app.",
+                    _ => "Workspace selected.",
+                };
+                ui.set_status(message.into());
+            }
         }
     });
 
@@ -349,6 +498,88 @@ fn main() -> Result<(), slint::PlatformError> {
                 "The selected song is stored locally. Live keyboard playback is not connected in this preview."
             };
             ui.set_status(message.into());
+        }
+    });
+
+    let weak = ui.as_weak();
+    let restart_state = state.clone();
+    let restart_trainer = trainer_state.clone();
+    let restart_epoch = trainer_started_at.clone();
+    ui.on_trainer_restart_requested(move || {
+        if let Some(ui) = weak.upgrade() {
+            let selected = usize::try_from(ui.get_selected_song()).ok();
+            let song = selected.and_then(|index| restart_state.borrow().songs.get(index).cloned());
+            match song {
+                Some(song) => {
+                    let notes = extract_practice_notes(&song.content, 0, None);
+                    *restart_trainer.borrow_mut() = Some(TrainerSession::new(notes, 160.0));
+                    *restart_epoch.borrow_mut() = Instant::now();
+                    let trainer = restart_trainer.borrow();
+                    refresh_trainer_ui(&ui, trainer.as_ref(), &song.name, None);
+                    ui.set_status("Trainer restarted from the selected song.".into());
+                }
+                None => {
+                    *restart_trainer.borrow_mut() = None;
+                    refresh_trainer_ui(&ui, None, "No song selected", None);
+                    ui.set_status("Select a song in the Editor first.".into());
+                }
+            }
+        }
+    });
+
+    let weak = ui.as_weak();
+    let key_trainer = trainer_state.clone();
+    let key_epoch = trainer_started_at.clone();
+    let key_state = state.clone();
+    ui.on_trainer_key_pressed(move |key, control, shift, alt, repeat| {
+        if repeat || key.chars().count() != 1 {
+            return;
+        }
+        let Some(character) = key.chars().next() else {
+            return;
+        };
+        if !is_valid_key(character) {
+            return;
+        }
+
+        let mut modifiers = ModifierMask::default();
+        if control {
+            modifiers = modifiers.with(ModifierMask::CTRL);
+        }
+        if shift {
+            modifiers = modifiers.with(ModifierMask::SHIFT);
+        }
+        if alt {
+            modifiers = modifiers.with(ModifierMask::ALT);
+        }
+        let timestamp = key_epoch.borrow().elapsed().as_secs_f64();
+        let result = {
+            let mut trainer = key_trainer.borrow_mut();
+            let Some(session) = trainer.as_mut() else {
+                return;
+            };
+            session.press(
+                character,
+                timestamp,
+                TrainerInputModifiers::Explicit(modifiers),
+            )
+        };
+
+        if let Some(ui) = weak.upgrade() {
+            let song_name = usize::try_from(ui.get_selected_song())
+                .ok()
+                .and_then(|index| key_state.borrow().songs.get(index).map(|song| song.name.clone()))
+                .unwrap_or_else(|| "Selected song".to_owned());
+            let trainer = key_trainer.borrow();
+            if result == PracticeResult::Ignored {
+                return;
+            }
+            let feedback = if result == PracticeResult::Duplicate {
+                Some("Already counted — release the key before pressing it again.")
+            } else {
+                None
+            };
+            refresh_trainer_ui(&ui, trainer.as_ref(), &song_name, feedback);
         }
     });
 
