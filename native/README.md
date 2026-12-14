@@ -40,8 +40,9 @@ Official references:
   separate too-short/too-long feedback.
 - Clears incomplete chord and held-key state when the practice area loses focus.
 - Starts no-pedal playback for ordinary notes/chords and timed notation, with a
-  three-second focus-switch countdown and a Stop control; active keys are
-  released on completion, cancellation, input failure, and output teardown.
+  three-second focus-switch countdown, adjustable 40–300 BPM tempo (5 BPM
+  steps), and a Stop control; active keys are released on completion,
+  cancellation, input failure, and output teardown.
 
 ## Still not implemented
 

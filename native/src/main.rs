@@ -1,5 +1,5 @@
 use slint::{ComponentHandle, SharedString, VecModel};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -37,6 +37,10 @@ fn post_playback_finished(weak: slint::Weak<MainWindow>, message: String) {
             ui.set_status(message.into());
         }
     });
+}
+
+fn adjust_playback_bpm(current: i32, delta: i32) -> i32 {
+    current.saturating_add(delta).clamp(40, 300)
 }
 
 struct AppState {
@@ -336,7 +340,9 @@ fn main() -> Result<(), slint::PlatformError> {
     let trainer_state = Rc::new(RefCell::new(None::<TrainerSession>));
     let trainer_started_at = Rc::new(RefCell::new(Instant::now()));
     let playback_cancel = Arc::new(AtomicBool::new(false));
+    let playback_bpm = Rc::new(Cell::new(120));
     let ui = MainWindow::new()?;
+    ui.set_playback_bpm_label("120 BPM".into());
 
     {
         let state = state.borrow();
@@ -543,7 +549,23 @@ fn main() -> Result<(), slint::PlatformError> {
     let playback_worker = Rc::new(RefCell::new(None::<JoinHandle<()>>));
 
     let weak = ui.as_weak();
+    let tempo_state = playback_bpm.clone();
+    ui.on_playback_bpm_adjust(move |delta| {
+        if let Some(ui) = weak.upgrade() {
+            if ui.get_playback_active() {
+                ui.set_status("Stop playback before changing tempo.".into());
+                return;
+            }
+            let bpm = adjust_playback_bpm(tempo_state.get(), delta);
+            tempo_state.set(bpm);
+            ui.set_playback_bpm_label(format!("{bpm} BPM").into());
+            ui.set_status(format!("No-pedal playback tempo set to {bpm} BPM.").into());
+        }
+    });
+
+    let weak = ui.as_weak();
     let play_state = state.clone();
+    let play_bpm = playback_bpm.clone();
     let play_cancel = playback_cancel.clone();
     let play_worker = playback_worker.clone();
     ui.on_play_requested(move || {
@@ -573,7 +595,8 @@ fn main() -> Result<(), slint::PlatformError> {
             }
         };
 
-        let schedule = match build_song_playback_schedule(&song.content, 120, 1.0) {
+        let bpm = play_bpm.get();
+        let schedule = match build_song_playback_schedule(&song.content, bpm, 1.0) {
             Ok(schedule) if !schedule.is_empty() => schedule,
             Ok(_) => {
                 ui.set_status("The selected song contains no playable notes.".into());
@@ -604,7 +627,10 @@ fn main() -> Result<(), slint::PlatformError> {
 
         play_cancel.store(false, Ordering::Release);
         ui.set_playback_active(true);
-        ui.set_status("Preparing keyboard output. Playback starts after a 3-second countdown.".into());
+        ui.set_status(
+            format!("Preparing keyboard output at {bpm} BPM. Playback starts after a 3-second countdown.")
+                .into(),
+        );
 
         let worker_weak = ui.as_weak();
         let cancel = play_cancel.clone();
@@ -659,7 +685,7 @@ fn main() -> Result<(), slint::PlatformError> {
 
                 post_playback_progress(
                     worker_weak.clone(),
-                    "Playing the selected song in no-pedal mode…".to_owned(),
+                    format!("Playing the selected song in no-pedal mode at {bpm} BPM…"),
                 );
                 let result = run_timed_schedule(&schedule, &mut output, || {
                     cancel.load(Ordering::Acquire)
@@ -876,6 +902,16 @@ fn main() -> Result<(), slint::PlatformError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn player_bpm_controls_step_by_five_and_clamp_to_supported_range() {
+        assert_eq!(adjust_playback_bpm(120, -5), 115);
+        assert_eq!(adjust_playback_bpm(120, 5), 125);
+        assert_eq!(adjust_playback_bpm(40, -5), 40);
+        assert_eq!(adjust_playback_bpm(300, 5), 300);
+        assert_eq!(adjust_playback_bpm(42, -5), 40);
+        assert_eq!(adjust_playback_bpm(298, 5), 300);
+    }
 
     #[test]
     fn saving_timed_notation_normalizes_it_for_trainer_duration_extraction() {

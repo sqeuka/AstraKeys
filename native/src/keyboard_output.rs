@@ -250,17 +250,25 @@ impl<E: KeyEmitter> KeyboardOutput<E> {
         let mut first_error = None;
 
         for key in keys {
-            if let Some(held) = self.held.remove(&key) {
-                if let Err(error) = self.emitter.emit(
-                    OutputKey::Character(key),
-                    KeyDirection::Release,
-                ) {
-                    first_error.get_or_insert(KeyboardOutputError(error));
-                }
+            let Some(held) = self.held.get(&key).cloned() else {
+                continue;
+            };
 
-                for modifier in held.modifiers.into_iter().rev() {
-                    let state = &mut self.modifiers[modifier.index()];
-                    state.users = state.users.saturating_sub(1);
+            match self.emitter.emit(
+                OutputKey::Character(key),
+                KeyDirection::Release,
+            ) {
+                Ok(()) => {
+                    self.held.remove(&key);
+                    for modifier in held.modifiers.into_iter().rev() {
+                        let state = &mut self.modifiers[modifier.index()];
+                        state.users = state.users.saturating_sub(1);
+                    }
+                }
+                Err(error) => {
+                    // Keep the key in the held map. Drop (or a caller retry)
+                    // can issue another key-up instead of forgetting it.
+                    first_error.get_or_insert(KeyboardOutputError(error));
                 }
             }
         }
@@ -490,7 +498,7 @@ mod tests {
         output.press_chord("Q", false).unwrap();
 
         assert!(output.release_all().is_err());
-        assert_eq!(output.held_key_count(), 0);
+        assert_eq!(output.held_key_count(), 1);
         assert!(output.emitter().events.ends_with(&[
             (OutputKey::Shift, KeyDirection::Release),
         ]));
@@ -516,6 +524,49 @@ mod tests {
         output.press_chord("q", false).unwrap();
         drop(output);
 
+        assert_eq!(
+            *events.lock().unwrap(),
+            vec![
+                (OutputKey::Character('q'), KeyDirection::Press),
+                (OutputKey::Character('q'), KeyDirection::Release),
+            ]
+        );
+    }
+
+    #[test]
+    fn failed_key_up_is_retried_when_keyboard_output_is_dropped() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::{Arc, Mutex};
+
+        #[derive(Clone, Default)]
+        struct RetryEmitter {
+            attempts: Arc<AtomicUsize>,
+            events: Arc<Mutex<Vec<(OutputKey, KeyDirection)>>>,
+        }
+
+        impl KeyEmitter for RetryEmitter {
+            fn emit(&mut self, key: OutputKey, direction: KeyDirection) -> Result<(), String> {
+                let attempt = self.attempts.fetch_add(1, Ordering::SeqCst) + 1;
+                if attempt == 2 && direction == KeyDirection::Release {
+                    return Err("temporary key-up failure".to_owned());
+                }
+                self.events.lock().unwrap().push((key, direction));
+                Ok(())
+            }
+        }
+
+        let emitter = RetryEmitter::default();
+        let attempts = emitter.attempts.clone();
+        let events = emitter.events.clone();
+        let mut output = KeyboardOutput::new(emitter);
+        output.press_chord("q", false).unwrap();
+
+        assert!(output.release_all().is_err());
+        assert_eq!(output.held_key_count(), 1);
+
+        drop(output);
+
+        assert_eq!(attempts.load(Ordering::SeqCst), 3);
         assert_eq!(
             *events.lock().unwrap(),
             vec![

@@ -22,7 +22,8 @@ the current production application.
 - Input-state cleanup when the practice area loses focus; this is not a global
   keyboard hook and only receives key events while its practice area has focus.
 - Native no-pedal playback for ordinary notes/chords and timed notation, sent
-  through Enigo after a three-second countdown; Stop cancels and releases keys.
+  through Enigo after a three-second countdown; tempo is adjustable from
+  40–300 BPM in 5 BPM steps, and Stop cancels and releases keys.
 
 ## Isolation and limitations
 
