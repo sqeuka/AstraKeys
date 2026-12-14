@@ -321,6 +321,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 match song {
                     Some(song) => {
                         let notes = extract_practice_notes(&song.content, 0, None);
+                        let note_count = notes.len();
                         let session = TrainerSession::new(notes, 160.0);
                         *section_trainer.borrow_mut() = Some(session);
                         *section_epoch.borrow_mut() = Instant::now();
@@ -331,12 +332,11 @@ fn main() -> Result<(), slint::PlatformError> {
                             &song.name,
                             None,
                         );
-                        let count = trainer.as_ref().map(|value| value.upcoming().len()).unwrap_or(0);
                         ui.set_status(
-                            if count == 0 {
+                            if note_count == 0 {
                                 "The selected song contains no playable notes.".into()
                             } else {
-                                format!("Trainer loaded: {} notes. Click the practice area to focus it.", count).into()
+                                format!("Trainer loaded: {} notes. Click the practice area to focus it.", note_count).into()
                             },
                         );
                     }
