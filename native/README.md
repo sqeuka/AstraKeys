@@ -39,15 +39,26 @@ Official references:
 - Measures key hold duration for timed notes, with a ±15% target tolerance and
   separate too-short/too-long feedback.
 - Clears incomplete chord and held-key state when the practice area loses focus.
+- Starts no-pedal playback for ordinary notes/chords and timed notation, with a
+  three-second focus-switch countdown and a Stop control; active keys are
+  released on completion, cancellation, input failure, and output teardown.
 
 ## Still not implemented
 
 This is not a production replacement. The Trainer reads keys only while its
-practice area is focused inside the app; global/background keyboard capture is
-not connected. MIDI device I/O, audio output, and actual playback are also not
-implemented in the prototype. The current Trainer scores correct keys/modifiers,
-relative onset timing, and hold duration for timed notation. The
-production Python/PyQt app remains the only complete application.
+practice area is focused inside the app; global/background keyboard capture,
+global hotkeys, pedal-bound playback, MIDI device I/O, audio output, MIDI
+conversion, transpose handling, and release/update workflows are still missing.
+The Player currently supports experimental no-pedal playback only.
+
+Keyboard output currently uses Enigo's default Linux X11 backend; Linux Wayland
+input is not enabled. macOS may require Accessibility permission. Windows
+User Interface Privilege Isolation (UIPI) can block input into a higher-integrity
+target application when AstraKeys is not running at the same privilege level.
+See the Enigo platform and permissions notes:
+https://docs.rs/crate/enigo/0.6.1
+
+The production Python/PyQt app remains the only complete application.
 
 ## Build and test
 

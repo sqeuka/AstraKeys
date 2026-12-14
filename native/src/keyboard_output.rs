@@ -497,6 +497,35 @@ mod tests {
     }
 
     #[test]
+    fn dropping_keyboard_output_releases_still_held_keys() {
+        use std::sync::{Arc, Mutex};
+
+        #[derive(Clone, Default)]
+        struct SharedEmitter(Arc<Mutex<Vec<(OutputKey, KeyDirection)>>>);
+
+        impl KeyEmitter for SharedEmitter {
+            fn emit(&mut self, key: OutputKey, direction: KeyDirection) -> Result<(), String> {
+                self.0.lock().unwrap().push((key, direction));
+                Ok(())
+            }
+        }
+
+        let emitter = SharedEmitter::default();
+        let events = emitter.0.clone();
+        let mut output = KeyboardOutput::new(emitter);
+        output.press_chord("q", false).unwrap();
+        drop(output);
+
+        assert_eq!(
+            *events.lock().unwrap(),
+            vec![
+                (OutputKey::Character('q'), KeyDirection::Press),
+                (OutputKey::Character('q'), KeyDirection::Release),
+            ]
+        );
+    }
+
+    #[test]
     fn release_all_clears_a_chord_and_all_modifiers() {
         let mut output = KeyboardOutput::new(FakeEmitter::default());
         output.press_chord("qwe", true).unwrap();

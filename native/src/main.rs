@@ -335,6 +335,7 @@ fn main() -> Result<(), slint::PlatformError> {
     }));
     let trainer_state = Rc::new(RefCell::new(None::<TrainerSession>));
     let trainer_started_at = Rc::new(RefCell::new(Instant::now()));
+    let playback_cancel = Arc::new(AtomicBool::new(false));
     let ui = MainWindow::new()?;
 
     {
@@ -347,8 +348,12 @@ fn main() -> Result<(), slint::PlatformError> {
     let section_state = state.clone();
     let section_trainer = trainer_state.clone();
     let section_epoch = trainer_started_at.clone();
+    let section_playback_cancel = playback_cancel.clone();
     ui.on_section_selected(move |section| {
         if let Some(ui) = weak.upgrade() {
+            if section.as_str() != "player" && ui.get_playback_active() {
+                section_playback_cancel.store(true, Ordering::Release);
+            }
             if section.as_str() == "trainer" {
                 // The Trainer reads the persisted playlist snapshot. Do not silently
                 // start a session from stale content while the Editor has a draft.
@@ -509,6 +514,7 @@ fn main() -> Result<(), slint::PlatformError> {
 
     let weak = ui.as_weak();
     let select_state = state.clone();
+    let select_playback_cancel = playback_cancel.clone();
     ui.on_song_selected(move |index| {
         if let Some(ui) = weak.upgrade() {
             let state = select_state.borrow();
@@ -517,6 +523,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 return;
             }
 
+            select_playback_cancel.store(true, Ordering::Release);
             let selected = usize::try_from(index)
                 .ok()
                 .filter(|value| *value < state.songs.len());
@@ -533,7 +540,6 @@ fn main() -> Result<(), slint::PlatformError> {
         }
     });
 
-    let playback_cancel = Arc::new(AtomicBool::new(false));
     let playback_worker = Rc::new(RefCell::new(None::<JoinHandle<()>>));
 
     let weak = ui.as_weak();

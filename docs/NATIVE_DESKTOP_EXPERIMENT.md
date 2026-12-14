@@ -21,6 +21,8 @@ the current production application.
   tolerance and feedback for holds that are too short or too long.
 - Input-state cleanup when the practice area loses focus; this is not a global
   keyboard hook and only receives key events while its practice area has focus.
+- Native no-pedal playback for ordinary notes/chords and timed notation, sent
+  through Enigo after a three-second countdown; Stop cancels and releases keys.
 
 ## Isolation and limitations
 
@@ -29,11 +31,17 @@ It copies the file once into \`AstraKeys-Native-Preview/playlist.json\`; all
 subsequent mutations are confined to that preview copy.
 
 This is not yet a production replacement. Global/background keyboard input,
-MIDI device I/O, audio output, playback orchestration, full editor workflows,
-MIDI conversion, and update support are still missing. The in-window Trainer
-scores key/modifier correctness, relative onset timing, and timed-note hold
-duration; hold scores are discarded when the practice area loses focus.
-The Python/PyQt application remains the only complete production application.
+global hotkeys, pedal-bound playback, MIDI device I/O, audio output, MIDI
+conversion, transpose support, and update support are still missing. Player
+playback currently supports no-pedal mode only. Keyboard output uses Enigo's
+default Linux X11 backend; Linux Wayland is not enabled. macOS may require
+Accessibility permission, and Windows UIPI can block input into a higher-
+integrity target application.
+
+The in-window Trainer scores key/modifier correctness, relative onset timing,
+and timed-note hold duration; hold scores are discarded when the practice area
+loses focus. The Python/PyQt application remains the only complete production
+application.
 
 ## Build
 

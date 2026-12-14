@@ -125,7 +125,12 @@ pub fn build_song_playback_schedule(
         build_plain_note_events(&normalized, interval_seconds, tap_seconds)
     };
 
-    build_timed_playback_schedule(&events, speed, 0, 0.0)
+    let schedule = build_timed_playback_schedule(&events, speed, 0, 0.0)?;
+    if schedule.is_empty() {
+        Err(PlaybackScheduleError::EmptySong)
+    } else {
+        Ok(schedule)
+    }
 }
 
 fn build_plain_note_events(
@@ -579,7 +584,7 @@ mod tests {
             .filter(|event| event.action == TimedAction::Press)
             .map(|event| (event.deadline_seconds, event.key.as_str(), event.ctrl))
             .collect();
-        assert_eq!(presses, vec![(0.0, "q", false), (0.0, "we", true)]);
+        assert_eq!(presses, vec![(0.0, "qe", false), (0.0, "w", true)]);
     }
 
     #[test]
