@@ -168,13 +168,12 @@ pub fn extract_practice_notes(
         if let Ok(Some(events)) = parse_timed_note_text(source, 150.0, 120.0) {
             // Pair repeated chords in FIFO order. Timed notation can repeat the
             // same chord before an earlier instance is released.
-            let mut active: HashMap<(String, bool), VecDeque<(usize, f64)>> =
-                HashMap::new();
+            let mut active: HashMap<String, VecDeque<(usize, f64)>> = HashMap::new();
 
             for event in events {
                 let mut signature_chars: Vec<char> = event.key.chars().collect();
                 signature_chars.sort_unstable();
-                let signature = (signature_chars.into_iter().collect(), event.ctrl);
+                let signature: String = signature_chars.into_iter().collect();
 
                 match event.action {
                     TimedAction::Press => {
@@ -758,6 +757,18 @@ mod tests {
         assert_eq!(notes.len(), 2);
         assert!((notes[0].duration_seconds.unwrap() - 0.12).abs() < 0.0001);
         assert!((notes[1].duration_seconds.unwrap() - 0.15).abs() < 0.0001);
+    }
+
+    #[test]
+    fn timed_hold_pairing_keeps_modifier_on_press_without_requiring_it_on_release() {
+        let song = format!(
+            "{TIMED_MARKER}~q {{0ms press}} q {{120ms release}}"
+        );
+        let notes = extract_practice_notes(&song, 0, None);
+
+        assert_eq!(notes.len(), 1);
+        assert!(notes[0].key_modifiers[0].contains(ModifierMask::CTRL));
+        assert!((notes[0].duration_seconds.unwrap() - 0.12).abs() < 0.0001);
     }
 
     #[test]
