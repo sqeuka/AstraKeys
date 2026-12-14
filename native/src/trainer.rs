@@ -295,6 +295,7 @@ pub enum TrainerInputModifiers {
 #[derive(Debug, Clone, Copy)]
 struct HeldKey {
     pressed_at: f64,
+    note_index: usize,
     expected_duration_seconds: Option<f64>,
 }
 
@@ -514,7 +515,9 @@ impl TrainerSession {
             // Do not count hold durations from a chord attempt that was
             // invalidated by a wrong key or modifier.
             for held in self.held_keys.values_mut() {
-                held.expected_duration_seconds = None;
+                if held.note_index == self.index {
+                    held.expected_duration_seconds = None;
+                }
             }
             self.pending.clear();
             self.pending_started_at = None;
@@ -532,6 +535,7 @@ impl TrainerSession {
             physical_key,
             HeldKey {
                 pressed_at: timestamp,
+                note_index: self.index,
                 expected_duration_seconds,
             },
         );
@@ -764,6 +768,26 @@ mod tests {
             session.press('e', 2.2, TrainerInputModifiers::InferFromKey),
             PracticeResult::Completed
         );
+    }
+
+    #[test]
+    fn wrong_next_note_does_not_invalidate_previous_held_note_duration() {
+        let song = format!(
+            "{TIMED_MARKER}q {{0ms press}} q {{100ms release}} w {{200ms press}} w {{300ms release}}"
+        );
+        let mut session = TrainerSession::new(extract_practice_notes(&song, 0, None), 160.0);
+
+        assert_eq!(
+            session.press('q', 1.0, TrainerInputModifiers::InferFromKey),
+            PracticeResult::Correct
+        );
+        // q is intentionally still physically held after the first note.
+        assert_eq!(
+            session.press('x', 1.05, TrainerInputModifiers::InferFromKey),
+            PracticeResult::Wrong
+        );
+        assert_eq!(session.release('q', 1.105), HoldDurationResult::WithinTolerance);
+        assert_eq!(session.duration_scored(), 1);
     }
 
     #[test]
