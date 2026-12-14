@@ -7,6 +7,7 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use astrakeys_native_spike::keyboard_output::NativeKeyboardOutput;
+use astrakeys_native_spike::midi_export::export_song_to_midi_bytes;
 use astrakeys_native_spike::playback::{
     build_song_playback_schedule, run_timed_schedule, PlaybackRunResult,
 };
@@ -41,6 +42,66 @@ fn post_playback_finished(weak: slint::Weak<MainWindow>, message: String) {
 
 fn adjust_playback_bpm(current: i32, delta: i32) -> i32 {
     current.saturating_add(delta).clamp(40, 300)
+}
+
+fn safe_export_stem(name: &str) -> String {
+    let mut stem: String = name
+        .chars()
+        .filter_map(|character| {
+            if character.is_control() {
+                None
+            } else if matches!(character, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*') {
+                Some('_')
+            } else {
+                Some(character)
+            }
+        })
+        .collect();
+    stem = stem.trim().trim_matches('.').chars().take(72).collect();
+    if stem.is_empty() || stem == "." || stem == ".." {
+        "Untitled".to_owned()
+    } else {
+        stem
+    }
+}
+
+fn export_song_file(
+    song: &SongRecord,
+    bpm: i32,
+    preview_playlist_path: &std::path::Path,
+) -> Result<std::path::PathBuf, String> {
+    let bytes = export_song_to_midi_bytes(&song.content, bpm)
+        .map_err(|error| error.to_string())?;
+    let data_root = preview_playlist_path
+        .parent()
+        .ok_or_else(|| "The preview playlist has no parent directory.".to_owned())?;
+    let export_dir = data_root.join("exports");
+    std::fs::create_dir_all(&export_dir)
+        .map_err(|error| format!("Could not create MIDI export folder: {error}"))?;
+
+    let stem = format!("AstraKeys-{}", safe_export_stem(&song.name));
+    let mut destination = export_dir.join(format!("{stem}.mid"));
+    let mut suffix = 2_u32;
+    while destination.exists() {
+        destination = export_dir.join(format!("{stem}-{suffix}.mid"));
+        suffix = suffix.saturating_add(1);
+        if suffix == u32::MAX {
+            return Err("Could not allocate a unique MIDI export filename.".to_owned());
+        }
+    }
+
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|error| format!("System clock error: {error}"))?
+        .as_nanos();
+    let temporary = export_dir.join(format!(".{stem}-{}-{nonce}.tmp", std::process::id()));
+    std::fs::write(&temporary, &bytes)
+        .map_err(|error| format!("Could not write temporary MIDI export: {error}"))?;
+    if let Err(error) = std::fs::rename(&temporary, &destination) {
+        let _ = std::fs::remove_file(&temporary);
+        return Err(format!("Could not finalize MIDI export: {error}"));
+    }
+    Ok(destination)
 }
 
 struct AppState {
@@ -407,7 +468,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 let message = match section.as_str() {
                     "player" => "Player workspace selected. Live keyboard output is not connected in this preview.",
                     "editor" => "Editor workspace selected. Songs can be edited in the native playlist panel.",
-                    "converter" => "Converter workspace selected. MIDI device and conversion workflows remain in the production app.",
+                    "converter" => "MIDI converter ready. Select a saved song and export it as a Standard MIDI file.",
                     _ => "Workspace selected.",
                 };
                 ui.set_status(message.into());
@@ -560,6 +621,31 @@ fn main() -> Result<(), slint::PlatformError> {
             tempo_state.set(bpm);
             ui.set_playback_bpm_label(format!("{bpm} BPM").into());
             ui.set_status(format!("No-pedal playback tempo set to {bpm} BPM.").into());
+        }
+    });
+
+    let weak = ui.as_weak();
+    let export_state = state.clone();
+    let export_bpm = playback_bpm.clone();
+    ui.on_midi_export_requested(move || {
+        let Some(ui) = weak.upgrade() else {
+            return;
+        };
+        let result = {
+            let state = export_state.borrow();
+            if has_unsaved_edits(&ui, &state) {
+                Err("Save the current song in the Editor before exporting MIDI.".to_owned())
+            } else {
+                usize::try_from(ui.get_selected_song())
+                    .ok()
+                    .and_then(|index| state.songs.get(index).cloned())
+                    .ok_or_else(|| "Select a song before exporting MIDI.".to_owned())
+                    .and_then(|song| export_song_file(&song, export_bpm.get(), &state.preview_path))
+            }
+        };
+        match result {
+            Ok(path) => ui.set_status(format!("MIDI exported successfully: {}", path.display()).into()),
+            Err(error) => ui.set_status(format!("MIDI export failed: {error}").into()),
         }
     });
 
@@ -953,6 +1039,13 @@ mod tests {
 
         drop(state);
         let _ = std::fs::remove_dir_all(directory);
+    }
+
+    #[test]
+    fn export_stem_cannot_escape_the_exports_directory() {
+        assert_eq!(safe_export_stem("../../notes: test?.mid"), "____notes_ test_.mid");
+        assert_eq!(safe_export_stem("..."), "Untitled");
+        assert_eq!(safe_export_stem("My song"), "My song");
     }
 
     #[test]

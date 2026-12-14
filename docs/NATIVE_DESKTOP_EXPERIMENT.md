@@ -24,6 +24,8 @@ the current production application.
 - Native no-pedal playback for ordinary notes/chords and timed notation, sent
   through Enigo after a three-second countdown; tempo is adjustable from
   40–300 BPM in 5 BPM steps, and Stop cancels and releases keys.
+- Standard MIDI export from saved notation, preserving chord timing and explicit
+  timed-note press/release durations.
 
 ## Isolation and limitations
 
@@ -33,7 +35,8 @@ subsequent mutations are confined to that preview copy.
 
 This is not yet a production replacement. Global/background keyboard input,
 global hotkeys, pedal-bound playback, MIDI device I/O, audio output, MIDI
-conversion, transpose support, and update support are still missing. Player
+import/conversion, transpose support, and update support are still missing.
+Standard MIDI export is available from the Converter workspace. Player
 playback currently supports no-pedal mode only. Keyboard output uses Enigo's
 default Linux X11 backend; Linux Wayland is not enabled. macOS may require
 Accessibility permission, and Windows UIPI can block input into a higher-

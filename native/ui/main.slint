@@ -157,6 +157,7 @@ export component MainWindow inherits Window {
     callback play-requested();
     callback playback-stop-requested();
     callback playback-bpm-adjust(int);
+    callback midi-export-requested();
     callback add-song-requested();
     callback save-song-requested();
     callback remove-song-requested();
@@ -338,7 +339,9 @@ export component MainWindow inherits Window {
                             Text {
                                 text: root.active-section == "trainer"
                                     ? "Practice the selected song. Rhythm scoring is available for timed notation."
-                                    : "Edit songs locally. The original AstraKeys playlist remains untouched.";
+                                    : root.active-section == "converter"
+                                        ? "Export the selected composition as a Standard MIDI file."
+                                        : "Edit songs locally. The original AstraKeys playlist remains untouched.";
                                 color: #8492a2;
                                 font-size: 11px;
                             }
@@ -346,7 +349,7 @@ export component MainWindow inherits Window {
 
                         Rectangle { horizontal-stretch: 1; }
 
-                        if root.active-section != "trainer": ActionButton {
+                        if root.active-section != "trainer" && root.active-section != "converter": ActionButton {
                             caption: "＋  Add song";
                             primary: true;
                             clicked => { root.add-song-requested(); }
@@ -658,7 +661,7 @@ export component MainWindow inherits Window {
                                     min-height: 220px;
                                 }
 
-                                HorizontalBox {
+                                if root.active-section != "converter": HorizontalBox {
                                     spacing: 9px;
                                     alignment: center;
                                     ActionButton {
@@ -669,6 +672,20 @@ export component MainWindow inherits Window {
                                     ActionButton {
                                         caption: "Remove";
                                         clicked => { root.remove-song-requested(); }
+                                    }
+                                }
+                                if root.active-section == "converter": VerticalBox {
+                                    spacing: 8px;
+                                    ActionButton {
+                                        caption: "Export Standard MIDI (.mid)";
+                                        primary: true;
+                                        clicked => { root.midi-export-requested(); }
+                                    }
+                                    Text {
+                                        text: "Exports the saved composition to the exports folder inside AstraKeys-Native-Preview.";
+                                        color: #8190a0;
+                                        font-size: 9px;
+                                        wrap: word-wrap;
                                     }
                                 }
 
