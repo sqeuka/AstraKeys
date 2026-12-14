@@ -9,7 +9,9 @@ use astrakeys_native_spike::trainer::{
     extract_practice_notes, HoldDurationResult, ModifierMask, PracticeResult,
     TrainerInputModifiers, TrainerSession,
 };
-use astrakeys_native_spike::notation::{get_keyboard_parts, is_valid_key};
+use astrakeys_native_spike::notation::{
+    get_keyboard_parts, is_valid_key, sanitize_note_text, TIMED_MARKER,
+};
 use std::time::Instant;
 
 slint::include_modules!();
@@ -81,7 +83,9 @@ impl AppState {
         } else {
             clean_name.to_owned()
         };
-        song.content = content;
+        // Normalize on the persistence boundary so manually-entered timed
+        // notation receives the internal marker the Trainer and Player expect.
+        song.content = sanitize_note_text(&content);
 
         if let Err(error) = self.save() {
             self.songs[index] = previous;
@@ -693,6 +697,48 @@ fn main() -> Result<(), slint::PlatformError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn saving_timed_notation_normalizes_it_for_trainer_duration_extraction() {
+        use std::time::{SystemTime, UNIX_EPOCH};
+
+        let unique = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("system clock should be after UNIX_EPOCH")
+            .as_nanos();
+        let directory = std::env::temp_dir().join(format!(
+            "astrakeys-native-save-test-{}-{unique}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&directory).expect("test directory should be created");
+        let playlist_path = directory.join("playlist.json");
+
+        let mut state = AppState {
+            songs: vec![SongRecord {
+                name: "Untitled".to_owned(),
+                content: String::new(),
+            }],
+            preview_path: playlist_path.clone(),
+            writes_enabled: true,
+        };
+
+        state
+            .update_song(
+                0,
+                "Timed practice".to_owned(),
+                "q {0ms press} q {120ms release}".to_owned(),
+            )
+            .expect("timed song should save");
+
+        let stored = &state.songs[0].content;
+        assert!(stored.starts_with(TIMED_MARKER));
+        let notes = extract_practice_notes(stored, 0, None);
+        assert_eq!(notes.len(), 1);
+        assert!((notes[0].duration_seconds.unwrap() - 0.12).abs() < 0.0001);
+
+        drop(state);
+        let _ = std::fs::remove_dir_all(directory);
+    }
 
     #[test]
     fn editor_draft_is_only_dirty_when_title_or_notation_changes() {
