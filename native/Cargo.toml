@@ -9,6 +9,8 @@ build = "build.rs"
 
 [dependencies]
 astrakeys-playback = { path = "playback" }
+cpal = "=0.18.2"
+crossbeam-queue = "=0.3.12"
 enigo = "=0.6.1"
 serde_json = "1"
 slint = { version = "=1.19.1", default-features = false, features = ["std", "backend-winit", "renderer-software", "accessibility", "compat-1-2"] }

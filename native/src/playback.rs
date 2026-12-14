@@ -133,6 +133,48 @@ pub fn build_song_playback_schedule(
     }
 }
 
+/// Build a schedule for the built-in audio preview. Plain notation uses a
+/// musical 90% gate; timed notation keeps its explicit note-on/note-off times.
+pub fn build_song_audio_schedule(
+    song: &str,
+    bpm: i32,
+    speed: f64,
+) -> Result<Vec<ScheduledPlaybackEvent>, PlaybackScheduleError> {
+    let normalized = sanitize_note_text(song);
+    if normalized.is_empty() {
+        return Err(PlaybackScheduleError::EmptySong);
+    }
+    if normalized.contains(TRANSPOSE_START) || normalized.contains(TRANSPOSE_END) {
+        return Err(PlaybackScheduleError::UnsupportedTranspose);
+    }
+
+    let (interval_seconds, keyboard_pulse) = no_pedal_timing(bpm, 1.0);
+    let audio_gate = (interval_seconds * 0.9).min(interval_seconds);
+    let default_hold = if normalized.starts_with(TIMED_MARKER) {
+        keyboard_pulse.max(audio_gate)
+    } else {
+        audio_gate
+    };
+    let events = if normalized.starts_with(TIMED_MARKER) {
+        parse_timed_note_text(
+            &normalized,
+            interval_seconds * 1000.0,
+            default_hold * 1000.0,
+        )
+        .map_err(|_| PlaybackScheduleError::InvalidEventTime)?
+        .ok_or(PlaybackScheduleError::EmptySong)?
+    } else {
+        build_plain_note_events(&normalized, interval_seconds, audio_gate)
+    };
+
+    let schedule = build_timed_playback_schedule(&events, speed, 0, 0.0)?;
+    if schedule.is_empty() {
+        Err(PlaybackScheduleError::EmptySong)
+    } else {
+        Ok(schedule)
+    }
+}
+
 fn build_plain_note_events(
     song: &str,
     interval_seconds: f64,
@@ -564,6 +606,28 @@ mod tests {
             presses,
             vec![(0.0, "q"), (0.5, "w"), (1.0, "e"), (1.5, "asd")]
         );
+    }
+
+    #[test]
+    fn audio_schedule_uses_a_musical_gate_for_plain_notes_and_keeps_timed_holds() {
+        let plain = build_song_audio_schedule("qw", 120, 1.0).unwrap();
+        let release = plain
+            .iter()
+            .find(|event| event.action == TimedAction::Release && event.key == "q")
+            .unwrap();
+        assert!((release.deadline_seconds - 0.45).abs() < 0.000001);
+
+        let timed = build_song_audio_schedule(
+            "q {0ms press} q {120ms release}",
+            120,
+            1.0,
+        )
+        .unwrap();
+        let release = timed
+            .iter()
+            .find(|event| event.action == TimedAction::Release)
+            .unwrap();
+        assert!((release.deadline_seconds - 0.12).abs() < 0.000001);
     }
 
     #[test]

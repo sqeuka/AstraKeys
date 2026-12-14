@@ -7,6 +7,7 @@ pub mod notation;
 pub mod playback;
 pub mod playlist;
 pub mod trainer;
+pub mod audio_output;
 pub mod keyboard_output;
 pub mod midi_export;
 pub mod midi_import;
