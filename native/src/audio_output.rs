@@ -52,7 +52,7 @@ enum AudioCommand {
     ReleaseAll,
 }
 
-trait OutputSample: Sized {
+trait OutputSample: Sized + Copy {
     fn silence() -> Self;
     fn from_f32(value: f32) -> Self;
 }
@@ -257,7 +257,7 @@ where
     let channels = usize::from(config.channels);
     device
         .build_output_stream::<T, _, _>(
-            &config,
+            config,
             move |data: &mut [T], _| callback_state.render(data, channels),
             move |_error| callback_error.store(true, Ordering::Release),
             None,
@@ -284,7 +284,7 @@ impl NativeAudioOutput {
             .map_err(|error| AudioOutputError(format!("Could not inspect the default audio device: {error}")))?;
         let config: StreamConfig = supported.clone().into();
         let sample_format = supported.sample_format();
-        let sample_rate = config.sample_rate.0;
+        let sample_rate = config.sample_rate;
         if sample_rate == 0 || config.channels == 0 {
             return Err(AudioOutputError("The default audio device returned an invalid format.".to_owned()));
         }
