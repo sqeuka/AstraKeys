@@ -35,6 +35,13 @@ jobs:
       - name: Install Linux window-system development libraries
         if: runner.os == 'Linux'
         run: |
+          # The hosted Ubuntu image includes an optional Microsoft APT feed.
+          # It has intermittently returned HTTP 403; these jobs do not need it.
+          for source in /etc/apt/sources.list.d/*microsoft*; do
+            if [ -f "$source" ]; then
+              sudo mv "$source" "${source}.disabled"
+            fi
+          done
           sudo apt-get update
           sudo apt-get install -y \
             pkg-config \
