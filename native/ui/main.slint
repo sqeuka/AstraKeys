@@ -145,6 +145,7 @@ export component MainWindow inherits Window {
     in-out property <string> trainer-progress: "0%";
     in-out property <string> trainer-accuracy: "—";
     in-out property <string> trainer-rhythm: "—";
+    in-out property <string> trainer-duration: "—";
     in-out property <string> trainer-correct: "0";
     in-out property <string> trainer-wrong: "0";
     in-out property <string> trainer-hint: "No song selected.";
@@ -157,6 +158,7 @@ export component MainWindow inherits Window {
     callback remove-song-requested();
     callback song-selected(int);
     callback trainer-key-pressed(string, bool, bool, bool, bool);
+    callback trainer-key-released(string);
     callback trainer-restart-requested();
     callback about-requested();
 
@@ -452,6 +454,12 @@ export component MainWindow inherits Window {
                                             Rectangle { horizontal-stretch: 1; }
                                             Text { text: root.trainer-rhythm; color: #edf1f5; font-size: 14px; font-weight: 700; }
                                         }
+                                        HorizontalBox {
+                                            alignment: center;
+                                            Text { text: "Hold"; color: #98a7b7; font-size: 11px; }
+                                            Rectangle { horizontal-stretch: 1; }
+                                            Text { text: root.trainer-duration; color: #edf1f5; font-size: 14px; font-weight: 700; }
+                                        }
                                         Rectangle { height: 1px; background: #2a3745; }
                                         HorizontalBox {
                                             alignment: center;
@@ -515,6 +523,14 @@ export component MainWindow inherits Window {
                                                     event.repeat
                                                 );
                                             }
+                                            accept
+                                        } else {
+                                            reject
+                                        }
+                                    }
+                                    key-released(event) => {
+                                        if (root.active-section == "trainer") {
+                                            root.trainer-key-released(event.text);
                                             accept
                                         } else {
                                             reject
