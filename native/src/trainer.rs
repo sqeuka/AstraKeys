@@ -28,7 +28,7 @@ impl ModifierMask {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ModifierGroup {
     pub modifiers: ModifierMask,
     pub keys: Vec<char>,
