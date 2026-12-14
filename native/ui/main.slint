@@ -474,8 +474,8 @@ export component MainWindow inherits Window {
                                 border-radius: 10px;
                                 border-width: 1px;
                                 border-color: #2b3948;
-                                padding: 14px;
                                 VerticalBox {
+                                    padding: 14px;
                                     spacing: 7px;
                                     Text {
                                         text: "UP NEXT";
@@ -573,6 +573,147 @@ export component MainWindow inherits Window {
                         Rectangle {
                             horizontal-stretch: 6;
                             background: #121a23;
+                            border-radius: 13px;
+                            border-width: 1px;
+                            border-color: #25313f;
+
+                            VerticalBox {
+                                padding: 18px;
+                                spacing: 10px;
+
+                                Text {
+                                    text: "SONG TITLE";
+                                    color: #d8b45e;
+                                    font-size: 10px;
+                                    font-weight: 750;
+                                    letter-spacing: 1.1px;
+                                }
+
+                                Rectangle {
+                                    height: 44px;
+                                    background: #0d131a;
+                                    border-radius: 8px;
+                                    border-width: 1px;
+                                    border-color: #2b3948;
+                                    HorizontalBox {
+                                        padding-left: 10px;
+                                        padding-right: 10px;
+                                        alignment: center;
+                                        TextInput {
+                                            text <=> root.edit-title;
+                                            color: #edf1f5;
+                                            font-size: 14px;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+                                }
+
+                                HorizontalBox {
+                                    alignment: center;
+                                    Text {
+                                        text: "NOTATION";
+                                        color: #d8b45e;
+                                        font-size: 10px;
+                                        font-weight: 750;
+                                        letter-spacing: 1.1px;
+                                    }
+                                    Rectangle { horizontal-stretch: 1; }
+                                    Text {
+                                        text: root.content-count;
+                                        color: #718094;
+                                        font-size: 9px;
+                                    }
+                                }
+
+                                TextEdit {
+                                    text <=> root.edit-content;
+                                    font-size: 13px;
+                                    vertical-stretch: 1;
+                                    min-height: 220px;
+                                }
+
+                                HorizontalBox {
+                                    spacing: 9px;
+                                    alignment: center;
+                                    ActionButton {
+                                        caption: "Save changes";
+                                        primary: true;
+                                        clicked => { root.save-song-requested(); }
+                                    }
+                                    ActionButton {
+                                        caption: "Remove";
+                                        clicked => { root.remove-song-requested(); }
+                                    }
+                                }
+
+                                Text {
+                                    text: root.save-enabled ? "Changes are saved in the native preview folder." : "Saving is disabled to protect an unreadable playlist.";
+                                    color: #8190a0;
+                                    font-size: 9px;
+                                    wrap: word-wrap;
+                                }
+                            }
+                        }
+
+                        Rectangle {
+                            horizontal-stretch: 5;
+                            background: #121a23;
+                            border-radius: 13px;
+                            border-width: 1px;
+                            border-color: #25313f;
+
+                            VerticalBox {
+                                padding: 16px;
+                                spacing: 9px;
+
+                                HorizontalBox {
+                                    alignment: center;
+                                    Text {
+                                        text: "PLAYLIST";
+                                        color: #e9edf2;
+                                        font-size: 12px;
+                                        font-weight: 750;
+                                        letter-spacing: 1px;
+                                    }
+                                    Rectangle { horizontal-stretch: 1; }
+                                    Text {
+                                        text: root.song-count;
+                                        color: #778799;
+                                        font-size: 9px;
+                                    }
+                                }
+
+                                for song[index] in root.songs: SongRow {
+                                    song-title: song.title;
+                                    detail: song.detail;
+                                    active: root.selected-song == index;
+                                    chosen => {
+                                        root.song-selected(index);
+                                    }
+                                }
+
+                                if !root.has-songs: Text {
+                                    text: "No songs yet. Add one or copy your desktop playlist into this preview.";
+                                    color: #8090a1;
+                                    font-size: 11px;
+                                    wrap: word-wrap;
+                                }
+
+                                Rectangle { vertical-stretch: 1; }
+
+                                ActionButton {
+                                    caption: "▶  Test playback";
+                                    clicked => { root.play-requested(); }
+                                }
+                                Text {
+                                    text: "Live keyboard output is not connected in this prototype yet.";
+                                    color: #718094;
+                                    font-size: 9px;
+                                    wrap: word-wrap;
+                                }
+                            }
+                        }
+                    }
                     Rectangle {
                         height: 48px;
                         background: #121a23;
