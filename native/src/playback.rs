@@ -206,7 +206,7 @@ fn build_plain_note_events(
                 time_seconds: time_seconds + tap_seconds,
                 key: with_ctrl,
                 action: TimedAction::Release,
-                ctrl: false,
+                ctrl: true,
             });
             has_note = true;
         }
@@ -585,6 +585,17 @@ mod tests {
             .map(|event| (event.deadline_seconds, event.key.as_str(), event.ctrl))
             .collect();
         assert_eq!(presses, vec![(0.0, "qe", false), (0.0, "w", true)]);
+    }
+
+    #[test]
+    fn ctrl_extended_plain_notes_keep_the_modifier_on_release() {
+        let schedule = build_song_playback_schedule("~1", 120, 1.0).unwrap();
+        let release = schedule
+            .iter()
+            .find(|event| event.action == TimedAction::Release)
+            .unwrap();
+        assert_eq!(release.key, "1");
+        assert!(release.ctrl);
     }
 
     #[test]

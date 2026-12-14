@@ -6,6 +6,23 @@ use std::ptr;
 use astrakeys_playback::midi_file::{astrakeys_write_midi_file, MidiWriteNote};
 
 use crate::notation::{key_to_midi, sanitize_note_text, TimedAction, TIMED_MARKER};
+
+const LOW_CTRL_KEYS: &str = "1234567890qwert";
+const HIGH_CTRL_KEYS: &str = "yuiopasdfghj";
+
+fn midi_pitch_for_key(character: char, ctrl: bool) -> Option<u8> {
+    if ctrl {
+        if let Some(index) = LOW_CTRL_KEYS.chars().position(|key| key == character) {
+            return Some(21 + index as u8);
+        }
+        if let Some(index) = HIGH_CTRL_KEYS.chars().position(|key| key == character) {
+            return Some(97 + index as u8);
+        }
+        return None;
+    }
+
+    key_to_midi(character).and_then(|pitch| u8::try_from(pitch).ok())
+}
 use crate::playback::{
     build_song_playback_schedule, PlaybackScheduleError, ScheduledPlaybackEvent,
 };
@@ -60,22 +77,20 @@ fn notes_from_schedule(
     schedule: &[ScheduledPlaybackEvent],
     bpm: i32,
 ) -> Result<Vec<MidiWriteNote>, MidiExportError> {
-    let mut active = HashMap::<char, ActiveNote>::new();
+    let mut active = HashMap::<(char, bool), ActiveNote>::new();
     let mut notes = Vec::new();
 
     for event in schedule {
         for character in event.key.chars() {
-            let pitch = key_to_midi(character)
-                .and_then(|value| u8::try_from(value).ok())
-                .filter(|value| *value <= 127)
-                .ok_or(MidiExportError::UnsupportedKey(character))?;
-
             match event.action {
                 TimedAction::Press => {
+                    let pitch = midi_pitch_for_key(character, event.ctrl)
+                        .filter(|value| *value <= 127)
+                        .ok_or(MidiExportError::UnsupportedKey(character))?;
                     // A repeated press closes the previous note instead of
                     // leaving it permanently open in the exported MIDI file.
                     if let Some(previous) = active.insert(
-                        character,
+                        (character, event.ctrl),
                         ActiveNote {
                             pitch,
                             start_seconds: event.deadline_seconds,
@@ -85,7 +100,7 @@ fn notes_from_schedule(
                     }
                 }
                 TimedAction::Release => {
-                    if let Some(previous) = active.remove(&character) {
+                    if let Some(previous) = active.remove(&(character, event.ctrl)) {
                         finish_note(&mut notes, previous, event.deadline_seconds, bpm);
                     }
                 }
@@ -123,8 +138,7 @@ fn notes_from_plain_schedule(
 
     for event in schedule.iter().filter(|event| event.action == TimedAction::Press) {
         for character in event.key.chars() {
-            let pitch = key_to_midi(character)
-                .and_then(|value| u8::try_from(value).ok())
+            let pitch = midi_pitch_for_key(character, event.ctrl)
                 .filter(|value| *value <= 127)
                 .ok_or(MidiExportError::UnsupportedKey(character))?;
             notes.push(MidiWriteNote {
@@ -272,6 +286,22 @@ mod tests {
         assert_eq!(events[0].event_type, 1);
         assert_eq!(events[1].event_type, 2);
         assert!((events[1].time_seconds - (0.5 / 480.0)).abs() < 0.00001);
+    }
+
+    #[test]
+    fn exports_extended_ctrl_range_keys_to_their_original_midi_pitches() {
+        let bytes = export_song_to_midi_bytes(
+            "~1 {0ms press} ~1 {120ms release} ~y {200ms press} ~y {320ms release}",
+            120,
+        )
+        .unwrap();
+        let events = parse(&bytes);
+        let pitches: Vec<_> = events
+            .iter()
+            .filter(|event| event.event_type == 1)
+            .map(|event| event.data1)
+            .collect();
+        assert_eq!(pitches, vec![21, 97]);
     }
 
     #[test]

@@ -1142,6 +1142,43 @@ mod tests {
     }
 
     #[test]
+    fn imported_midi_song_is_added_with_a_unique_name_and_persisted() {
+        use std::time::{SystemTime, UNIX_EPOCH};
+
+        let unique = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("system clock should be after UNIX_EPOCH")
+            .as_nanos();
+        let directory = std::env::temp_dir().join(format!(
+            "astrakeys-native-midi-import-playlist-{}-{unique}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&directory).expect("test directory should be created");
+        let playlist_path = directory.join("playlist.json");
+        let mut state = AppState {
+            songs: vec![SongRecord {
+                name: "Concert".to_owned(),
+                content: String::new(),
+            }],
+            preview_path: playlist_path.clone(),
+            writes_enabled: true,
+        };
+
+        let index = state
+            .add_imported_song("Concert", "q {0ms press} q {120ms release}".to_owned())
+            .expect("imported song should be saved");
+        assert_eq!(index, 1);
+        assert_eq!(state.songs[index].name, "Concert 2");
+        assert!(state.songs[index].content.starts_with(TIMED_MARKER));
+
+        let loaded = astrakeys_native_spike::playlist::load_playlist(&playlist_path)
+            .expect("saved playlist should reload");
+        assert_eq!(loaded, state.songs);
+        drop(state);
+        let _ = std::fs::remove_dir_all(directory);
+    }
+
+    #[test]
     fn export_stem_cannot_escape_the_exports_directory() {
         assert_eq!(safe_export_stem("../../notes: test?.mid"), "_.._notes_ test_.mid");
         assert_eq!(safe_export_stem("..."), "Untitled");

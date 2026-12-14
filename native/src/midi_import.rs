@@ -242,7 +242,7 @@ fn prepare_grid_notes(
         .values()
         .flatten()
         .map(|note| note.start_seconds)
-        .min_by(f64::total_cmp)
+        .min_by(|left, right| left.total_cmp(right))
         .ok_or(MidiImportError::NoPlayableNotes)?;
 
     let mut output = Vec::new();
@@ -391,6 +391,14 @@ pub fn import_midi_file(path: &Path) -> Result<MidiImportResult, MidiImportError
         .to_ascii_lowercase();
     if !matches!(extension.as_str(), "mid" | "midi" | "kar") {
         return Err(MidiImportError::UnsupportedExtension);
+    }
+    let metadata = std::fs::metadata(path)
+        .map_err(|error| MidiImportError::FileRead(error.to_string()))?;
+    if !metadata.is_file() {
+        return Err(MidiImportError::FileRead("path is not a regular file".to_owned()));
+    }
+    if metadata.len() > MAX_MIDI_FILE_BYTES {
+        return Err(MidiImportError::FileTooLarge);
     }
     let bytes = std::fs::read(path)
         .map_err(|error| MidiImportError::FileRead(error.to_string()))?;
