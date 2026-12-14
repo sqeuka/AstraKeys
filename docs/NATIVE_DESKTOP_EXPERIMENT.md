@@ -14,6 +14,10 @@ the current production application.
   \`AstraKeys-Native-Preview\` data folder.
 - Atomic persistence and failure handling that leaves the production playlist
   untouched and preserves unsaved editor text after failed operations.
+- Dedicated native Trainer workspace that loads the selected playlist song,
+  shows the current/upcoming notes and live accuracy/progress/rhythm counters.
+- Focused, in-window keyboard scoring with Ctrl/Shift/Alt handling; this is not
+  a global keyboard hook and only receives input while its practice area has focus.
 
 ## Isolation and limitations
 
@@ -21,9 +25,11 @@ The native preview never writes to the production \`AstraKeys/playlist.json\`.
 It copies the file once into \`AstraKeys-Native-Preview/playlist.json\`; all
 subsequent mutations are confined to that preview copy.
 
-This is not yet a production replacement. Live global keyboard input, MIDI
-device I/O, audio output, playback orchestration, trainer input integration,
+This is not yet a production replacement. Global/background keyboard input,
+key-hold duration scoring, MIDI device I/O, audio output, playback orchestration,
 full editor workflows, MIDI conversion, and update support are still missing.
+The in-window Trainer currently scores key/modifier correctness and relative
+onset timing for timed notation; it does not yet score how long a key is held.
 The Python/PyQt application remains the only complete production application.
 
 ## Build
@@ -41,6 +47,7 @@ Slint attribution is documented in \`native/README.md\`, alongside its
 royalty-free desktop application license reference.
 
 Migration remains incremental: preserve notation and timing compatibility,
-port native keyboard and MIDI adapters behind explicit platform interfaces,
-then validate real playback before trainer, editor, converter, persistence, or
-release replacement work is promoted to production.
+complete hold-duration scoring and a global keyboard adapter, port MIDI/audio
+and playback orchestration behind explicit platform interfaces, then validate
+real Windows/macOS/Linux playback and feature parity before a release replacement
+is promoted to production.
