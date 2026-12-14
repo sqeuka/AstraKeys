@@ -1,6 +1,6 @@
 //! Pure practice-mode extraction and scoring for the native trainer.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use crate::notation::{
     get_keyboard_parts, is_valid_key, parse_timed_note_text, TimedAction,
@@ -38,6 +38,8 @@ pub struct ModifierGroup {
 pub struct PracticeNote {
     pub keys: Vec<char>,
     pub time_seconds: Option<f64>,
+    /// Expected key-down to key-up duration for timed notation.
+    pub duration_seconds: Option<f64>,
     pub key_modifiers: Vec<ModifierMask>,
 }
 
@@ -148,6 +150,7 @@ fn practice_note_from_token(
     Some(PracticeNote {
         keys: entries.iter().map(|(key, _)| *key).collect(),
         time_seconds,
+        duration_seconds: None,
         key_modifiers: entries.iter().map(|(_, modifiers)| *modifiers).collect(),
     })
 }
@@ -163,16 +166,40 @@ pub fn extract_practice_notes(
 
     if song.starts_with(TIMED_MARKER) {
         if let Ok(Some(events)) = parse_timed_note_text(source, 150.0, 120.0) {
+            // Pair repeated chords in FIFO order. Timed notation can repeat the
+            // same chord before an earlier instance is released.
+            let mut active: HashMap<(String, bool), VecDeque<(usize, f64)>> =
+                HashMap::new();
+
             for event in events {
-                if event.action != TimedAction::Press {
-                    continue;
-                }
-                if let Some(note) = practice_note_from_token(
-                    &event.key,
-                    Some(event.time_seconds),
-                    event.ctrl,
-                ) {
-                    notes.push(note);
+                let mut signature_chars: Vec<char> = event.key.chars().collect();
+                signature_chars.sort_unstable();
+                let signature = (signature_chars.into_iter().collect(), event.ctrl);
+
+                match event.action {
+                    TimedAction::Press => {
+                        if let Some(note) = practice_note_from_token(
+                            &event.key,
+                            Some(event.time_seconds),
+                            event.ctrl,
+                        ) {
+                            let index = notes.len();
+                            notes.push(note);
+                            active
+                                .entry(signature)
+                                .or_default()
+                                .push_back((index, event.time_seconds));
+                        }
+                    }
+                    TimedAction::Release => {
+                        if let Some((index, pressed_at)) = active
+                            .get_mut(&signature)
+                            .and_then(VecDeque::pop_front)
+                        {
+                            let duration = (event.time_seconds - pressed_at).max(0.0);
+                            notes[index].duration_seconds = Some(duration);
+                        }
+                    }
                 }
             }
         }
@@ -266,6 +293,23 @@ pub enum TrainerInputModifiers {
     Explicit(ModifierMask),
 }
 
+#[derive(Debug, Clone, Copy)]
+struct HeldKey {
+    pressed_at: f64,
+    expected_duration_seconds: Option<f64>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HoldDurationResult {
+    Released,
+    WithinTolerance,
+    TooShort,
+    TooLong,
+    Ignored,
+}
+
+pub const HOLD_DURATION_TOLERANCE_RATIO: f64 = 0.15;
+
 #[derive(Debug, Clone)]
 pub struct TrainerSession {
     notes: Vec<PracticeNote>,
@@ -274,6 +318,7 @@ pub struct TrainerSession {
     correct: usize,
     wrong: usize,
     pending: HashSet<char>,
+    held_keys: HashMap<char, HeldKey>,
     group_index: usize,
     pending_started_at: Option<f64>,
     first_actual_time: Option<f64>,
@@ -281,6 +326,9 @@ pub struct TrainerSession {
     timing_errors_ms: Vec<f64>,
     timing_scores: Vec<i32>,
     last_timing_error_ms: Option<f64>,
+    duration_errors_ms: Vec<f64>,
+    duration_scores: Vec<i32>,
+    last_duration_error_ms: Option<f64>,
     last_result: PracticeResult,
 }
 
@@ -293,6 +341,7 @@ impl TrainerSession {
             correct: 0,
             wrong: 0,
             pending: HashSet::new(),
+            held_keys: HashMap::new(),
             group_index: 0,
             pending_started_at: None,
             first_actual_time: None,
@@ -300,6 +349,9 @@ impl TrainerSession {
             timing_errors_ms: Vec::new(),
             timing_scores: Vec::new(),
             last_timing_error_ms: None,
+            duration_errors_ms: Vec::new(),
+            duration_scores: Vec::new(),
+            last_duration_error_ms: None,
             last_result: PracticeResult::Ready,
         };
         session.restart();
@@ -311,6 +363,7 @@ impl TrainerSession {
         self.correct = 0;
         self.wrong = 0;
         self.pending.clear();
+        self.held_keys.clear();
         self.group_index = 0;
         self.pending_started_at = None;
         self.first_actual_time = None;
@@ -318,6 +371,9 @@ impl TrainerSession {
         self.timing_errors_ms.clear();
         self.timing_scores.clear();
         self.last_timing_error_ms = None;
+        self.duration_errors_ms.clear();
+        self.duration_scores.clear();
+        self.last_duration_error_ms = None;
         self.last_result = PracticeResult::Ready;
     }
 
@@ -382,6 +438,28 @@ impl TrainerSession {
         self.timing_scores.len()
     }
 
+    pub fn duration_accuracy(&self) -> Option<i32> {
+        if self.duration_scores.is_empty() {
+            None
+        } else {
+            let average = self.duration_scores.iter().sum::<i32>() as f64
+                / self.duration_scores.len() as f64;
+            Some(round_ties_even(average))
+        }
+    }
+
+    pub fn duration_scored(&self) -> usize {
+        self.duration_scores.len()
+    }
+
+    pub fn duration_errors_ms(&self) -> &[f64] {
+        &self.duration_errors_ms
+    }
+
+    pub fn last_duration_error_ms(&self) -> Option<f64> {
+        self.last_duration_error_ms
+    }
+
     pub fn timing_errors_ms(&self) -> &[f64] {
         &self.timing_errors_ms
     }
@@ -427,9 +505,9 @@ impl TrainerSession {
             TrainerInputModifiers::Explicit(mask) => mask,
         };
 
-        if self.pending.contains(&key) {
-            // Match the Python trainer: duplicate key-downs return a result,
-            // but do not replace the last meaningful session feedback.
+        let physical_key = get_keyboard_parts(key).0;
+        if self.pending.contains(&key) || self.held_keys.contains_key(&physical_key) {
+            // A physical key is counted only once until its key-up arrives.
             return PracticeResult::Duplicate;
         }
         if !group.keys.contains(&key) || actual_modifiers != group.modifiers {
@@ -443,6 +521,16 @@ impl TrainerSession {
         if self.pending.is_empty() {
             self.pending_started_at = Some(timestamp);
         }
+        let expected_duration_seconds = self
+            .current()
+            .and_then(|note| note.duration_seconds);
+        self.held_keys.insert(
+            physical_key,
+            HeldKey {
+                pressed_at: timestamp,
+                expected_duration_seconds,
+            },
+        );
         self.pending.insert(key);
 
         if group.keys.iter().all(|expected| self.pending.contains(expected)) {
@@ -494,6 +582,41 @@ impl TrainerSession {
 
         self.last_result = PracticeResult::Partial;
         self.last_result
+    }
+
+    /// Register a key-up and score its hold duration when the note is timed.
+    pub fn release(&mut self, key: char, timestamp: f64) -> HoldDurationResult {
+        if !timestamp.is_finite() || timestamp < 0.0 {
+            return HoldDurationResult::Ignored;
+        }
+        let physical_key = get_keyboard_parts(key).0;
+        let Some(held) = self.held_keys.remove(&physical_key) else {
+            return HoldDurationResult::Ignored;
+        };
+        let Some(expected) = held.expected_duration_seconds else {
+            return HoldDurationResult::Released;
+        };
+        if !expected.is_finite() || expected <= 0.0 || timestamp < held.pressed_at {
+            return HoldDurationResult::Ignored;
+        }
+
+        let actual = timestamp - held.pressed_at;
+        let error_ms = (actual - expected) * 1000.0;
+        let relative_error = (actual - expected).abs() / expected;
+        let score = (100.0
+            * (1.0 - relative_error / HOLD_DURATION_TOLERANCE_RATIO))
+            .clamp(0.0, 100.0);
+        self.duration_errors_ms.push(error_ms);
+        self.duration_scores.push(round_ties_even(score));
+        self.last_duration_error_ms = Some(error_ms);
+
+        if actual < expected * (1.0 - HOLD_DURATION_TOLERANCE_RATIO) {
+            HoldDurationResult::TooShort
+        } else if actual > expected * (1.0 + HOLD_DURATION_TOLERANCE_RATIO) {
+            HoldDurationResult::TooLong
+        } else {
+            HoldDurationResult::WithinTolerance
+        }
     }
 }
 
@@ -625,6 +748,59 @@ mod tests {
             session.press('e', 2.2, TrainerInputModifiers::InferFromKey),
             PracticeResult::Completed
         );
+    }
+
+    #[test]
+    fn timed_extraction_preserves_expected_key_hold_duration() {
+        let song = format!(
+            "{TIMED_MARKER}q {{0ms press}} q {{120ms release}} w {{300ms press}} w {{450ms release}}"
+        );
+        let notes = extract_practice_notes(&song, 0, None);
+
+        assert_eq!(notes.len(), 2);
+        assert!((notes[0].duration_seconds.unwrap() - 0.12).abs() < 0.0001);
+        assert!((notes[1].duration_seconds.unwrap() - 0.15).abs() < 0.0001);
+    }
+
+    #[test]
+    fn hold_duration_within_fifteen_percent_scores_as_accurate() {
+        let song = format!("{TIMED_MARKER}q {{0ms press}} q {{120ms release}}");
+        let mut session = TrainerSession::new(extract_practice_notes(&song, 0, None), 160.0);
+
+        assert_eq!(
+            session.press('q', 1.0, TrainerInputModifiers::InferFromKey),
+            PracticeResult::Completed
+        );
+        assert_eq!(session.release('q', 1.105), HoldDurationResult::WithinTolerance);
+        assert_eq!(session.duration_scored(), 1);
+        assert_eq!(session.duration_accuracy(), Some(92));
+    }
+
+    #[test]
+    fn hold_duration_outside_fifteen_percent_is_marked_too_short_or_too_long() {
+        let short_song = format!("{TIMED_MARKER}q {{0ms press}} q {{120ms release}}");
+        let mut short = TrainerSession::new(extract_practice_notes(&short_song, 0, None), 160.0);
+        short.press('q', 1.0, TrainerInputModifiers::InferFromKey);
+        assert_eq!(short.release('q', 1.095), HoldDurationResult::TooShort);
+        assert_eq!(short.duration_accuracy(), Some(0));
+
+        let long_song = format!("{TIMED_MARKER}q {{0ms press}} q {{120ms release}}");
+        let mut long = TrainerSession::new(extract_practice_notes(&long_song, 0, None), 160.0);
+        long.press('q', 1.0, TrainerInputModifiers::InferFromKey);
+        assert_eq!(long.release('q', 1.145), HoldDurationResult::TooLong);
+        assert_eq!(long.duration_accuracy(), Some(0));
+    }
+
+    #[test]
+    fn untimed_notes_do_not_create_hold_duration_scores() {
+        let mut session = TrainerSession::new(extract_practice_notes("q", 0, None), 160.0);
+        assert_eq!(
+            session.press('q', 1.0, TrainerInputModifiers::InferFromKey),
+            PracticeResult::Completed
+        );
+        assert_eq!(session.release('q', 1.3), HoldDurationResult::Released);
+        assert_eq!(session.duration_scored(), 0);
+        assert_eq!(session.duration_accuracy(), None);
     }
 
     #[test]
