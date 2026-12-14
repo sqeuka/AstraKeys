@@ -1,6 +1,10 @@
 //! Timing and transport policy shared by native playback frontends.
 
+use crate::keyboard_output::{KeyEmitter, KeyboardOutput, KeyboardOutputError};
 use crate::notation::{TimedAction, TimedEvent};
+use std::hint::spin_loop;
+use std::thread;
+use std::time::{Duration, Instant};
 
 pub const NO_PEDAL_TAP_SECONDS: f64 = 0.035;
 
@@ -132,6 +136,115 @@ pub fn should_show_bpm_controls(play_with_pedal: bool) -> bool {
     !play_with_pedal
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PlaybackRunResult {
+    Completed,
+    Cancelled,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlaybackRunError(pub String);
+
+impl std::fmt::Display for PlaybackRunError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for PlaybackRunError {}
+
+impl From<KeyboardOutputError> for PlaybackRunError {
+    fn from(error: KeyboardOutputError) -> Self {
+        Self(error.to_string())
+    }
+}
+
+/// Execute scheduled key-down/key-up events against a monotonic clock.
+///
+/// The final 500 microseconds are spin-waited to avoid accumulating coarse
+/// sleep jitter. Cancellation is checked between short sleep slices and all
+/// active keys/modifiers are released before returning.
+pub fn run_timed_schedule<E, C>(
+    schedule: &[ScheduledPlaybackEvent],
+    output: &mut KeyboardOutput<E>,
+    should_cancel: C,
+) -> Result<PlaybackRunResult, PlaybackRunError>
+where
+    E: KeyEmitter,
+    C: Fn() -> bool,
+{
+    let start = Instant::now();
+
+    for event in schedule {
+        if !event.deadline_seconds.is_finite() || event.deadline_seconds < 0.0 {
+            let error = PlaybackRunError("Playback event has an invalid deadline.".to_owned());
+            return Err(release_after_failure(output, error));
+        }
+
+        let deadline = start + Duration::from_secs_f64(event.deadline_seconds);
+        if !wait_until(deadline, &should_cancel) {
+            output.release_all()?;
+            return Ok(PlaybackRunResult::Cancelled);
+        }
+
+        let dispatched = match event.action {
+            TimedAction::Press => output.press_chord(&event.key, event.ctrl),
+            TimedAction::Release => output.release_chord(&event.key),
+        };
+        if let Err(error) = dispatched {
+            return Err(release_after_failure(
+                output,
+                PlaybackRunError(error.to_string()),
+            ));
+        }
+    }
+
+    output.release_all()?;
+    Ok(PlaybackRunResult::Completed)
+}
+
+fn wait_until<C>(deadline: Instant, should_cancel: &C) -> bool
+where
+    C: Fn() -> bool,
+{
+    const SPIN_WINDOW: Duration = Duration::from_micros(500);
+    const MAX_SLEEP_SLICE: Duration = Duration::from_millis(5);
+
+    loop {
+        if should_cancel() {
+            return false;
+        }
+
+        let now = Instant::now();
+        if now >= deadline {
+            return true;
+        }
+
+        let remaining = deadline.saturating_duration_since(now);
+        if remaining > SPIN_WINDOW {
+            let sleep_for = remaining
+                .saturating_sub(SPIN_WINDOW)
+                .min(MAX_SLEEP_SLICE);
+            thread::sleep(sleep_for);
+        } else {
+            spin_loop();
+        }
+    }
+}
+
+fn release_after_failure<E: KeyEmitter>(
+    output: &mut KeyboardOutput<E>,
+    error: PlaybackRunError,
+) -> PlaybackRunError {
+    match output.release_all() {
+        Ok(()) => error,
+        Err(cleanup) => PlaybackRunError(format!(
+            "{}; additionally failed to release active keys: {}",
+            error, cleanup
+        )),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -227,6 +340,82 @@ mod tests {
                 ("q", TimedAction::Release),
             ]
         );
+    }
+
+
+    #[derive(Default)]
+    struct RecordingEmitter {
+        events: Vec<(crate::keyboard_output::OutputKey, crate::keyboard_output::KeyDirection)>,
+    }
+
+    impl crate::keyboard_output::KeyEmitter for RecordingEmitter {
+        fn emit(
+            &mut self,
+            key: crate::keyboard_output::OutputKey,
+            direction: crate::keyboard_output::KeyDirection,
+        ) -> Result<(), String> {
+            self.events.push((key, direction));
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn timed_runner_dispatches_press_and_release_without_sleeping_for_zero_deadlines() {
+        use crate::keyboard_output::{KeyDirection, KeyboardOutput, OutputKey};
+
+        let schedule = vec![
+            ScheduledPlaybackEvent {
+                deadline_seconds: 0.0,
+                key: "q".to_owned(),
+                action: TimedAction::Press,
+                ctrl: false,
+            },
+            ScheduledPlaybackEvent {
+                deadline_seconds: 0.0,
+                key: "q".to_owned(),
+                action: TimedAction::Release,
+                ctrl: false,
+            },
+        ];
+        let mut output = KeyboardOutput::new(RecordingEmitter::default());
+
+        let result = run_timed_schedule(&schedule, &mut output, || false).unwrap();
+
+        assert_eq!(result, PlaybackRunResult::Completed);
+        assert_eq!(
+            output.emitter().events,
+            vec![
+                (OutputKey::Character('q'), KeyDirection::Press),
+                (OutputKey::Character('q'), KeyDirection::Release),
+            ]
+        );
+        assert_eq!(output.held_key_count(), 0);
+    }
+
+    #[test]
+    fn timed_runner_cancels_before_dispatch_and_releases_all_active_keys() {
+        use crate::keyboard_output::{KeyDirection, KeyboardOutput, OutputKey};
+
+        let schedule = vec![ScheduledPlaybackEvent {
+            deadline_seconds: 30.0,
+            key: "Q!".to_owned(),
+            action: TimedAction::Press,
+            ctrl: true,
+        }];
+        let mut output = KeyboardOutput::new(RecordingEmitter::default());
+        output.press_chord("q", false).unwrap();
+
+        let result = run_timed_schedule(&schedule, &mut output, || true).unwrap();
+
+        assert_eq!(result, PlaybackRunResult::Cancelled);
+        assert_eq!(
+            output.emitter().events,
+            vec![
+                (OutputKey::Character('q'), KeyDirection::Press),
+                (OutputKey::Character('q'), KeyDirection::Release),
+            ]
+        );
+        assert_eq!(output.held_key_count(), 0);
     }
 
     #[test]
