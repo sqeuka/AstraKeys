@@ -314,6 +314,16 @@ fn main() -> Result<(), slint::PlatformError> {
     ui.on_section_selected(move |section| {
         if let Some(ui) = weak.upgrade() {
             if section.as_str() == "trainer" {
+                // The Trainer reads the persisted playlist snapshot. Do not silently
+                // start a session from stale content while the Editor has a draft.
+                if has_unsaved_edits(&ui, &section_state.borrow()) {
+                    ui.set_active_section("editor".into());
+                    ui.set_status(
+                        "Save the current song before opening the Trainer.".into(),
+                    );
+                    return;
+                }
+
                 let selected = usize::try_from(ui.get_selected_song()).ok();
                 let song = selected.and_then(|index| {
                     section_state.borrow().songs.get(index).cloned()
