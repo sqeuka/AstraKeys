@@ -1,0 +1,8 @@
+[package]
+name = "astrakeys-platform"
+version = "0.1.0"
+description = "Native keyboard and operating-system adapters for AstraKeys"
+edition = "2021"
+
+[dependencies]
+astrakeys-core = { path = "../core" }
