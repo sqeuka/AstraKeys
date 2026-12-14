@@ -646,11 +646,17 @@ fn round_ties_even(value: f64) -> i32 {
     }
     let lower = value.floor();
     let fraction = value - lower;
-    let rounded = if fraction < 0.5 {
-        lower
-    } else if fraction > 0.5 {
-        lower + 1.0
-    } else if (lower as i64) % 2 == 0 {
+    // Floating-point duration arithmetic can turn an exact decimal half
+    // (for example 87.5%) into 87.49999999999999 on some targets.
+    // Normalize only sub-nanopoint noise before applying ties-to-even.
+    let half_delta = fraction - 0.5;
+    let rounded = if half_delta.abs() <= 1e-9 {
+        if (lower as i64) % 2 == 0 {
+            lower
+        } else {
+            lower + 1.0
+        }
+    } else if half_delta < 0.0 {
         lower
     } else {
         lower + 1.0
@@ -868,6 +874,14 @@ mod tests {
         assert_eq!(session.timing_scored(), 1);
         assert_eq!(session.timing_accuracy(), Some(100));
         assert_eq!(session.timing_errors_ms(), &[0.0]);
+    }
+
+    #[test]
+    fn round_ties_even_normalizes_floating_point_halfway_noise() {
+        assert_eq!(round_ties_even(87.49999999999999), 88);
+        assert_eq!(round_ties_even(86.49999999999999), 86);
+        assert_eq!(round_ties_even(87.50000000000001), 88);
+        assert_eq!(round_ties_even(88.50000000000001), 88);
     }
 
     #[test]
