@@ -511,6 +511,11 @@ impl TrainerSession {
         }
         if !group.keys.contains(&key) || actual_modifiers != group.modifiers {
             self.wrong += 1;
+            // Do not count hold durations from a chord attempt that was
+            // invalidated by a wrong key or modifier.
+            for held in self.held_keys.values_mut() {
+                held.expected_duration_seconds = None;
+            }
             self.pending.clear();
             self.pending_started_at = None;
             self.last_result = PracticeResult::Wrong;
@@ -753,6 +758,35 @@ mod tests {
         );
         assert_eq!(
             session.press('e', 2.2, TrainerInputModifiers::InferFromKey),
+            PracticeResult::Completed
+        );
+    }
+
+    #[test]
+    fn wrong_key_invalidates_hold_scores_for_an_incomplete_chord() {
+        let song = format!(
+            "{TIMED_MARKER}[qw] {{0ms press}} [qw] {{300ms release}}"
+        );
+        let mut session = TrainerSession::new(extract_practice_notes(&song, 0, None), 160.0);
+
+        assert_eq!(
+            session.press('q', 1.0, TrainerInputModifiers::InferFromKey),
+            PracticeResult::Partial
+        );
+        assert_eq!(
+            session.press('x', 1.05, TrainerInputModifiers::InferFromKey),
+            PracticeResult::Wrong
+        );
+        assert_eq!(session.release('q', 1.12), HoldDurationResult::Released);
+        assert_eq!(session.duration_scored(), 0);
+
+        // The chord can be retried after the held key has actually been released.
+        assert_eq!(
+            session.press('q', 2.0, TrainerInputModifiers::InferFromKey),
+            PracticeResult::Partial
+        );
+        assert_eq!(
+            session.press('w', 2.05, TrainerInputModifiers::InferFromKey),
             PracticeResult::Completed
         );
     }
