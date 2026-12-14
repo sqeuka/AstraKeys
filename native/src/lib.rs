@@ -7,3 +7,4 @@ pub mod notation;
 pub mod playback;
 pub mod playlist;
 pub mod trainer;
+pub mod keyboard_output;
