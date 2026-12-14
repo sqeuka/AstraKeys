@@ -43,6 +43,9 @@ Official references:
   three-second focus-switch countdown, adjustable 40–300 BPM tempo (5 BPM
   steps), and a Stop control; active keys are released on completion,
   cancellation, input failure, and output teardown.
+- Imports Standard MIDI/KAR files into timed notation on a 0.1 ms grid, preserving
+  tempo-map timing, simultaneous notes and the extended Ctrl keyboard range.
+  Percussion is ignored by default; sustain-pedal CC64 is not interpreted.
 - Exports saved songs as Standard MIDI files, preserving chord simultaneity and
   explicit timed-note durations; exports live in a separate preview folder and
   never alter the production playlist.
@@ -51,9 +54,10 @@ Official references:
 
 This is not a production replacement. The Trainer reads keys only while its
 practice area is focused inside the app; global/background keyboard capture,
-global hotkeys, pedal-bound playback, MIDI device I/O, audio output, MIDI
-import/conversion, transpose handling, and release/update workflows are still
-missing. Standard MIDI export from saved notation is implemented.
+global hotkeys, pedal-bound playback, MIDI device I/O, audio/video transcription,
+sustain-pedal import options, transpose handling, and release/update workflows
+are still missing. Standard MIDI import (.mid/.midi/.kar) and export are
+implemented.
 The Player currently supports experimental no-pedal playback only.
 
 Keyboard output currently uses Enigo's default Linux X11 backend; Linux Wayland

@@ -9,3 +9,4 @@ pub mod playlist;
 pub mod trainer;
 pub mod keyboard_output;
 pub mod midi_export;
+pub mod midi_import;

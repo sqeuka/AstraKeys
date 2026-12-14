@@ -1,0 +1,497 @@
+//! MIDI/KAR import into AstraKeys' absolute 0.1 ms timed notation.
+
+use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::path::Path;
+use std::ptr;
+
+use astrakeys_playback::midi_file::{astrakeys_parse_midi_file, MidiFileEvent};
+
+use crate::notation::{key_to_midi, ROBLOX_KEYS, TIMED_GRID_STEP_MS, TIMED_MARKER};
+
+const MAX_MIDI_FILE_BYTES: u64 = 64 * 1024 * 1024;
+const MAX_MIDI_EVENTS: usize = 2_000_000;
+const MAX_MIDI_SECONDS: f64 = 24.0 * 60.0 * 60.0;
+const GRID_UNITS_PER_SECOND: f64 = 1000.0 / TIMED_GRID_STEP_MS;
+const LOW_CTRL_KEYS: &str = "1234567890qwert";
+const HIGH_CTRL_KEYS: &str = "yuiopasdfghj";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MidiImportError {
+    UnsupportedExtension,
+    FileTooLarge,
+    FileRead(String),
+    Parser(i64),
+    TooManyEvents,
+    InvalidDuration,
+    NoPlayableNotes,
+}
+
+impl std::fmt::Display for MidiImportError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::UnsupportedExtension => formatter.write_str("Choose a .mid, .midi, or .kar file."),
+            Self::FileTooLarge => formatter.write_str("The MIDI file exceeds the 64 MiB import limit."),
+            Self::FileRead(error) => write!(formatter, "Could not read the MIDI file: {error}"),
+            Self::Parser(code) => {
+                let reason = match code {
+                    -21 => "invalid MIDI header",
+                    -22 => "invalid or truncated MIDI track",
+                    -23 => "MIDI type 2 is not supported",
+                    -24 => "invalid MIDI time division",
+                    _ => "invalid Standard MIDI File",
+                };
+                write!(formatter, "MIDI parse failed ({reason}, code {code}).")
+            }
+            Self::TooManyEvents => formatter.write_str("The MIDI file contains too many events (limit: 2,000,000)."),
+            Self::InvalidDuration => formatter.write_str("The MIDI file contains a time outside the supported 24-hour range."),
+            Self::NoPlayableNotes => formatter.write_str("No supported playable notes were found in this MIDI file."),
+        }
+    }
+}
+
+impl std::error::Error for MidiImportError {}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MidiImportResult {
+    pub notation: String,
+    pub note_count: usize,
+    pub skipped_pitch_count: usize,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Note {
+    start_seconds: f64,
+    end_seconds: f64,
+    pitch: u8,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct GridNote {
+    start: u64,
+    end: u64,
+    pitch: u8,
+    key: char,
+    ctrl: bool,
+}
+
+#[derive(Clone, Debug)]
+struct RenderEvent {
+    grid: u64,
+    priority: u8,
+    pitch: u8,
+    token: String,
+}
+
+fn parse_events(bytes: &[u8]) -> Result<(Vec<MidiFileEvent>, f64), MidiImportError> {
+    if bytes.len() as u64 > MAX_MIDI_FILE_BYTES {
+        return Err(MidiImportError::FileTooLarge);
+    }
+
+    let mut end_time = 0.0_f64;
+    let required = unsafe {
+        astrakeys_parse_midi_file(
+            bytes.as_ptr(),
+            bytes.len(),
+            ptr::null_mut(),
+            0,
+            &mut end_time,
+        )
+    };
+    if required < 0 {
+        return Err(MidiImportError::Parser(required));
+    }
+    let count = usize::try_from(required).map_err(|_| MidiImportError::TooManyEvents)?;
+    if count > MAX_MIDI_EVENTS {
+        return Err(MidiImportError::TooManyEvents);
+    }
+    if !end_time.is_finite() || !(0.0..=MAX_MIDI_SECONDS).contains(&end_time) {
+        return Err(MidiImportError::InvalidDuration);
+    }
+
+    let mut events = vec![MidiFileEvent::default(); count];
+    if count > 0 {
+        let parsed = unsafe {
+            astrakeys_parse_midi_file(
+                bytes.as_ptr(),
+                bytes.len(),
+                events.as_mut_ptr(),
+                events.len(),
+                &mut end_time,
+            )
+        };
+        if parsed < 0 {
+            return Err(MidiImportError::Parser(parsed));
+        }
+        if parsed != required {
+            return Err(MidiImportError::Parser(-25));
+        }
+    }
+    Ok((events, end_time))
+}
+
+fn collect_notes(events: &[MidiFileEvent], file_end_time: f64) -> Vec<Note> {
+    let mut active = HashMap::<(u8, u8), VecDeque<f64>>::new();
+    let mut notes = Vec::new();
+
+    for event in events {
+        // Match the existing converter's default: ignore MIDI percussion channel 10.
+        if event.channel == 9 {
+            continue;
+        }
+        if !event.time_seconds.is_finite()
+            || event.time_seconds < 0.0
+            || event.time_seconds > MAX_MIDI_SECONDS
+        {
+            continue;
+        }
+
+        let id = (event.channel, event.data1);
+        match event.event_type {
+            1 if event.data2 > 0 => {
+                active.entry(id).or_default().push_back(event.time_seconds);
+            }
+            2 => {
+                let mut queue_empty = false;
+                if let Some(queue) = active.get_mut(&id) {
+                    if let Some(start_seconds) = queue.pop_front() {
+                        notes.push(Note {
+                            start_seconds,
+                            end_seconds: event.time_seconds.max(start_seconds),
+                            pitch: event.data1,
+                        });
+                    }
+                    queue_empty = queue.is_empty();
+                }
+                if queue_empty {
+                    active.remove(&id);
+                }
+            }
+            // Controller events (including CC64) are intentionally ignored by
+            // default, matching the desktop converter's default setting.
+            _ => {}
+        }
+    }
+
+    for ((channel, pitch), queue) in active {
+        if channel == 9 {
+            continue;
+        }
+        for start_seconds in queue {
+            notes.push(Note {
+                start_seconds,
+                end_seconds: file_end_time.max(start_seconds),
+                pitch,
+            });
+        }
+    }
+    notes
+}
+
+fn notation_key_for_pitch(pitch: u8) -> Option<(char, bool)> {
+    match pitch {
+        21..=35 => LOW_CTRL_KEYS
+            .chars()
+            .nth(usize::from(pitch - 21))
+            .map(|key| (key, true)),
+        36..=96 => ROBLOX_KEYS
+            .chars()
+            .find(|key| key_to_midi(*key) == Some(i32::from(pitch)))
+            .map(|key| (key, false)),
+        97..=108 => HIGH_CTRL_KEYS
+            .chars()
+            .nth(usize::from(pitch - 97))
+            .map(|key| (key, true)),
+        _ => None,
+    }
+}
+
+fn seconds_to_grid(seconds: f64, origin: f64) -> Result<u64, MidiImportError> {
+    let relative = (seconds - origin).max(0.0);
+    if !relative.is_finite() || relative > MAX_MIDI_SECONDS {
+        return Err(MidiImportError::InvalidDuration);
+    }
+    Ok((relative * GRID_UNITS_PER_SECOND).round() as u64)
+}
+
+fn prepare_grid_notes(
+    notes: &[Note],
+) -> Result<(Vec<GridNote>, usize), MidiImportError> {
+    let mut supported = BTreeMap::<u8, Vec<Note>>::new();
+    let mut skipped = 0usize;
+
+    for note in notes {
+        if !note.start_seconds.is_finite()
+            || !note.end_seconds.is_finite()
+            || note.start_seconds < 0.0
+            || note.end_seconds < note.start_seconds
+        {
+            continue;
+        }
+        if notation_key_for_pitch(note.pitch).is_none() {
+            skipped += 1;
+            continue;
+        }
+        supported.entry(note.pitch).or_default().push(*note);
+    }
+    if supported.is_empty() {
+        return Err(MidiImportError::NoPlayableNotes);
+    }
+
+    // Normalize against the first supported note, just like the desktop converter.
+    let origin = supported
+        .values()
+        .flatten()
+        .map(|note| note.start_seconds)
+        .min_by(f64::total_cmp)
+        .ok_or(MidiImportError::NoPlayableNotes)?;
+
+    let mut output = Vec::new();
+    for (pitch, pitch_notes) in supported {
+        let (key, ctrl) =
+            notation_key_for_pitch(pitch).ok_or(MidiImportError::NoPlayableNotes)?;
+        let mut spans = Vec::with_capacity(pitch_notes.len());
+        for note in pitch_notes {
+            let start = seconds_to_grid(note.start_seconds, origin)?;
+            let end = seconds_to_grid(note.end_seconds, origin)?.max(start.saturating_add(1));
+            spans.push((start, end));
+        }
+        spans.sort_by_key(|(start, end)| (*start, *end));
+
+        // Merge same-pitch notes with an identical onset, then truncate an
+        // earlier hold when the same physical keyboard key is played again.
+        let mut merged: Vec<(u64, u64)> = Vec::with_capacity(spans.len());
+        for (start, end) in spans {
+            if let Some(last) = merged.last_mut() {
+                if last.0 == start {
+                    last.1 = last.1.max(end);
+                    continue;
+                }
+            }
+            merged.push((start, end));
+        }
+
+        for index in 0..merged.len() {
+            let (start, mut end) = merged[index];
+            if let Some((next_start, _)) = merged.get(index + 1) {
+                end = end.min(*next_start);
+            }
+            end = end.max(start.saturating_add(1));
+            output.push(GridNote {
+                start,
+                end,
+                pitch,
+                key,
+                ctrl,
+            });
+        }
+    }
+
+    output.sort_by_key(|note| (note.start, note.end, note.pitch));
+    if output.is_empty() {
+        return Err(MidiImportError::NoPlayableNotes);
+    }
+    Ok((output, skipped))
+}
+
+fn render_timed_notation(notes: &[GridNote]) -> String {
+    // Group notes only when both onset and release match. This produces proper
+    // bracketed chords without causing the timed parser to synthesize a
+    // different release for notes with different durations.
+    let mut groups = BTreeMap::<(u64, u64, bool), Vec<(u8, char)>>::new();
+    for note in notes {
+        groups
+            .entry((note.start, note.end, note.ctrl))
+            .or_default()
+            .push((note.pitch, note.key));
+    }
+
+    let mut events = Vec::<RenderEvent>::new();
+    for ((start, end, ctrl), mut keys) in groups {
+        keys.sort_by_key(|(pitch, _)| *pitch);
+        if !ctrl && keys.len() > 1 {
+            let chord: String = keys.iter().map(|(_, key)| *key).collect();
+            events.push(RenderEvent {
+                grid: start,
+                priority: 1,
+                pitch: keys[0].0,
+                token: format!("[{chord}] {{{start}g press}}"),
+            });
+            events.push(RenderEvent {
+                grid: end,
+                priority: 0,
+                pitch: keys[0].0,
+                token: format!("[{chord}] {{{end}g release}}"),
+            });
+        } else {
+            for (pitch, key) in keys {
+                let prefix = if ctrl { "~" } else { "" };
+                events.push(RenderEvent {
+                    grid: start,
+                    priority: 1,
+                    pitch,
+                    token: format!("{prefix}{key} {{{start}g press}}"),
+                });
+                events.push(RenderEvent {
+                    grid: end,
+                    priority: 0,
+                    pitch,
+                    token: format!("{prefix}{key} {{{end}g release}}"),
+                });
+            }
+        }
+    }
+
+    // Note-off events sort before note-on events at the same timestamp.
+    events.sort_by_key(|event| (event.grid, event.priority, event.pitch));
+    let tokens = events
+        .into_iter()
+        .map(|event| event.token)
+        .collect::<Vec<_>>()
+        .join(" ");
+    format!("{TIMED_MARKER}{tokens}")
+}
+
+/// Convert a Standard MIDI File byte buffer into portable AstraKeys timed notation.
+///
+/// Events are kept on a 0.1 ms integer grid, preserving tempo maps and exact
+/// note-on/note-off spacing. Drums are ignored by default; sustain CC64 is not
+/// interpreted by default, matching the existing desktop converter.
+pub fn import_midi_bytes(bytes: &[u8]) -> Result<MidiImportResult, MidiImportError> {
+    if bytes.len() as u64 > MAX_MIDI_FILE_BYTES {
+        return Err(MidiImportError::FileTooLarge);
+    }
+    if bytes.len() < 14 {
+        return Err(MidiImportError::Parser(-21));
+    }
+
+    let (events, end_time) = parse_events(bytes)?;
+    if end_time > MAX_MIDI_SECONDS {
+        return Err(MidiImportError::InvalidDuration);
+    }
+    let notes = collect_notes(&events, end_time);
+    if notes.is_empty() {
+        return Err(MidiImportError::NoPlayableNotes);
+    }
+    let (grid_notes, skipped_pitch_count) = prepare_grid_notes(&notes)?;
+    let note_count = grid_notes.len();
+    let notation = render_timed_notation(&grid_notes);
+
+    Ok(MidiImportResult {
+        notation,
+        note_count,
+        skipped_pitch_count,
+    })
+}
+
+pub fn import_midi_file(path: &Path) -> Result<MidiImportResult, MidiImportError> {
+    let extension = path
+        .extension()
+        .and_then(|value| value.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    if !matches!(extension.as_str(), "mid" | "midi" | "kar") {
+        return Err(MidiImportError::UnsupportedExtension);
+    }
+    let bytes = std::fs::read(path)
+        .map_err(|error| MidiImportError::FileRead(error.to_string()))?;
+    import_midi_bytes(&bytes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use astrakeys_playback::midi_file::{astrakeys_write_midi_file, MidiWriteNote};
+    use crate::notation::{parse_timed_note_text, TimedAction};
+
+    fn make_midi(notes: &[MidiWriteNote], bpm: f64) -> Vec<u8> {
+        let needed = unsafe {
+            astrakeys_write_midi_file(
+                notes.as_ptr(),
+                notes.len(),
+                bpm,
+                ptr::null_mut(),
+                0,
+            )
+        };
+        assert!(needed > 0);
+        let mut bytes = vec![0_u8; needed as usize];
+        let written = unsafe {
+            astrakeys_write_midi_file(
+                notes.as_ptr(),
+                notes.len(),
+                bpm,
+                bytes.as_mut_ptr(),
+                bytes.len(),
+            )
+        };
+        assert_eq!(written, needed);
+        bytes
+    }
+
+    #[test]
+    fn imports_timed_notes_and_keeps_simultaneous_onsets() {
+        let bytes = make_midi(
+            &[
+                MidiWriteNote { pitch: 53, velocity: 100, start_beats: 0.0, duration_beats: 0.5 },
+                MidiWriteNote { pitch: 55, velocity: 95, start_beats: 0.0, duration_beats: 1.0 },
+            ],
+            120.0,
+        );
+        let imported = import_midi_bytes(&bytes).unwrap();
+        assert_eq!(imported.note_count, 2);
+        let parsed = parse_timed_note_text(&imported.notation, 125.0, 120.0)
+            .unwrap()
+            .unwrap();
+        let presses: Vec<_> = parsed.iter().filter(|event| event.action == TimedAction::Press).collect();
+        let releases: Vec<_> = parsed.iter().filter(|event| event.action == TimedAction::Release).collect();
+        assert_eq!(presses.len(), 2);
+        assert!(presses.iter().all(|event| event.time_seconds.abs() < 0.00001));
+        assert_eq!(releases.len(), 2);
+        assert!((releases[0].time_seconds - 0.25).abs() < 0.0001);
+        assert!((releases[1].time_seconds - 0.5).abs() < 0.0001);
+    }
+
+    #[test]
+    fn equal_length_simultaneous_notes_are_rendered_as_a_true_chord() {
+        let bytes = make_midi(
+            &[
+                MidiWriteNote { pitch: 53, velocity: 100, start_beats: 0.0, duration_beats: 0.5 },
+                MidiWriteNote { pitch: 55, velocity: 100, start_beats: 0.0, duration_beats: 0.5 },
+            ],
+            120.0,
+        );
+        let imported = import_midi_bytes(&bytes).unwrap();
+        assert!(imported.notation.contains("[qw] {0g press}"));
+        assert!(imported.notation.contains("[qw] {2500g release}"));
+        let parsed = parse_timed_note_text(&imported.notation, 125.0, 120.0)
+            .unwrap()
+            .unwrap();
+        assert!(parsed.iter().any(|event| event.action == TimedAction::Press && event.key == "qw"));
+        assert!(parsed.iter().any(|event| event.action == TimedAction::Release && event.key == "qw"));
+    }
+
+    #[test]
+    fn imports_extended_ctrl_range_and_skips_unmapped_pitches() {
+        let bytes = make_midi(
+            &[
+                MidiWriteNote { pitch: 21, velocity: 100, start_beats: 0.0, duration_beats: 0.5 },
+                MidiWriteNote { pitch: 97, velocity: 100, start_beats: 0.5, duration_beats: 0.5 },
+                MidiWriteNote { pitch: 127, velocity: 100, start_beats: 1.0, duration_beats: 0.5 },
+            ],
+            120.0,
+        );
+        let imported = import_midi_bytes(&bytes).unwrap();
+        assert_eq!(imported.note_count, 2);
+        assert_eq!(imported.skipped_pitch_count, 1);
+        let parsed = parse_timed_note_text(&imported.notation, 125.0, 120.0)
+            .unwrap()
+            .unwrap();
+        assert!(parsed.iter().filter(|event| event.action == TimedAction::Press).all(|event| event.ctrl));
+    }
+
+    #[test]
+    fn empty_and_malformed_midi_files_are_rejected() {
+        assert_eq!(import_midi_bytes(&[]), Err(MidiImportError::Parser(-21)));
+        assert_eq!(import_midi_bytes(b"not midi data"), Err(MidiImportError::Parser(-21)));
+    }
+}

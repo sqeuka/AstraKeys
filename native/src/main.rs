@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 
 use astrakeys_native_spike::keyboard_output::NativeKeyboardOutput;
 use astrakeys_native_spike::midi_export::export_song_to_midi_bytes;
+use astrakeys_native_spike::midi_import::import_midi_file;
 use astrakeys_native_spike::playback::{
     build_song_playback_schedule, run_timed_schedule, PlaybackRunResult,
 };
@@ -146,6 +147,44 @@ impl AppState {
         });
         let index = self.songs.len() - 1;
 
+        if let Err(error) = self.save() {
+            self.songs.pop();
+            return Err(error);
+        }
+        Ok(index)
+    }
+
+    fn add_imported_song(&mut self, suggested_name: &str, content: String) -> Result<usize, String> {
+        if !self.writes_enabled {
+            return Err("Saving is disabled to protect the existing playlist.".into());
+        }
+
+        let clean_name: String = suggested_name
+            .chars()
+            .filter(|character| !character.is_control())
+            .take(96)
+            .collect();
+        let base = if clean_name.trim().is_empty() {
+            "Imported MIDI"
+        } else {
+            clean_name.trim()
+        };
+        let mut name = base.to_owned();
+        let mut suffix = 2usize;
+        while self
+            .songs
+            .iter()
+            .any(|song| song.name.eq_ignore_ascii_case(&name))
+        {
+            name = format!("{base} {suffix}");
+            suffix = suffix.saturating_add(1);
+        }
+
+        self.songs.push(SongRecord {
+            name,
+            content: sanitize_note_text(&content),
+        });
+        let index = self.songs.len() - 1;
         if let Err(error) = self.save() {
             self.songs.pop();
             return Err(error);
@@ -470,7 +509,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 let message = match section.as_str() {
                     "player" => "Player workspace selected. Live keyboard output is not connected in this preview.",
                     "editor" => "Editor workspace selected. Songs can be edited in the native playlist panel.",
-                    "converter" => "MIDI converter ready. Select a saved song and export it as a Standard MIDI file.",
+                    "converter" => "Import MIDI/KAR into timed notation or export the selected saved song.",
                     _ => "Workspace selected.",
                 };
                 ui.set_status(message.into());
@@ -623,6 +662,65 @@ fn main() -> Result<(), slint::PlatformError> {
             tempo_state.set(bpm);
             ui.set_playback_bpm_label(format!("{bpm} BPM").into());
             ui.set_status(format!("No-pedal playback tempo set to {bpm} BPM.").into());
+        }
+    });
+
+    let weak = ui.as_weak();
+    let import_state = state.clone();
+    ui.on_midi_import_requested(move || {
+        let Some(ui) = weak.upgrade() else {
+            return;
+        };
+        if ui.get_playback_active() {
+            ui.set_status("Stop playback before importing a MIDI file.".into());
+            return;
+        }
+        if has_unsaved_edits(&ui, &import_state.borrow()) {
+            ui.set_status("Save the current song before importing MIDI.".into());
+            return;
+        }
+
+        let source = ui.get_midi_import_path().to_string();
+        let source = source.trim().trim_matches('"').to_owned();
+        if source.is_empty() {
+            ui.set_status("Enter the full path to a .mid, .midi, or .kar file.".into());
+            return;
+        }
+
+        let imported = match import_midi_file(std::path::Path::new(&source)) {
+            Ok(imported) => imported,
+            Err(error) => {
+                ui.set_status(format!("MIDI import failed: {error}").into());
+                return;
+            }
+        };
+        let imported_notes = imported.note_count;
+        let skipped_pitches = imported.skipped_pitch_count;
+        let suggested_name = std::path::Path::new(&source)
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .filter(|stem| !stem.trim().is_empty())
+            .unwrap_or("Imported MIDI")
+            .to_owned();
+
+        let selected = import_state
+            .borrow_mut()
+            .add_imported_song(&suggested_name, imported.notation);
+        match selected {
+            Ok(index) => {
+                let state = import_state.borrow();
+                refresh_playlist_ui(
+                    &ui,
+                    &state,
+                    Some(index),
+                    &format!(
+                        "MIDI imported: {imported_notes} notes added, {skipped_pitches} pitches skipped."
+                    ),
+                );
+            }
+            Err(error) => {
+                ui.set_status(format!("Could not add imported MIDI to the playlist: {error}").into());
+            }
         }
     });
 
