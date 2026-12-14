@@ -1,7 +1,10 @@
 //! Timing and transport policy shared by native playback frontends.
 
 use crate::keyboard_output::{KeyEmitter, KeyboardOutput, KeyboardOutputError};
-use crate::notation::{TimedAction, TimedEvent};
+use crate::notation::{
+    is_valid_key, parse_playback_chord, parse_timed_note_text, sanitize_note_text, TimedAction,
+    TimedEvent, TIMED_MARKER, TRANSPOSE_END, TRANSPOSE_START,
+};
 use std::hint::spin_loop;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -22,6 +25,9 @@ pub enum PlaybackScheduleError {
     InvalidLimit,
     InvalidEventTime,
     EmptyEventKey,
+    EmptySong,
+    InvalidTempo,
+    UnsupportedTranspose,
 }
 
 /// Build a stable speed-adjusted schedule from parsed timed events.
@@ -85,6 +91,128 @@ pub fn build_timed_playback_schedule(
             ctrl: event.ctrl,
         })
         .collect())
+}
+
+
+/// Build a no-pedal schedule from ordinary or timed AstraKeys notation.
+///
+/// Ordinary notes use the existing BPM interval and a short 35 ms key pulse.
+/// Timed notation preserves its explicit press/release timestamps. Transpose
+/// markers are rejected for now rather than silently playing the wrong keys.
+pub fn build_song_playback_schedule(
+    song: &str,
+    bpm: i32,
+    speed: f64,
+) -> Result<Vec<ScheduledPlaybackEvent>, PlaybackScheduleError> {
+    let normalized = sanitize_note_text(song);
+    if normalized.is_empty() {
+        return Err(PlaybackScheduleError::EmptySong);
+    }
+    if normalized.contains(TRANSPOSE_START) || normalized.contains(TRANSPOSE_END) {
+        return Err(PlaybackScheduleError::UnsupportedTranspose);
+    }
+
+    let (interval_seconds, tap_seconds) = no_pedal_timing(bpm, speed);
+    let events = if normalized.starts_with(TIMED_MARKER) {
+        parse_timed_note_text(
+            &normalized,
+            interval_seconds * 1000.0,
+            tap_seconds * 1000.0,
+        )
+        .map_err(|_| PlaybackScheduleError::InvalidEventTime)?
+        .ok_or(PlaybackScheduleError::EmptySong)?
+    } else {
+        build_plain_note_events(&normalized, interval_seconds, tap_seconds)
+    };
+
+    build_timed_playback_schedule(&events, speed, 0, 0.0)
+}
+
+fn build_plain_note_events(
+    song: &str,
+    interval_seconds: f64,
+    tap_seconds: f64,
+) -> Vec<TimedEvent> {
+    let chars: Vec<char> = song.chars().collect();
+    let mut events = Vec::new();
+    let mut index = 0;
+    let mut time_seconds = 0.0;
+    let mut ctrl_pending = false;
+
+    while index < chars.len() {
+        let current = chars[index];
+        if current.is_whitespace() {
+            index += 1;
+            continue;
+        }
+        if current == '~' {
+            ctrl_pending = true;
+            index += 1;
+            continue;
+        }
+        if current == TRANSPOSE_START || current == TRANSPOSE_END {
+            // The public builder rejects transpose markers before reaching here.
+            index += 1;
+            continue;
+        }
+
+        let parsed = parse_playback_chord(song, index, ctrl_pending);
+        if parsed.next_index <= index {
+            index += 1;
+            continue;
+        }
+        ctrl_pending = parsed.ctrl_pending;
+
+        let no_ctrl: String = parsed
+            .no_ctrl
+            .into_iter()
+            .filter(|key| is_valid_key(*key))
+            .collect();
+        let with_ctrl: String = parsed
+            .with_ctrl
+            .into_iter()
+            .filter(|key| is_valid_key(*key))
+            .collect();
+
+        let mut has_note = false;
+        if !no_ctrl.is_empty() {
+            events.push(TimedEvent {
+                time_seconds,
+                key: no_ctrl.clone(),
+                action: TimedAction::Press,
+                ctrl: false,
+            });
+            events.push(TimedEvent {
+                time_seconds: time_seconds + tap_seconds,
+                key: no_ctrl,
+                action: TimedAction::Release,
+                ctrl: false,
+            });
+            has_note = true;
+        }
+        if !with_ctrl.is_empty() {
+            events.push(TimedEvent {
+                time_seconds,
+                key: with_ctrl.clone(),
+                action: TimedAction::Press,
+                ctrl: true,
+            });
+            events.push(TimedEvent {
+                time_seconds: time_seconds + tap_seconds,
+                key: with_ctrl,
+                action: TimedAction::Release,
+                ctrl: false,
+            });
+            has_note = true;
+        }
+
+        if has_note {
+            time_seconds += interval_seconds;
+        }
+        index = parsed.next_index;
+    }
+
+    events
 }
 
 /// Normalize legacy BPM values: non-positive values use the default and the
@@ -416,6 +544,64 @@ mod tests {
             ]
         );
         assert_eq!(output.held_key_count(), 0);
+    }
+
+
+    #[test]
+    fn plain_song_schedule_keeps_single_notes_separate_and_chords_simultaneous() {
+        let schedule = build_song_playback_schedule("qwe [asd]", 120, 1.0).unwrap();
+        let presses: Vec<_> = schedule
+            .iter()
+            .filter(|event| event.action == TimedAction::Press)
+            .map(|event| (event.deadline_seconds, event.key.as_str()))
+            .collect();
+        assert_eq!(
+            presses,
+            vec![(0.0, "q"), (0.5, "w"), (1.0, "e"), (1.5, "asd")]
+        );
+    }
+
+    #[test]
+    fn plain_song_schedule_preserves_ctrl_chord_groups() {
+        let schedule = build_song_playback_schedule("[q~we]", 120, 1.0).unwrap();
+        let presses: Vec<_> = schedule
+            .iter()
+            .filter(|event| event.action == TimedAction::Press)
+            .map(|event| (event.deadline_seconds, event.key.as_str(), event.ctrl))
+            .collect();
+        assert_eq!(presses, vec![(0.0, "q", false), (0.0, "we", true)]);
+    }
+
+    #[test]
+    fn timed_song_schedule_uses_explicit_press_release_timestamps() {
+        let source = "q {0ms press} q {120ms release} w {500ms press} w {620ms release}";
+        let schedule = build_song_playback_schedule(source, 120, 1.0).unwrap();
+        let events: Vec<_> = schedule
+            .iter()
+            .map(|event| (event.deadline_seconds, event.key.as_str(), event.action))
+            .collect();
+        assert_eq!(
+            events,
+            vec![
+                (0.0, "q", TimedAction::Press),
+                (0.12, "q", TimedAction::Release),
+                (0.5, "w", TimedAction::Press),
+                (0.62, "w", TimedAction::Release),
+            ]
+        );
+    }
+
+    #[test]
+    fn song_schedule_reports_empty_and_unsupported_transpose_input() {
+        assert_eq!(
+            build_song_playback_schedule("   ", 120, 1.0),
+            Err(PlaybackScheduleError::EmptySong)
+        );
+        let transpose = format!("{TRANSPOSE_START}2{TRANSPOSE_END} q");
+        assert_eq!(
+            build_song_playback_schedule(&transpose, 120, 1.0),
+            Err(PlaybackScheduleError::UnsupportedTranspose)
+        );
     }
 
     #[test]
