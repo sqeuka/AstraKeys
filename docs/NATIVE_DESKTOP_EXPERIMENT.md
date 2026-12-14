@@ -16,8 +16,11 @@ the current production application.
   untouched and preserves unsaved editor text after failed operations.
 - Dedicated native Trainer workspace that loads the selected playlist song,
   shows the current/upcoming notes and live accuracy/progress/rhythm counters.
-- Focused, in-window keyboard scoring with Ctrl/Shift/Alt handling; this is not
-  a global keyboard hook and only receives input while its practice area has focus.
+- Focused, in-window keyboard scoring with Ctrl/Shift/Alt handling.
+- Separate hold-duration accuracy for timed notes, with a ±15% target-duration
+  tolerance and feedback for holds that are too short or too long.
+- Input-state cleanup when the practice area loses focus; this is not a global
+  keyboard hook and only receives key events while its practice area has focus.
 
 ## Isolation and limitations
 
@@ -26,10 +29,10 @@ It copies the file once into \`AstraKeys-Native-Preview/playlist.json\`; all
 subsequent mutations are confined to that preview copy.
 
 This is not yet a production replacement. Global/background keyboard input,
-key-hold duration scoring, MIDI device I/O, audio output, playback orchestration,
-full editor workflows, MIDI conversion, and update support are still missing.
-The in-window Trainer currently scores key/modifier correctness and relative
-onset timing for timed notation; it does not yet score how long a key is held.
+MIDI device I/O, audio output, playback orchestration, full editor workflows,
+MIDI conversion, and update support are still missing. The in-window Trainer
+scores key/modifier correctness, relative onset timing, and timed-note hold
+duration; hold scores are discarded when the practice area loses focus.
 The Python/PyQt application remains the only complete production application.
 
 ## Build
@@ -47,7 +50,6 @@ Slint attribution is documented in \`native/README.md\`, alongside its
 royalty-free desktop application license reference.
 
 Migration remains incremental: preserve notation and timing compatibility,
-complete hold-duration scoring and a global keyboard adapter, port MIDI/audio
-and playback orchestration behind explicit platform interfaces, then validate
-real Windows/macOS/Linux playback and feature parity before a release replacement
-is promoted to production.
+port a global keyboard adapter plus MIDI/audio and playback orchestration behind
+explicit platform interfaces, then validate real Windows/macOS/Linux playback
+and feature parity before a release replacement is promoted to production.

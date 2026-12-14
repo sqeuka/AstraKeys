@@ -583,6 +583,16 @@ impl TrainerSession {
         self.last_result
     }
 
+    /// Cancel incomplete input when the practice area loses focus.
+    /// No timing score is recorded because the corresponding key-up may be
+    /// delivered to another application.
+    pub fn cancel_active_input(&mut self) {
+        self.pending.clear();
+        self.held_keys.clear();
+        self.group_index = 0;
+        self.pending_started_at = None;
+    }
+
     /// Register a key-up and score its hold duration when the note is timed.
     pub fn release(&mut self, key: char, timestamp: f64) -> HoldDurationResult {
         if !timestamp.is_finite() || timestamp < 0.0 {
@@ -745,6 +755,29 @@ mod tests {
             session.press('e', 2.2, TrainerInputModifiers::InferFromKey),
             PracticeResult::Completed
         );
+    }
+
+    #[test]
+    fn focus_loss_clears_partial_chord_and_stale_held_key_state() {
+        let mut session = TrainerSession::new(extract_practice_notes("[qw]", 0, None), 160.0);
+        assert_eq!(
+            session.press('q', 1.0, TrainerInputModifiers::InferFromKey),
+            PracticeResult::Partial
+        );
+
+        session.cancel_active_input();
+
+        assert!(session.pending_keys().is_empty());
+        assert_eq!(session.release('q', 1.2), HoldDurationResult::Ignored);
+        assert_eq!(
+            session.press('q', 2.0, TrainerInputModifiers::InferFromKey),
+            PracticeResult::Partial
+        );
+        assert_eq!(
+            session.press('w', 2.1, TrainerInputModifiers::InferFromKey),
+            PracticeResult::Completed
+        );
+        assert_eq!(session.wrong(), 0);
     }
 
     #[test]

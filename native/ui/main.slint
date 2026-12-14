@@ -159,6 +159,7 @@ export component MainWindow inherits Window {
     callback song-selected(int);
     callback trainer-key-pressed(string, bool, bool, bool, bool);
     callback trainer-key-released(string);
+    callback trainer-input-focus-lost();
     callback trainer-restart-requested();
     callback about-requested();
 
@@ -535,6 +536,9 @@ export component MainWindow inherits Window {
                                         } else {
                                             reject
                                         }
+                                    }
+                                    focus-lost(reason) => {
+                                        root.trainer-input-focus-lost();
                                     }
 
                                     VerticalBox {

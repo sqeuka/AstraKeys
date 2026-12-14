@@ -36,14 +36,17 @@ Official references:
   key accuracy and relative rhythm feedback.
 - Scores key presses from the focused in-window practice area, including
   Ctrl/Shift/Alt requirements and shifted symbols.
+- Measures key hold duration for timed notes, with a ±15% target tolerance and
+  separate too-short/too-long feedback.
+- Clears incomplete chord and held-key state when the practice area loses focus.
 
 ## Still not implemented
 
 This is not a production replacement. The Trainer reads keys only while its
 practice area is focused inside the app; global/background keyboard capture is
-not connected. Hold-duration scoring, MIDI device I/O, audio output, and actual
-playback are also not implemented in the prototype. The current Trainer scores
-correct keys/modifiers and relative onset timing for timed notation. The
+not connected. MIDI device I/O, audio output, and actual playback are also not
+implemented in the prototype. The current Trainer scores correct keys/modifiers,
+relative onset timing, and hold duration for timed notation. The
 production Python/PyQt app remains the only complete application.
 
 ## Build and test

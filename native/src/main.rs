@@ -652,6 +652,32 @@ fn main() -> Result<(), slint::PlatformError> {
     });
 
     let weak = ui.as_weak();
+    let lost_trainer = trainer_state.clone();
+    let lost_state = state.clone();
+    ui.on_trainer_input_focus_lost(move || {
+        {
+            let mut session = lost_trainer.borrow_mut();
+            if let Some(session) = session.as_mut() {
+                session.cancel_active_input();
+            }
+        }
+        if let Some(ui) = weak.upgrade() {
+            let song_name = usize::try_from(ui.get_selected_song())
+                .ok()
+                .and_then(|index| lost_state.borrow().songs.get(index).map(|song| song.name.clone()))
+                .unwrap_or_else(|| "Selected song".to_owned());
+            let session = lost_trainer.borrow();
+            refresh_trainer_ui(
+                &ui,
+                session.as_ref(),
+                &song_name,
+                Some("Input paused. Click the keyboard area to continue."),
+            );
+            ui.set_status("Practice input was reset because the input area lost focus.".into());
+        }
+    });
+
+    let weak = ui.as_weak();
     ui.on_about_requested(move || {
         if let Some(ui) = weak.upgrade() {
             ui.set_status(
