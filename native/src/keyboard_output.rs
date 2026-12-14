@@ -249,7 +249,8 @@ impl<E: KeyEmitter> KeyboardOutput<E> {
     /// Release every key and modifier still owned by this output object.
     /// This must be called on stop, cancellation, and application shutdown.
     pub fn release_all(&mut self) -> Result<(), KeyboardOutputError> {
-        let keys: Vec<char> = self.held.keys().copied().collect();
+        let mut keys: Vec<char> = self.held.keys().copied().collect();
+        keys.sort_unstable();
         let mut first_error = None;
 
         for key in keys {
@@ -466,15 +467,15 @@ mod tests {
     #[test]
     fn release_all_clears_a_chord_and_all_modifiers() {
         let mut output = KeyboardOutput::new(FakeEmitter::default());
-        output.press_chord("[qwe]", true).unwrap();
+        output.press_chord("qwe", true).unwrap();
         output.release_all().unwrap();
 
         let emitter = output.emitter();
         assert_eq!(output.held_key_count(), 0);
         assert!(emitter.events.ends_with(&[
             (OutputKey::Character('e'), KeyDirection::Release),
-            (OutputKey::Character('w'), KeyDirection::Release),
             (OutputKey::Character('q'), KeyDirection::Release),
+            (OutputKey::Character('w'), KeyDirection::Release),
             (OutputKey::Control, KeyDirection::Release),
         ]));
     }
