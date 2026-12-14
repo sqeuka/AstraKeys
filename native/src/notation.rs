@@ -812,6 +812,7 @@ mod tests {
         );
     }
 
+    #[test]
     fn timed_parser_preserves_explicit_press_and_release_events() {
         let events = parse_timed_note_text(
             "q {0ms press} q {120ms release}",
@@ -826,6 +827,55 @@ mod tests {
         assert_eq!(events[0].time_seconds, 0.0);
         assert_eq!(events[1].time_seconds, 0.12);
         assert_eq!(events[0].key, "q");
+    }
+
+    #[test]
+    fn timed_parser_does_not_release_a_whole_chord_for_a_partial_release() {
+        let events = parse_timed_note_text(
+            "[qwe] {0ms press} [qw] {300ms release}",
+            150.0,
+            120.0,
+        )
+        .unwrap()
+        .unwrap();
+
+        assert_eq!(
+            events
+                .iter()
+                .filter(|event| event.action == TimedAction::Release && event.key == "qwe")
+                .count(),
+            1
+        );
+        assert_eq!(
+            events
+                .iter()
+                .filter(|event| event.action == TimedAction::Release && event.key == "qw")
+                .count(),
+            1
+        );
+        assert_eq!(events[0].action, TimedAction::Press);
+        assert_eq!(events[0].key, "qwe");
+        assert_eq!(events[1].action, TimedAction::Release);
+        assert_eq!(events[1].key, "qwe");
+        assert_eq!(events[2].action, TimedAction::Release);
+        assert_eq!(events[2].key, "qw");
+    }
+
+    #[test]
+    fn timed_parser_does_not_synthesize_duplicate_for_full_chord_release() {
+        let events = parse_timed_note_text(
+            "[qwe] {0ms press} [qwe] {300ms release}",
+            150.0,
+            120.0,
+        )
+        .unwrap()
+        .unwrap();
+
+        assert_eq!(events.len(), 2);
+        assert_eq!(events[0].action, TimedAction::Press);
+        assert_eq!(events[1].action, TimedAction::Release);
+        assert_eq!(events[1].key, "qwe");
+        assert_eq!(events[1].time_seconds, 0.3);
     }
 
     #[test]
