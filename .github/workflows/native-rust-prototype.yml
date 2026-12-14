@@ -51,8 +51,10 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
 
       - name: Compile and run Rust tests
+        shell: bash
         working-directory: native
         run: |
+          set -euo pipefail
           cargo test
           cargo build --release
 

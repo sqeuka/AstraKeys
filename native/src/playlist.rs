@@ -21,6 +21,17 @@ pub struct SongRecord {
 }
 
 /// Resolve the platform's per-user data root without creating directories.
+fn is_absolute_for_os(path: &Path, operating_system: &str) -> bool {
+    if operating_system.eq_ignore_ascii_case("windows") {
+        path.is_absolute()
+    } else {
+        // XDG_DATA_HOME is a POSIX path even when this policy is tested from
+        // a Windows runner that emulates Linux or macOS.
+        path.to_string_lossy().starts_with('/')
+    }
+}
+
+/// Resolve the platform's per-user data root without creating directories.
 pub fn resolve_data_root(
     operating_system: &str,
     home: &Path,
@@ -38,7 +49,7 @@ pub fn resolve_data_root(
         home.join("Library").join("Application Support")
     } else {
         xdg_data_home
-            .filter(|path| path.is_absolute())
+            .filter(|path| is_absolute_for_os(path, operating_system))
             .map(Path::to_path_buf)
             .unwrap_or_else(|| home.join(".local").join("share"))
     }
