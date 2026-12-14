@@ -95,8 +95,10 @@ fn export_song_file(
         .map_err(|error| format!("System clock error: {error}"))?
         .as_nanos();
     let temporary = export_dir.join(format!(".{stem}-{}-{nonce}.tmp", std::process::id()));
-    std::fs::write(&temporary, &bytes)
-        .map_err(|error| format!("Could not write temporary MIDI export: {error}"))?;
+    if let Err(error) = std::fs::write(&temporary, &bytes) {
+        let _ = std::fs::remove_file(&temporary);
+        return Err(format!("Could not write temporary MIDI export: {error}"));
+    }
     if let Err(error) = std::fs::rename(&temporary, &destination) {
         let _ = std::fs::remove_file(&temporary);
         return Err(format!("Could not finalize MIDI export: {error}"));
@@ -1043,9 +1045,42 @@ mod tests {
 
     #[test]
     fn export_stem_cannot_escape_the_exports_directory() {
-        assert_eq!(safe_export_stem("../../notes: test?.mid"), "____notes_ test_.mid");
+        assert_eq!(safe_export_stem("../../notes: test?.mid"), "_.._notes_ test_.mid");
         assert_eq!(safe_export_stem("..."), "Untitled");
         assert_eq!(safe_export_stem("My song"), "My song");
+    }
+
+    #[test]
+    fn midi_export_writes_a_valid_file_without_overwriting_previous_exports() {
+        use std::time::{SystemTime, UNIX_EPOCH};
+
+        let unique = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("system clock should be after UNIX_EPOCH")
+            .as_nanos();
+        let directory = std::env::temp_dir().join(format!(
+            "astrakeys-native-midi-export-{}-{unique}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&directory).expect("test directory should be created");
+        let preview_path = directory.join("playlist.json");
+        let song = SongRecord {
+            name: "../../safe: song?".to_owned(),
+            content: "[qwe]".to_owned(),
+        };
+
+        let first = export_song_file(&song, 120, &preview_path)
+            .expect("first MIDI export should succeed");
+        let second = export_song_file(&song, 120, &preview_path)
+            .expect("second MIDI export should succeed");
+
+        assert_eq!(first.parent(), Some(directory.join("exports").as_path()));
+        assert_ne!(first, second);
+        let bytes = std::fs::read(&first).expect("first export should be readable");
+        assert!(bytes.starts_with(b"MThd"));
+        assert!(first.file_name().unwrap().to_string_lossy().starts_with("AstraKeys-"));
+
+        let _ = std::fs::remove_dir_all(directory);
     }
 
     #[test]
