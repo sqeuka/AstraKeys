@@ -6,7 +6,8 @@ use astrakeys_native_spike::playlist::{
     default_playlist_paths, load_or_import_preview_playlist, save_playlist, SongRecord,
 };
 use astrakeys_native_spike::trainer::{
-    extract_practice_notes, ModifierMask, PracticeResult, TrainerInputModifiers, TrainerSession,
+    extract_practice_notes, HoldDurationResult, ModifierMask, PracticeResult,
+    TrainerInputModifiers, TrainerSession,
 };
 use astrakeys_native_spike::notation::{get_keyboard_parts, is_valid_key};
 use std::time::Instant;
@@ -217,6 +218,7 @@ fn refresh_trainer_ui(
         ui.set_trainer_progress("0%".into());
         ui.set_trainer_accuracy("—".into());
         ui.set_trainer_rhythm("—".into());
+        ui.set_trainer_duration("—".into());
         ui.set_trainer_correct("0".into());
         ui.set_trainer_wrong("0".into());
         ui.set_trainer_hint("No song selected.".into());
@@ -259,6 +261,13 @@ fn refresh_trainer_ui(
     ui.set_trainer_rhythm(
         session
             .timing_accuracy()
+            .map(|value| format!("{value}%"))
+            .unwrap_or_else(|| "—".to_owned())
+            .into(),
+    );
+    ui.set_trainer_duration(
+        session
+            .duration_accuracy()
             .map(|value| format!("{value}%"))
             .unwrap_or_else(|| "—".to_owned())
             .into(),
@@ -593,6 +602,52 @@ fn main() -> Result<(), slint::PlatformError> {
                 None
             };
             refresh_trainer_ui(&ui, trainer.as_ref(), &song_name, feedback);
+        }
+    });
+
+    let weak = ui.as_weak();
+    let release_trainer = trainer_state.clone();
+    let release_epoch = trainer_started_at.clone();
+    let release_state = state.clone();
+    ui.on_trainer_key_released(move |key| {
+        if key.chars().count() != 1 {
+            return;
+        }
+        let Some(character) = key.chars().next() else {
+            return;
+        };
+        let timestamp = release_epoch.borrow().elapsed().as_secs_f64();
+        let result = {
+            let mut trainer = release_trainer.borrow_mut();
+            let Some(session) = trainer.as_mut() else {
+                return;
+            };
+            session.release(character, timestamp)
+        };
+
+        let feedback = match result {
+            HoldDurationResult::WithinTolerance => {
+                Some("Hold duration is accurate (at least 85% of target).")
+            }
+            HoldDurationResult::TooShort => {
+                Some("Held too briefly. Aim for at least 85% of the target duration.")
+            }
+            HoldDurationResult::TooLong => {
+                Some("Held too long. Release closer to the target duration.")
+            }
+            HoldDurationResult::Released | HoldDurationResult::Ignored => None,
+        };
+        let Some(feedback) = feedback else {
+            return;
+        };
+
+        if let Some(ui) = weak.upgrade() {
+            let song_name = usize::try_from(ui.get_selected_song())
+                .ok()
+                .and_then(|index| release_state.borrow().songs.get(index).map(|song| song.name.clone()))
+                .unwrap_or_else(|| "Selected song".to_owned());
+            let trainer = release_trainer.borrow();
+            refresh_trainer_ui(&ui, trainer.as_ref(), &song_name, Some(feedback));
         }
     });
 
