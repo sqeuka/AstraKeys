@@ -1,4 +1,9 @@
-import { HorizontalBox, VerticalBox } from "std-widgets.slint";
+import { HorizontalBox, VerticalBox, TextEdit } from "std-widgets.slint";
+
+export struct SongItem {
+    title: string,
+    detail: string,
+}
 
 component NavItem inherits Rectangle {
     in property <string> caption;
@@ -101,12 +106,10 @@ component SongRow inherits Rectangle {
             }
         }
 
-        Rectangle {
-            horizontal-stretch: 1;
-        }
+        Rectangle { horizontal-stretch: 1; }
 
         Text {
-            text: active ? "PLAYING" : "···";
+            text: active ? "SELECTED" : "···";
             color: active ? #e2bd69 : #6f7d8c;
             font-size: 9px;
             font-weight: 700;
@@ -119,7 +122,7 @@ component SongRow inherits Rectangle {
 }
 
 export component MainWindow inherits Window {
-    title: "AstraKeys · Native Prototype";
+    title: "AstraKeys · Native Preview";
     preferred-width: 1180px;
     preferred-height: 760px;
     min-width: 940px;
@@ -127,11 +130,20 @@ export component MainWindow inherits Window {
     background: #0b0f14;
 
     in-out property <string> active-section: "player";
-    in-out property <string> status: "Native shell prototype · production player is unchanged";
+    in-out property <string> status: "Loading local playlist…";
+    in property <[SongItem]> songs: [];
+    in property <string> song-count: "0 SONGS";
+    in-out property <int> selected-song: -1;
+    in-out property <string> edit-title: "";
+    in-out property <string> edit-content: "";
+    in property <bool> save-enabled: true;
 
     callback section-selected(string);
     callback play-requested();
     callback add-song-requested();
+    callback save-song-requested();
+    callback remove-song-requested();
+    callback song-selected(int);
     callback about-requested();
 
     VerticalBox {
@@ -140,8 +152,6 @@ export component MainWindow inherits Window {
         Rectangle {
             height: 66px;
             background: #111820;
-            border-color: #26313e;
-            border-width: 0px;
 
             HorizontalBox {
                 padding-left: 24px;
@@ -173,7 +183,7 @@ export component MainWindow inherits Window {
                         font-weight: 700;
                     }
                     Text {
-                        text: "NATIVE DESKTOP EXPERIMENT";
+                        text: "NATIVE PREVIEW";
                         color: #8795a5;
                         font-size: 9px;
                         letter-spacing: 1.1px;
@@ -183,7 +193,7 @@ export component MainWindow inherits Window {
                 Rectangle { horizontal-stretch: 1; }
 
                 Text {
-                    text: "RUST  ·  SLINT 1.19.1";
+                    text: "RUST  ·  SLINT";
                     color: #b7a16d;
                     font-size: 10px;
                     font-weight: 650;
@@ -200,7 +210,7 @@ export component MainWindow inherits Window {
             spacing: 0px;
 
             Rectangle {
-                width: 226px;
+                width: 210px;
                 background: #10161e;
 
                 VerticalBox {
@@ -253,14 +263,6 @@ export component MainWindow inherits Window {
                         background: #27323f;
                     }
 
-                    Text {
-                        text: "CURRENT BUILD";
-                        color: #6f8092;
-                        font-size: 10px;
-                        font-weight: 700;
-                        letter-spacing: 1.2px;
-                    }
-
                     Rectangle {
                         background: #17212b;
                         border-radius: 8px;
@@ -268,13 +270,13 @@ export component MainWindow inherits Window {
                             padding: 11px;
                             spacing: 5px;
                             Text {
-                                text: "Prototype mode";
+                                text: "SAFE PREVIEW";
                                 color: #e4c57f;
-                                font-size: 12px;
-                                font-weight: 650;
+                                font-size: 11px;
+                                font-weight: 700;
                             }
                             Text {
-                                text: "No production files or settings are read or changed.";
+                                text: "Your desktop playlist is copied once. Native edits stay in a separate folder.";
                                 color: #8d9bab;
                                 font-size: 10px;
                                 wrap: word-wrap;
@@ -297,8 +299,8 @@ export component MainWindow inherits Window {
                 background: #0b1016;
 
                 VerticalBox {
-                    padding: 26px;
-                    spacing: 18px;
+                    padding: 24px;
+                    spacing: 16px;
 
                     HorizontalBox {
                         spacing: 10px;
@@ -307,13 +309,13 @@ export component MainWindow inherits Window {
                         VerticalBox {
                             spacing: 4px;
                             Text {
-                                text: root.active-section == "player" ? "Player workspace" : root.active-section == "trainer" ? "Trainer workspace" : root.active-section == "editor" ? "Composition editor" : "MIDI converter";
+                                text: root.active-section == "player" ? "Your playlist" : root.active-section == "trainer" ? "Trainer preview" : root.active-section == "editor" ? "Composition editor" : "MIDI converter";
                                 color: #edf1f5;
                                 font-size: 23px;
                                 font-weight: 700;
                             }
                             Text {
-                                text: "A cleaner native shell, designed to keep the workspace focused.";
+                                text: "Edit songs locally. The original AstraKeys playlist remains untouched.";
                                 color: #8492a2;
                                 font-size: 11px;
                             }
@@ -329,131 +331,90 @@ export component MainWindow inherits Window {
                     }
 
                     HorizontalBox {
-                        spacing: 15px;
+                        spacing: 14px;
                         vertical-stretch: 1;
 
                         Rectangle {
-                            horizontal-stretch: 7;
+                            horizontal-stretch: 6;
                             background: #121a23;
                             border-radius: 13px;
                             border-width: 1px;
                             border-color: #25313f;
 
                             VerticalBox {
-                                padding: 19px;
-                                spacing: 14px;
-
-                                HorizontalBox {
-                                    spacing: 8px;
-                                    alignment: center;
-                                    Text {
-                                        text: "NOW PLAYING";
-                                        color: #d8b45e;
-                                        font-size: 10px;
-                                        font-weight: 750;
-                                        letter-spacing: 1.3px;
-                                    }
-                                    Rectangle { horizontal-stretch: 1; }
-                                    Text {
-                                        text: "DEMO DATA";
-                                        color: #7d8b9b;
-                                        font-size: 9px;
-                                        font-weight: 650;
-                                    }
-                                }
+                                padding: 18px;
+                                spacing: 10px;
 
                                 Text {
-                                    text: "Clair de Lune";
-                                    color: #f0f2f5;
-                                    font-size: 21px;
-                                    font-weight: 700;
-                                }
-                                Text {
-                                    text: "Claude Debussy  ·  arranged for Virtual Piano";
-                                    color: #8493a4;
-                                    font-size: 11px;
+                                    text: "SONG TITLE";
+                                    color: #d8b45e;
+                                    font-size: 10px;
+                                    font-weight: 750;
+                                    letter-spacing: 1.1px;
                                 }
 
                                 Rectangle {
-                                    vertical-stretch: 1;
-                                    min-height: 180px;
+                                    height: 44px;
                                     background: #0d131a;
-                                    border-radius: 9px;
+                                    border-radius: 8px;
                                     border-width: 1px;
-                                    border-color: #202c38;
-
-                                    VerticalBox {
-                                        padding: 15px;
-                                        spacing: 8px;
-                                        Text {
-                                            text: "q   w   e      [qwe]        r   t   y";
-                                            color: #e4c57f;
-                                            font-size: 16px;
-                                            font-weight: 650;
-                                        }
-                                        Text {
-                                            text: "      [asd]     f    g    h       [jkl]";
-                                            color: #95a4b4;
-                                            font-size: 13px;
-                                        }
-                                        Rectangle { vertical-stretch: 1; }
-                                        Text {
-                                            text: "NOTATION PREVIEW  ·  SAMPLE ONLY";
-                                            color: #657688;
-                                            font-size: 9px;
-                                            letter-spacing: 0.8px;
+                                    border-color: #2b3948;
+                                    HorizontalBox {
+                                        padding-left: 10px;
+                                        padding-right: 10px;
+                                        alignment: center;
+                                        TextInput {
+                                            text <=> root.edit-title;
+                                            color: #edf1f5;
+                                            font-size: 14px;
+                                            vertical-alignment: center;
                                         }
                                     }
                                 }
 
                                 HorizontalBox {
-                                    spacing: 10px;
                                     alignment: center;
                                     Text {
-                                        text: "00:42";
-                                        color: #d6dfe8;
+                                        text: "NOTATION";
+                                        color: #d8b45e;
                                         font-size: 10px;
-                                    }
-                                    Rectangle {
-                                        horizontal-stretch: 1;
-                                        height: 4px;
-                                        border-radius: 2px;
-                                        background: #2b3744;
-                                        Rectangle {
-                                            width: 38%;
-                                            height: 4px;
-                                            border-radius: 2px;
-                                            background: #d9b45f;
-                                        }
-                                    }
-                                    Text {
-                                        text: "03:18";
-                                        color: #8493a4;
-                                        font-size: 10px;
-                                    }
-                                }
-
-                                HorizontalBox {
-                                    spacing: 10px;
-                                    alignment: center;
-                                    ActionButton {
-                                        caption: "Previous";
-                                    }
-                                    ActionButton {
-                                        caption: "▶  Play";
-                                        primary: true;
-                                        clicked => { root.play-requested(); }
-                                    }
-                                    ActionButton {
-                                        caption: "Stop";
+                                        font-weight: 750;
+                                        letter-spacing: 1.1px;
                                     }
                                     Rectangle { horizontal-stretch: 1; }
                                     Text {
-                                        text: "PEDAL MODE";
-                                        color: #9baa9d;
+                                        text: root.edit-content.length + " chars";
+                                        color: #718094;
                                         font-size: 9px;
-                                        font-weight: 700;
                                     }
+                                }
+
+                                TextEdit {
+                                    text <=> root.edit-content;
+                                    font-size: 13px;
+                                    vertical-stretch: 1;
+                                    min-height: 220px;
+                                }
+
+                                HorizontalBox {
+                                    spacing: 9px;
+                                    alignment: center;
+                                    ActionButton {
+                                        caption: "Save changes";
+                                        primary: true;
+                                        clicked => { root.save-song-requested(); }
+                                    }
+                                    ActionButton {
+                                        caption: "Remove";
+                                        clicked => { root.remove-song-requested(); }
+                                    }
+                                }
+
+                                Text {
+                                    text: root.save-enabled ? "Changes are saved in the native preview folder." : "Saving is disabled to protect an unreadable playlist.";
+                                    color: #8190a0;
+                                    font-size: 9px;
+                                    wrap: word-wrap;
                                 }
                             }
                         }
@@ -466,8 +427,8 @@ export component MainWindow inherits Window {
                             border-color: #25313f;
 
                             VerticalBox {
-                                padding: 17px;
-                                spacing: 10px;
+                                padding: 16px;
+                                spacing: 9px;
 
                                 HorizontalBox {
                                     alignment: center;
@@ -480,33 +441,38 @@ export component MainWindow inherits Window {
                                     }
                                     Rectangle { horizontal-stretch: 1; }
                                     Text {
-                                        text: "3 DEMO SONGS";
+                                        text: root.song-count;
                                         color: #778799;
                                         font-size: 9px;
                                     }
                                 }
 
-                                SongRow {
-                                    song-title: "Clair de Lune";
-                                    detail: "Debussy  ·  3:18";
-                                    active: true;
+                                for song[index] in root.songs: SongRow {
+                                    song-title: song.title;
+                                    detail: song.detail;
+                                    active: root.selected-song == index;
+                                    chosen => {
+                                        root.song-selected(index);
+                                    }
                                 }
-                                SongRow {
-                                    song-title: "Gymnopédie No. 1";
-                                    detail: "Erik Satie  ·  2:57";
-                                }
-                                SongRow {
-                                    song-title: "Moonlight Sonata";
-                                    detail: "Beethoven  ·  5:06";
+
+                                if root.songs.length == 0: Text {
+                                    text: "No songs yet. Add one or copy your desktop playlist into this preview.";
+                                    color: #8090a1;
+                                    font-size: 11px;
+                                    wrap: word-wrap;
                                 }
 
                                 Rectangle { vertical-stretch: 1; }
 
+                                ActionButton {
+                                    caption: "▶  Test playback";
+                                    clicked => { root.play-requested(); }
+                                }
                                 Text {
-                                    text: "PLAYLIST STORAGE IS NOT CONNECTED";
+                                    text: "Live keyboard output is not connected in this prototype yet.";
                                     color: #718094;
                                     font-size: 9px;
-                                    letter-spacing: 0.5px;
                                     wrap: word-wrap;
                                 }
                             }
@@ -514,7 +480,7 @@ export component MainWindow inherits Window {
                     }
 
                     Rectangle {
-                        height: 50px;
+                        height: 48px;
                         background: #121a23;
                         border-radius: 10px;
                         border-width: 1px;
@@ -542,7 +508,7 @@ export component MainWindow inherits Window {
                     }
 
                     Text {
-                        text: "Prototype only · The production AstraKeys application and release pipeline are untouched.";
+                        text: "Native preview only · production AstraKeys and its playlist are not modified.";
                         color: #657487;
                         font-size: 9px;
                     }
