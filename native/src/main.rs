@@ -8,7 +8,7 @@ use astrakeys_native_spike::playlist::{
 use astrakeys_native_spike::trainer::{
     extract_practice_notes, ModifierMask, PracticeResult, TrainerInputModifiers, TrainerSession,
 };
-use astrakeys_native_spike::notation::is_valid_key;
+use astrakeys_native_spike::notation::{get_keyboard_parts, is_valid_key};
 use std::time::Instant;
 
 slint::include_modules!();
@@ -313,7 +313,7 @@ fn main() -> Result<(), slint::PlatformError> {
     let section_epoch = trainer_started_at.clone();
     ui.on_section_selected(move |section| {
         if let Some(ui) = weak.upgrade() {
-            if section == "trainer" {
+            if section.as_str() == "trainer" {
                 let selected = usize::try_from(ui.get_selected_song()).ok();
                 let song = selected.and_then(|index| {
                     section_state.borrow().songs.get(index).cloned()
@@ -546,7 +546,10 @@ fn main() -> Result<(), slint::PlatformError> {
         if control {
             modifiers = modifiers.with(ModifierMask::CTRL);
         }
-        if shift {
+        let (_, character_requires_shift) = get_keyboard_parts(character);
+        if shift || character_requires_shift {
+            // Caps Lock can produce an uppercase character without the Shift
+            // flag; the notation still requires the shifted physical key.
             modifiers = modifiers.with(ModifierMask::SHIFT);
         }
         if alt {
