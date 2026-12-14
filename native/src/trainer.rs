@@ -596,6 +596,10 @@ impl TrainerSession {
         self.held_keys.clear();
         self.group_index = 0;
         self.pending_started_at = None;
+        // A window-focus pause is not a timing error. Rebase relative rhythm
+        // scoring on the first note played after focus returns.
+        self.first_actual_time = None;
+        self.first_expected_time = None;
     }
 
     /// Register a key-up and score its hold duration when the note is timed.
@@ -812,6 +816,34 @@ mod tests {
             PracticeResult::Completed
         );
         assert_eq!(session.wrong(), 0);
+    }
+
+    #[test]
+    fn focus_loss_rebases_rhythm_without_scoring_the_time_away() {
+        let song = format!(
+            "{TIMED_MARKER}q {{0ms press}} q {{120ms release}} w {{500ms press}} w {{620ms release}} e {{1000ms press}} e {{1120ms release}}"
+        );
+        let mut session =
+            TrainerSession::new(extract_practice_notes(&song, 0, None), 160.0);
+
+        assert_eq!(
+            session.press('q', 10.0, TrainerInputModifiers::InferFromKey),
+            PracticeResult::Correct
+        );
+        session.cancel_active_input();
+        assert_eq!(
+            session.press('w', 20.0, TrainerInputModifiers::InferFromKey),
+            PracticeResult::Correct
+        );
+        assert_eq!(session.timing_scored(), 0);
+        assert_eq!(session.timing_accuracy(), None);
+        assert_eq!(
+            session.press('e', 20.5, TrainerInputModifiers::InferFromKey),
+            PracticeResult::Completed
+        );
+        assert_eq!(session.timing_scored(), 1);
+        assert_eq!(session.timing_accuracy(), Some(100));
+        assert_eq!(session.timing_errors_ms(), &[0.0]);
     }
 
     #[test]
