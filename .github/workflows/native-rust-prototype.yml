@@ -83,7 +83,17 @@ jobs:
           echo "Native prototype size: ${SIZE} bytes"
           printf '%s bytes\n' "$SIZE" > native/target/release/size.txt
 
-      - name: Upload Windows prototype executable
+      - name: Verify generated Cargo lockfile (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "native/Cargo.lock")) {
+            throw "Cargo did not generate native/Cargo.lock"
+          }
+          $lock = Get-FileHash "native/Cargo.lock" -Algorithm SHA256
+          "Cargo.lock SHA-256: $($lock.Hash)"
+
+      - name: Upload Windows prototype executable and Cargo lockfile
         if: runner.os == 'Windows'
         uses: actions/upload-artifact@v6
         with:
@@ -91,5 +101,6 @@ jobs:
           path: |
             native/target/release/astrakeys-native-spike.exe
             native/target/release/size.txt
+            native/Cargo.lock
           if-no-files-found: error
           retention-days: 7
