@@ -408,6 +408,24 @@ fn configure_trainer_overlay_window(overlay: &TrainerOverlay) -> bool {
             return;
         }
 
+        // Keep the quick view out of the center of the target piano/game
+        // area. Use the monitor containing this native window.
+        if let Some(monitor) = native_window.current_monitor() {
+            let origin = monitor.position();
+            let monitor_size = monitor.size();
+            let window_size = native_window.outer_size();
+            let right_margin = 18_u32;
+            let x_offset = monitor_size
+                .width
+                .saturating_sub(window_size.width)
+                .saturating_sub(right_margin);
+            let x = origin.x.saturating_add(i32::try_from(x_offset).unwrap_or(i32::MAX));
+            let y = origin.y.saturating_add(18);
+            native_window.set_outer_position(
+                slint::winit_030::winit::dpi::PhysicalPosition::new(x, y),
+            );
+        }
+
         const GWL_EXSTYLE: i32 = -20;
         const WS_EX_TOOLWINDOW: i32 = 0x0000_0080;
         const WS_EX_NOACTIVATE: i32 = 0x0800_0000;
