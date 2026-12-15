@@ -188,6 +188,16 @@ export component MainWindow inherits Window {
     in-out property <string> midi-import-path: "";
     in-out property <bool> midi-import-include-drums: false;
     in-out property <bool> midi-import-respect-sustain: false;
+    in-out property <string> midi-import-bpm: "120";
+    in-out property <string> midi-import-subdivisions: "4";
+    in-out property <string> midi-import-chord-window: "30";
+    in-out property <string> midi-import-max-chord: "0";
+    in-out property <string> midi-import-min-velocity: "0";
+    in-out property <string> midi-import-min-duration: "0";
+    in-out property <string> midi-import-wrap: "0";
+    in-out property <string> midi-import-range-mode: "ctrl";
+    in-out property <bool> midi-import-quantize: false;
+    in-out property <bool> midi-import-rests: false;
     in property <[SongItem]> songs: [];
     in property <string> song-count: "0 SONGS";
     in property <string> content-count: "0 chars";
@@ -951,6 +961,61 @@ export component MainWindow inherits Window {
                                         caption: "Respect sustain pedal (CC64)";
                                         checked <=> root.midi-import-respect-sustain;
                                     }
+                                    HorizontalBox {
+                                        spacing: 6px;
+                                        VerticalBox {
+                                            spacing: 2px;
+                                            Text { text: "BPM"; color: #8492a1; font-size: 9px; }
+                                            TextInput { width: 58px; height: 25px; text <=> root.midi-import-bpm; color: #edf1f5; font-size: 10px; }
+                                        }
+                                        VerticalBox {
+                                            spacing: 2px;
+                                            Text { text: "Divisions"; color: #8492a1; font-size: 9px; }
+                                            TextInput { width: 58px; height: 25px; text <=> root.midi-import-subdivisions; color: #edf1f5; font-size: 10px; }
+                                        }
+                                        VerticalBox {
+                                            spacing: 2px;
+                                            Text { text: "Chord ms"; color: #8492a1; font-size: 9px; }
+                                            TextInput { width: 58px; height: 25px; text <=> root.midi-import-chord-window; color: #edf1f5; font-size: 10px; }
+                                        }
+                                        VerticalBox {
+                                            spacing: 2px;
+                                            Text { text: "Max chord"; color: #8492a1; font-size: 9px; }
+                                            TextInput { width: 58px; height: 25px; text <=> root.midi-import-max-chord; color: #edf1f5; font-size: 10px; }
+                                        }
+                                    }
+                                    HorizontalBox {
+                                        spacing: 6px;
+                                        VerticalBox {
+                                            spacing: 2px;
+                                            Text { text: "Min velocity"; color: #8492a1; font-size: 9px; }
+                                            TextInput { width: 68px; height: 25px; text <=> root.midi-import-min-velocity; color: #edf1f5; font-size: 10px; }
+                                        }
+                                        VerticalBox {
+                                            spacing: 2px;
+                                            Text { text: "Min duration ms"; color: #8492a1; font-size: 9px; }
+                                            TextInput { width: 76px; height: 25px; text <=> root.midi-import-min-duration; color: #edf1f5; font-size: 10px; }
+                                        }
+                                        VerticalBox {
+                                            spacing: 2px;
+                                            Text { text: "Tokens / line"; color: #8492a1; font-size: 9px; }
+                                            TextInput { width: 68px; height: 25px; text <=> root.midi-import-wrap; color: #edf1f5; font-size: 10px; }
+                                        }
+                                    }
+                                    ActionButton {
+                                        caption: root.midi-import-range-mode == "ctrl" ? "Range: Full keyboard" : root.midi-import-range-mode == "fold" ? "Range: Fold into keyboard" : "Range: Skip outside keyboard";
+                                        clicked => {
+                                            root.midi-import-range-mode = root.midi-import-range-mode == "ctrl" ? "fold" : root.midi-import-range-mode == "fold" ? "drop" : "ctrl";
+                                        }
+                                    }
+                                    OptionToggle {
+                                        caption: "Quantize starts to the BPM grid";
+                                        checked <=> root.midi-import-quantize;
+                                    }
+                                    OptionToggle {
+                                        caption: "Insert rests in quantized output";
+                                        checked <=> root.midi-import-rests;
+                                    }
                                     ActionButton {
                                         caption: "Import MIDI → playlist";
                                         primary: true;
@@ -961,7 +1026,7 @@ export component MainWindow inherits Window {
                                         clicked => { root.midi-export-requested(); }
                                     }
                                     Text {
-                                        text: "Imports .mid/.midi/.kar as timed notation on a 0.1 ms grid. Drums and CC64 sustain are off by default. Export writes saved songs to the preview exports folder.";
+                                        text: "Default preserves note starts and releases at 0.1 ms. Optional BPM quantization, chord trimming, rests, filters and range folding affect conversion only. Drums and CC64 sustain are off by default.";
                                         color: #8190a0;
                                         font-size: 9px;
                                         wrap: word-wrap;
