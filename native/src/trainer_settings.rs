@@ -191,7 +191,7 @@ mod tests {
 
         fs::write(
             &path,
-            br#"{"feedback_mode":99,"flash_color_hex":"#123"}"#,
+            br##"{"feedback_mode":99,"flash_color_hex":"#123"}"##,
         )
         .unwrap();
         assert_eq!(load_trainer_settings(&path), TrainerSettings::default());
