@@ -140,6 +140,9 @@ impl MidiConversionOptions {
         if self.max_chord > 10 {
             return Err(MidiImportError::InvalidOptions("Maximum chord size must be between 0 and 10.".to_owned()));
         }
+        if self.min_velocity > 127 {
+            return Err(MidiImportError::InvalidOptions("Minimum velocity must be between 0 and 127.".to_owned()));
+        }
         if self.wrap > 500 {
             return Err(MidiImportError::InvalidOptions("Line wrapping must be between 0 and 500 tokens.".to_owned()));
         }
@@ -563,11 +566,12 @@ fn best_phase(times: &[f64], step: f64) -> f64 {
     if times.is_empty() {
         return 0.0;
     }
+    let stride = times.len() / 20_000 + 1;
     let mut best_error = f64::INFINITY;
     let mut best_phase = 0.0;
     for sample in 0..96 {
         let phase = step * sample as f64 / 96.0;
-        let error = times.iter().map(|time| {
+        let error = times.iter().step_by(stride).map(|time| {
             let remainder = (*time - phase).rem_euclid(step);
             remainder.min(step - remainder)
         }).sum::<f64>();
@@ -1147,7 +1151,7 @@ mod tests {
         assert!(!imported.notation.contains("press}"));
         assert!(imported.notation.contains("[tu]"));
         assert!(imported.notation.contains("|"));
-        assert!(imported.notation.contains("\\n"));
+        assert!(imported.notation.contains('\n'));
         assert_eq!(imported.chord_count, 1);
     }
 
