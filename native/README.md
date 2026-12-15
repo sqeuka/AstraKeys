@@ -60,6 +60,13 @@ Official references:
 - Persists the feedback mode and normalized HEX flash color atomically in
   preview-only `trainer_settings.json`. A legacy sidecar is imported once when
   present; settings and playlist data remain separate from the production app.
+- On Windows, offers a separate always-on-top Trainer quick view while
+  global input is enabled. It shows the current note, active modifier group,
+  upcoming notes, and progress; it is created as non-activating and positioned
+  in the upper-right of its monitor. It hides when global input is disabled,
+  the Trainer workspace is left, or the session completes. macOS and Linux
+  continue to use the in-window Trainer until equivalent focus-safe native
+  overlay behavior is validated on those window systems.
 - Clears incomplete chord and held-key state when the practice area loses focus.
 - Provides a CPAL built-in synth audio preview through the default output device,
   using the Rust block synthesizer with preallocated callback buffers and a
@@ -88,7 +95,9 @@ Official references:
 This is not a production replacement. Global keyboard capture is opt-in and
 works through the platform hook on Windows, macOS (Accessibility permission may
 be required), and Linux/X11. Linux Wayland global capture is not supported by
-this listener. Global hotkeys, MIDI device I/O, sample-based piano instruments,
+this listener. The floating Trainer quick view is currently Windows-only;
+macOS and Linux use the in-window Trainer. Global hotkeys, MIDI device I/O,
+sample-based piano instruments,
 audio/video transcription, sustain-pedal import
 options, transpose handling, and release/update workflows are still missing.
 Standard MIDI import (.mid/.midi/.kar) and export are implemented.
