@@ -138,7 +138,7 @@ mod tests {
         let directory = test_directory("sanitize");
         fs::create_dir_all(&directory).unwrap();
         let path = directory.join("pedal_settings.json");
-        fs::write(&path, br#"["q", "q", "!", "too-long", "", 4, "é"]"#).unwrap();
+        fs::write(&path, br#"["q", "q", "!", "too-long", "", 4, "\u00e9"]"#).unwrap();
         assert_eq!(load_pedal_keys(&path), vec!['!', 'q']);
         let _ = fs::remove_dir_all(directory);
     }
@@ -149,6 +149,11 @@ mod tests {
         let path = directory.join("nested").join("pedal_settings.json");
         save_pedal_keys(&path, &['q', '-', 'q', '[']).unwrap();
         assert_eq!(load_pedal_keys(&path), vec!['-', '[', 'q']);
+
+        // Saving again replaces the existing file without a partial write.
+        save_pedal_keys(&path, &['x', 'w']).unwrap();
+        assert_eq!(load_pedal_keys(&path), vec!['w', 'x']);
+
         let text = fs::read_to_string(&path).unwrap();
         assert!(text.contains("\"-\""));
         assert!(text.contains("\"[\""));
