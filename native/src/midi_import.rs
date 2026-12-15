@@ -510,7 +510,7 @@ fn prepare_timed_notes(
     Ok(output)
 }
 
-fn render_timed_notation(notes: &[GridNote], unit: &str) -> String {
+fn render_timed_notation(notes: &[GridNote], unit: &str, wrap: u16) -> String {
     let mut groups = BTreeMap::<(u64, u64, bool), Vec<(u8, char)>>::new();
     for note in notes {
         groups
@@ -559,9 +559,8 @@ fn render_timed_notation(notes: &[GridNote], unit: &str) -> String {
     let tokens = events
         .into_iter()
         .map(|event| event.token)
-        .collect::<Vec<_>>()
-        .join(" ");
-    format!("{TIMED_MARKER}{tokens}")
+        .collect::<Vec<_>>();
+    format!("{TIMED_MARKER}{}", wrap_tokens(&tokens, wrap))
 }
 
 fn best_phase(times: &[f64], step: f64) -> f64 {
@@ -719,11 +718,11 @@ fn convert_notes(
         MidiTimingMode::Grid => render_grid_notation(&prepared, options)?,
         MidiTimingMode::PedalGrid => {
             let timed = prepare_timed_notes(&prepared, options.range_mode, 10_000.0)?;
-            (render_timed_notation(&timed, "g"), count_timed_chords(&timed))
+            (render_timed_notation(&timed, "g", options.wrap), count_timed_chords(&timed))
         }
         MidiTimingMode::Exact => {
             let timed = prepare_timed_notes(&prepared, options.range_mode, 1_000.0)?;
-            (render_timed_notation(&timed, "ms"), count_timed_chords(&timed))
+            (render_timed_notation(&timed, "ms", options.wrap), count_timed_chords(&timed))
         }
     };
 
@@ -1202,6 +1201,31 @@ mod tests {
         let default = import_midi_bytes(&bytes).unwrap();
         assert!(default.notation.contains("0g press"));
         assert!(default.notation.contains("2500g release"));
+    }
+
+    #[test]
+    fn line_wrapping_is_applied_to_exact_and_default_timed_notation() {
+        let bytes = make_midi(
+            &[
+                MidiWriteNote { pitch: 60, velocity: 100, start_beats: 0.0, duration_beats: 0.5 },
+                MidiWriteNote { pitch: 64, velocity: 100, start_beats: 1.0, duration_beats: 0.5 },
+            ],
+            120.0,
+        );
+
+        for timing_mode in [MidiTimingMode::Exact, MidiTimingMode::PedalGrid] {
+            let imported = import_midi_bytes_with_conversion_options(
+                &bytes,
+                MidiImportOptions::default(),
+                MidiConversionOptions {
+                    timing_mode,
+                    wrap: 2,
+                    ..MidiConversionOptions::default()
+                },
+            ).unwrap();
+            assert!(imported.notation.contains('\\n'));
+            assert!(imported.notation.starts_with(TIMED_MARKER));
+        }
     }
 
     #[test]
