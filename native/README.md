@@ -89,12 +89,18 @@ Official references:
   A queued edge buffer preserves quick pedal taps and waits until all configured
   physical pedal keys are released before raising the pedal. Stop/error cleanup
   releases all active output keys.
-- Imports Standard MIDI/KAR files into timed notation on a 0.1 ms grid, preserving
-  tempo-map timing, simultaneous notes and the extended Ctrl keyboard range.
-  The Converter can optionally include percussion (MIDI channel 10) and respect
-  sustain pedal CC64. Both options are off by default to preserve legacy import
-  behavior. CC64 is tracked independently per channel; CC120/121/123 follow the
-  existing desktop converter's note-release semantics.
+- Imports Standard MIDI/KAR files while preserving tempo-map timing and note
+  durations on a 0.1 ms grid by default. The Converter can optionally include
+  percussion (MIDI channel 10) and respect sustain pedal CC64; both remain off
+  by default. CC64 is tracked per channel and CC120/121/123 follow the desktop
+  converter's note-release semantics.
+- Ports the desktop MIDI conversion controls: BPM and subdivisions for optional
+  onset quantization, chord grouping and maximum chord size, rests, tokens per
+  line, minimum velocity and duration filters, plus full/fold/drop keyboard
+  range modes. Exact-millisecond and 0.1 ms timed modes preserve individual note
+  releases; quantized mode intentionally produces untimed keyboard notation.
+  MIDI 97 maps to the standard shifted key, and the high Ctrl extension begins
+  at MIDI 98 to match the Python keyboard layout.
 - Exports saved songs as Standard MIDI files, preserving chord simultaneity and
   explicit timed-note durations; exports live in a separate preview folder and
   never alter the production playlist.
