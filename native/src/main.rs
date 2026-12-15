@@ -853,6 +853,54 @@ fn refresh_trainer_ui(
     );
 }
 
+fn read_midi_converter_settings(ui: &MainWindow) -> Result<MidiConverterSettings, String> {
+    let parse_f64 = |value: String, label: &str| -> Result<f64, String> {
+        value.trim().parse::<f64>()
+            .map_err(|_| format!("{label} must be a valid number."))
+    };
+    let parse_u8 = |value: String, label: &str| -> Result<u8, String> {
+        value.trim().parse::<u8>()
+            .map_err(|_| format!("{label} must be an integer from 0 to 255."))
+    };
+    let parse_u16 = |value: String, label: &str| -> Result<u16, String> {
+        value.trim().parse::<u16>()
+            .map_err(|_| format!("{label} must be a non-negative integer."))
+    };
+    let range_mode = match ui.get_midi_import_range_mode().to_string().as_str() {
+        "ctrl" => MidiRangeMode::Ctrl,
+        "fold" => MidiRangeMode::Fold,
+        "drop" => MidiRangeMode::Drop,
+        _ => return Err("Unknown keyboard range mode.".to_owned()),
+    };
+    let timing_mode = match ui.get_midi_import_timing_mode().to_string().as_str() {
+        "pedal_grid" => MidiTimingMode::PedalGrid,
+        "exact" => MidiTimingMode::Exact,
+        "grid" => MidiTimingMode::Grid,
+        _ => return Err("Unknown timing mode.".to_owned()),
+    };
+    let conversion_options = MidiConversionOptions {
+        bpm: parse_f64(ui.get_midi_import_bpm().to_string(), "BPM")?,
+        subdivisions: parse_u8(ui.get_midi_import_subdivisions().to_string(), "Subdivisions")?,
+        chord_window_ms: parse_f64(ui.get_midi_import_chord_window().to_string(), "Chord window")?,
+        max_chord: parse_u8(ui.get_midi_import_max_chord().to_string(), "Maximum chord size")?,
+        range_mode,
+        wrap: parse_u16(ui.get_midi_import_wrap().to_string(), "Line wrapping")?,
+        rests: ui.get_midi_import_rests(),
+        timing_mode,
+        min_velocity: parse_u8(ui.get_midi_import_min_velocity().to_string(), "Minimum velocity")?,
+        min_duration_ms: parse_f64(ui.get_midi_import_min_duration().to_string(), "Minimum duration")?,
+    };
+    conversion_options.validate().map_err(|error| error.to_string())?;
+
+    Ok(MidiConverterSettings {
+        import_options: MidiImportOptions {
+            include_drums: ui.get_midi_import_include_drums(),
+            respect_sustain: ui.get_midi_import_respect_sustain(),
+        },
+        conversion_options,
+    })
+}
+
 fn main() -> Result<(), slint::PlatformError> {
     let (production_path, preview_path) = default_playlist_paths();
     let preview_pedal_settings_path = preview_path
@@ -1636,58 +1684,18 @@ fn main() -> Result<(), slint::PlatformError> {
             return;
         }
 
-        let import_options = MidiImportOptions {
-            include_drums: ui.get_midi_import_include_drums(),
-            respect_sustain: ui.get_midi_import_respect_sustain(),
-        };
-        let parse_f64 = |value: String, label: &str| -> Result<f64, String> {
-            value.trim().parse::<f64>()
-                .map_err(|_| format!("{label} must be a valid number."))
-        };
-        let parse_u8 = |value: String, label: &str| -> Result<u8, String> {
-            value.trim().parse::<u8>()
-                .map_err(|_| format!("{label} must be an integer from 0 to 255."))
-        };
-        let parse_u16 = |value: String, label: &str| -> Result<u16, String> {
-            value.trim().parse::<u16>()
-                .map_err(|_| format!("{label} must be a non-negative integer."))
-        };
-        let conversion_options = (|| -> Result<MidiConversionOptions, String> {
-            let range_mode = match ui.get_midi_import_range_mode().to_string().as_str() {
-                "ctrl" => MidiRangeMode::Ctrl,
-                "fold" => MidiRangeMode::Fold,
-                "drop" => MidiRangeMode::Drop,
-                _ => return Err("Unknown keyboard range mode.".to_owned()),
-            };
-            let timing_mode = match ui.get_midi_import_timing_mode().to_string().as_str() {
-                "pedal_grid" => MidiTimingMode::PedalGrid,
-                "exact" => MidiTimingMode::Exact,
-                "grid" => MidiTimingMode::Grid,
-                _ => return Err("Unknown timing mode.".to_owned()),
-            };
-            Ok(MidiConversionOptions {
-                bpm: parse_f64(ui.get_midi_import_bpm().to_string(), "BPM")?,
-                subdivisions: parse_u8(ui.get_midi_import_subdivisions().to_string(), "Subdivisions")?,
-                chord_window_ms: parse_f64(ui.get_midi_import_chord_window().to_string(), "Chord window")?,
-                max_chord: parse_u8(ui.get_midi_import_max_chord().to_string(), "Maximum chord size")?,
-                range_mode,
-                wrap: parse_u16(ui.get_midi_import_wrap().to_string(), "Line wrapping")?,
-                rests: ui.get_midi_import_rests(),
-                timing_mode,
-                min_velocity: parse_u8(ui.get_midi_import_min_velocity().to_string(), "Minimum velocity")?,
-                min_duration_ms: parse_f64(ui.get_midi_import_min_duration().to_string(), "Minimum duration")?,
-            })
-        })();
-        let conversion_options = match conversion_options {
-            Ok(options) => options,
+        let preferences = match read_midi_converter_settings(&ui) {
+            Ok(preferences) => preferences,
             Err(error) => {
                 ui.set_status(format!("Invalid converter setting: {error}").into());
                 return;
             }
         };
+        let import_options = preferences.import_options;
+        let conversion_options = preferences.conversion_options;
         let preference_warning = save_midi_converter_settings(
             &save_converter_settings_path,
-            &MidiConverterSettings { import_options, conversion_options },
+            &preferences,
         )
         .err()
         .map(|error| format!(" Preferences were not saved: {error}"))
@@ -2385,6 +2393,18 @@ fn main() -> Result<(), slint::PlatformError> {
     }
     if let Some(worker) = audio_worker.borrow_mut().take() {
         let _ = worker.join();
+    }
+    match read_midi_converter_settings(&ui) {
+        Ok(preferences) => {
+            if let Err(error) =
+                save_midi_converter_settings(&preview_midi_converter_settings_path, &preferences)
+            {
+                eprintln!("Could not save native MIDI converter preferences on shutdown: {error}");
+            }
+        }
+        Err(error) => {
+            eprintln!("Skipped saving invalid native MIDI converter preferences: {error}");
+        }
     }
     run_result
 }
