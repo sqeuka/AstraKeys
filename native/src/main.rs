@@ -361,6 +361,86 @@ fn trainer_mistake_feedback(kind: TrainerMistakeKind) -> &'static str {
     }
 }
 
+#[cfg(windows)]
+#[link(name = "user32")]
+unsafe extern "system" {
+    #[link_name = "GetWindowLongW"]
+    fn get_window_long_w(hwnd: isize, index: i32) -> i32;
+    #[link_name = "SetWindowLongW"]
+    fn set_window_long_w(hwnd: isize, index: i32, value: i32) -> i32;
+    #[link_name = "SetWindowPos"]
+    fn set_window_pos(
+        hwnd: isize,
+        insert_after: isize,
+        x: i32,
+        y: i32,
+        width: i32,
+        height: i32,
+        flags: u32,
+    ) -> i32;
+}
+
+#[cfg(windows)]
+const TRAINER_OVERLAY_AVAILABLE: bool = true;
+#[cfg(not(windows))]
+const TRAINER_OVERLAY_AVAILABLE: bool = false;
+
+/// Mark the Slint quick-view window as a topmost tool window that never
+/// activates. This is intentionally Windows-only until equivalent behavior
+/// can be guaranteed on macOS and X11/Wayland.
+#[cfg(windows)]
+fn configure_trainer_overlay_window(overlay: &TrainerOverlay) -> bool {
+    use slint::winit_030::{
+        WinitWindowAccessor,
+        winit::raw_window_handle::{HasWindowHandle, RawWindowHandle},
+    };
+
+    let mut configured = false;
+    let _ = overlay.window().with_winit_window(|native_window| {
+        let Ok(handle) = native_window.window_handle() else {
+            return;
+        };
+        let RawWindowHandle::Win32(handle) = handle.as_raw() else {
+            return;
+        };
+        let hwnd = handle.hwnd.get();
+        if hwnd == 0 {
+            return;
+        }
+
+        const GWL_EXSTYLE: i32 = -20;
+        const WS_EX_TOOLWINDOW: i32 = 0x0000_0080;
+        const WS_EX_NOACTIVATE: i32 = 0x0800_0000;
+        const HWND_TOPMOST: isize = -1;
+        const SWP_NOSIZE: u32 = 0x0001;
+        const SWP_NOMOVE: u32 = 0x0002;
+        const SWP_NOACTIVATE: u32 = 0x0010;
+        const SWP_FRAMECHANGED: u32 = 0x0020;
+
+        unsafe {
+            let old_style = get_window_long_w(hwnd, GWL_EXSTYLE);
+            let new_style = old_style | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
+            let _ = set_window_long_w(hwnd, GWL_EXSTYLE, new_style);
+            let _ = set_window_pos(
+                hwnd,
+                HWND_TOPMOST,
+                0,
+                0,
+                0,
+                0,
+                SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+            );
+            configured = get_window_long_w(hwnd, GWL_EXSTYLE) & WS_EX_NOACTIVATE != 0;
+        }
+    });
+    configured
+}
+
+#[cfg(not(windows))]
+fn configure_trainer_overlay_window(_overlay: &TrainerOverlay) -> bool {
+    false
+}
+
 fn trainer_hint(session: &TrainerSession) -> String {
     let group = session.current_group();
     if group.keys.is_empty() {
@@ -802,6 +882,11 @@ fn main() -> Result<(), slint::PlatformError> {
     let audio_cancel = Arc::new(AtomicBool::new(false));
     let playback_bpm = Rc::new(Cell::new(120));
     let ui = MainWindow::new()?;
+    let trainer_overlay = Rc::new(TrainerOverlay::new()?);
+    trainer_overlay.window().hide();
+    let trainer_overlay_timer = slint::Timer::default();
+    let trainer_overlay_visible = Rc::new(Cell::new(false));
+    let trainer_overlay_native_configured = Rc::new(Cell::new(false));
     ui.set_playback_bpm_label("120 BPM".into());
     ui.set_playback_pedal_keys_text(format_pedal_keys(&pedal_keys.borrow()).into());
     ui.set_trainer_feedback_mode(initial_trainer_settings.feedback_mode);
@@ -820,6 +905,61 @@ fn main() -> Result<(), slint::PlatformError> {
         let selected = if state.songs.is_empty() { None } else { Some(0) };
         refresh_playlist_ui(&ui, &state, selected, &initial_status);
     }
+
+    let overlay_weak_ui = ui.as_weak();
+    let overlay_window = trainer_overlay.clone();
+    let overlay_trainer_state = trainer_state.clone();
+    let overlay_visible = trainer_overlay_visible.clone();
+    let overlay_native_configured = trainer_overlay_native_configured.clone();
+    trainer_overlay_timer.start(
+        slint::TimerMode::Repeated,
+        Duration::from_millis(100),
+        move || {
+            let Some(ui) = overlay_weak_ui.upgrade() else {
+                overlay_window.window().hide();
+                overlay_visible.set(false);
+                return;
+            };
+
+            let session_active = overlay_trainer_state
+                .borrow()
+                .as_ref()
+                .is_some_and(|session| !session.completed());
+            let should_show = TRAINER_OVERLAY_AVAILABLE
+                && ui.get_active_section().as_str() == "trainer"
+                && ui.get_trainer_global_input_enabled()
+                && session_active;
+
+            if !should_show {
+                if overlay_visible.replace(false) {
+                    overlay_window.window().hide();
+                }
+                return;
+            }
+
+            overlay_window.set_current_note(ui.get_trainer_current_note());
+            overlay_window.set_active_group(
+                if ui.get_trainer_paused() {
+                    "Paused — resume when ready.".into()
+                } else {
+                    ui.get_trainer_hint()
+                },
+            );
+            overlay_window.set_upcoming(ui.get_trainer_next_notes());
+            overlay_window.set_progress(ui.get_trainer_progress());
+
+            if !overlay_visible.get() {
+                overlay_window.window().show();
+                overlay_visible.set(true);
+            }
+
+            if !overlay_native_configured.get()
+                && configure_trainer_overlay_window(&overlay_window)
+            {
+                overlay_native_configured.set(true);
+            }
+        },
+    );
 
     let weak = ui.as_weak();
     let feedback_state = state.clone();
@@ -2078,6 +2218,7 @@ fn main() -> Result<(), slint::PlatformError> {
     });
 
     let run_result = ui.run();
+    trainer_overlay.window().hide();
     playback_cancel.store(true, Ordering::Release);
     audio_cancel.store(true, Ordering::Release);
     if let Some(worker) = playback_worker.borrow_mut().take() {
