@@ -724,6 +724,7 @@ fn release_after_failure<E: KeyEmitter>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::keyboard_output::KeyDirection;
 
     fn event(time_seconds: f64, key: &str, action: TimedAction) -> TimedEvent {
         TimedEvent {
