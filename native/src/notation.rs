@@ -363,6 +363,8 @@ pub struct TimedEvent {
     pub key: String,
     pub action: TimedAction,
     pub ctrl: bool,
+    /// Absolute in-game transpose target, carried as a control event.
+    pub transpose_target: Option<i32>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -702,6 +704,7 @@ fn parse_timed_note_text_with_sort(
                 key: token.keys.clone(),
                 action: TimedAction::Release,
                 ctrl: token.ctrl,
+                transpose_target: None,
             });
             continue;
         }
@@ -711,6 +714,7 @@ fn parse_timed_note_text_with_sort(
             key: token.keys.clone(),
             action: TimedAction::Press,
             ctrl: token.ctrl,
+            transpose_target: None,
         });
 
         let mut has_explicit_release = false;
@@ -733,6 +737,7 @@ fn parse_timed_note_text_with_sort(
                 key: token.keys.clone(),
                 action: TimedAction::Release,
                 ctrl: token.ctrl,
+                transpose_target: None,
             });
         }
     }
