@@ -5,6 +5,8 @@
 //! without sending input to the user's active application.
 
 use std::collections::{HashMap, HashSet};
+use std::thread;
+use std::time::Duration;
 
 use enigo::{Direction, Enigo, Key as EnigoKey, Keyboard, Settings};
 
@@ -16,6 +18,8 @@ pub enum OutputKey {
     Control,
     Shift,
     Alt,
+    ArrowUp,
+    ArrowDown,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -46,6 +50,8 @@ impl KeyEmitter for EnigoEmitter {
             OutputKey::Control => EnigoKey::Control,
             OutputKey::Shift => EnigoKey::Shift,
             OutputKey::Alt => EnigoKey::Alt,
+            OutputKey::ArrowUp => EnigoKey::UpArrow,
+            OutputKey::ArrowDown => EnigoKey::DownArrow,
         };
         let direction = match direction {
             KeyDirection::Press => Direction::Press,
@@ -115,6 +121,7 @@ struct PreparedKey {
 pub struct KeyboardOutput<E: KeyEmitter> {
     emitter: E,
     held: HashMap<char, HeldKey>,
+    held_special_keys: HashSet<OutputKey>,
     modifiers: [ModifierState; 3],
 }
 
@@ -123,6 +130,7 @@ impl<E: KeyEmitter> KeyboardOutput<E> {
         Self {
             emitter,
             held: HashMap::new(),
+            held_special_keys: HashSet::new(),
             modifiers: [ModifierState::default(); 3],
         }
     }
@@ -133,6 +141,39 @@ impl<E: KeyEmitter> KeyboardOutput<E> {
 
     pub fn held_key_count(&self) -> usize {
         self.held.len()
+    }
+
+    pub fn held_special_key_count(&self) -> usize {
+        self.held_special_keys.len()
+    }
+
+    /// Tap an arrow key used by the legacy piano transpose control.
+    ///
+    /// The arrow is tracked until key-up succeeds, so release_all and Drop can
+    /// retry cleanup if the platform reports a transient release failure.
+    pub fn tap_key(&mut self, key: OutputKey) -> Result<(), KeyboardOutputError> {
+        if !matches!(key, OutputKey::ArrowUp | OutputKey::ArrowDown) {
+            return Err(KeyboardOutputError(
+                "Only navigation keys can be tapped through this method.".to_owned(),
+            ));
+        }
+        if !self.held_special_keys.insert(key) {
+            return Err(KeyboardOutputError(
+                "The navigation key is already held.".to_owned(),
+            ));
+        }
+        if let Err(error) = self.emitter.emit(key, KeyDirection::Press) {
+            self.held_special_keys.remove(&key);
+            return Err(KeyboardOutputError(error));
+        }
+
+        // Match the legacy adapter's short physical key-down interval.
+        thread::sleep(Duration::from_millis(2));
+        self.emitter
+            .emit(key, KeyDirection::Release)
+            .map_err(KeyboardOutputError)?;
+        self.held_special_keys.remove(&key);
+        Ok(())
     }
 
     /// Press a notation chord. Ctrl applies to every key; Shift is inferred
@@ -284,6 +325,20 @@ impl<E: KeyEmitter> KeyboardOutput<E> {
                     Err(error) => {
                         first_error.get_or_insert(KeyboardOutputError(error));
                     }
+                }
+            }
+        }
+
+        // Retry special navigation-key releases as well. These are used for
+        // transpose markers and must not be left logically held on errors.
+        let special_keys: Vec<OutputKey> = self.held_special_keys.iter().copied().collect();
+        for key in special_keys {
+            match self.emitter.emit(key, KeyDirection::Release) {
+                Ok(()) => {
+                    self.held_special_keys.remove(&key);
+                }
+                Err(error) => {
+                    first_error.get_or_insert(KeyboardOutputError(error));
                 }
             }
         }
@@ -572,6 +627,47 @@ mod tests {
             vec![
                 (OutputKey::Character('q'), KeyDirection::Press),
                 (OutputKey::Character('q'), KeyDirection::Release),
+            ]
+        );
+    }
+
+    #[test]
+    fn arrow_tap_emits_a_short_press_and_release_pair() {
+        let mut output = KeyboardOutput::new(FakeEmitter::default());
+        output.tap_key(OutputKey::ArrowUp).unwrap();
+        output.tap_key(OutputKey::ArrowDown).unwrap();
+
+        assert_eq!(
+            output.emitter().events,
+            vec![
+                (OutputKey::ArrowUp, KeyDirection::Press),
+                (OutputKey::ArrowUp, KeyDirection::Release),
+                (OutputKey::ArrowDown, KeyDirection::Press),
+                (OutputKey::ArrowDown, KeyDirection::Release),
+            ]
+        );
+        assert_eq!(output.held_special_key_count(), 0);
+    }
+
+    #[test]
+    fn release_all_retries_a_failed_transpose_arrow_key_up() {
+        let emitter = FakeEmitter {
+            // Arrow-down, then fail its first key-up.
+            fail_on_attempt: Some(2),
+            ..FakeEmitter::default()
+        };
+        let mut output = KeyboardOutput::new(emitter);
+
+        assert!(output.tap_key(OutputKey::ArrowDown).is_err());
+        assert_eq!(output.held_special_key_count(), 1);
+        output.release_all().unwrap();
+
+        assert_eq!(output.held_special_key_count(), 0);
+        assert_eq!(
+            output.emitter().events,
+            vec![
+                (OutputKey::ArrowDown, KeyDirection::Press),
+                (OutputKey::ArrowDown, KeyDirection::Release),
             ]
         );
     }
