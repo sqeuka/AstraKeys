@@ -1,6 +1,6 @@
 //! Timing and transport policy shared by native playback frontends.
 
-use crate::keyboard_output::{KeyEmitter, KeyboardOutput, KeyboardOutputError};
+use crate::keyboard_output::{KeyEmitter, KeyboardOutput, KeyboardOutputError, OutputKey};
 use crate::notation::{
     is_valid_key, parse_playback_chord, parse_timed_note_text,
     parse_timed_note_text_preserving_source_order, sanitize_note_text, TimedAction, TimedEvent,
@@ -1081,10 +1081,10 @@ mod tests {
         use crate::keyboard_output::{KeyDirection, KeyboardOutput, OutputKey};
 
         let schedule = vec![
-            ScheduledPlaybackEvent { deadline_seconds: 0.0, key: "q".into(), action: TimedAction::Press, ctrl: false },
-            ScheduledPlaybackEvent { deadline_seconds: 0.0, key: "q".into(), action: TimedAction::Release, ctrl: false },
-            ScheduledPlaybackEvent { deadline_seconds: 0.0, key: "w".into(), action: TimedAction::Press, ctrl: false },
-            ScheduledPlaybackEvent { deadline_seconds: 0.0, key: "w".into(), action: TimedAction::Release, ctrl: false },
+            ScheduledPlaybackEvent { deadline_seconds: 0.0, key: "q".into(), action: TimedAction::Press, ctrl: false, transpose_target: None },
+            ScheduledPlaybackEvent { deadline_seconds: 0.0, key: "q".into(), action: TimedAction::Release, ctrl: false, transpose_target: None },
+            ScheduledPlaybackEvent { deadline_seconds: 0.0, key: "w".into(), action: TimedAction::Press, ctrl: false, transpose_target: None },
+            ScheduledPlaybackEvent { deadline_seconds: 0.0, key: "w".into(), action: TimedAction::Release, ctrl: false, transpose_target: None },
         ];
         let pedal = PedalInputBuffer::default();
         pedal.set_down(true);
@@ -1114,8 +1114,8 @@ mod tests {
         use crate::keyboard_output::{KeyDirection, KeyboardOutput, OutputKey};
 
         let schedule = vec![
-            ScheduledPlaybackEvent { deadline_seconds: 0.0, key: "q".into(), action: TimedAction::Press, ctrl: false },
-            ScheduledPlaybackEvent { deadline_seconds: 0.0, key: "q".into(), action: TimedAction::Release, ctrl: false },
+            ScheduledPlaybackEvent { deadline_seconds: 0.0, key: "q".into(), action: TimedAction::Press, ctrl: false, transpose_target: None },
+            ScheduledPlaybackEvent { deadline_seconds: 0.0, key: "q".into(), action: TimedAction::Release, ctrl: false, transpose_target: None },
         ];
         let pedal = PedalInputBuffer::default();
         pedal.set_down(true);
