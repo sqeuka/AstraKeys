@@ -361,6 +361,48 @@ const TRAINER_FEEDBACK_TEXT: i32 = 0;
 const TRAINER_FEEDBACK_FLASH: i32 = 1;
 const TRAINER_FEEDBACK_SILENT: i32 = 2;
 
+/// Parse a one-based inclusive practice range. A blank end means "through the
+/// final note". The returned start is zero-based for extract_practice_notes.
+fn parse_trainer_range(start_text: &str, end_text: &str) -> Result<(i64, Option<i64>), String> {
+    let start_note = start_text
+        .trim()
+        .parse::<i64>()
+        .map_err(|_| "Start note must be a positive whole number.".to_owned())?;
+    if start_note < 1 {
+        return Err("Start note must be at least 1.".to_owned());
+    }
+
+    let start_index = start_note - 1;
+    let end_text = end_text.trim();
+    let count = if end_text.is_empty() {
+        None
+    } else {
+        let end_note = end_text
+            .parse::<i64>()
+            .map_err(|_| "End note must be a positive whole number, or blank for the end.".to_owned())?;
+        if end_note < start_note {
+            return Err("End note must be greater than or equal to start note.".to_owned());
+        }
+        let count = end_note
+            .checked_sub(start_note)
+            .and_then(|difference| difference.checked_add(1))
+            .ok_or_else(|| "The selected note range is too large.".to_owned())?;
+        Some(count)
+    };
+
+    Ok((start_index, count))
+}
+
+fn trainer_range_label(start_index: i64, count: Option<i64>) -> String {
+    let first = start_index.saturating_add(1);
+    match count {
+        Some(1) => format!("Note {first}"),
+        Some(count) => format!("Notes {first}–{}", first.saturating_add(count.saturating_sub(1))),
+        None if start_index == 0 => "All notes".to_owned(),
+        None => format!("From note {first} onward"),
+    }
+}
+
 fn apply_global_trainer_input(
     ui: &MainWindow,
     trainer_state: &Rc<RefCell<Option<TrainerSession>>>,
@@ -821,6 +863,48 @@ fn main() -> Result<(), slint::PlatformError> {
     );
 
     let weak = ui.as_weak();
+    let range_state = state.clone();
+    let range_trainer = trainer_state.clone();
+    let range_epoch = trainer_started_at.clone();
+    ui.on_trainer_range_changed(move |start_text, end_text| {
+        if let Some(ui) = weak.upgrade() {
+            ui.set_trainer_range_start(start_text.clone());
+            ui.set_trainer_range_end(end_text.clone());
+
+            let (start, count) = match parse_trainer_range(start_text.as_str(), end_text.as_str()) {
+                Ok(range) => range,
+                Err(error) => {
+                    ui.set_status(error.into());
+                    return;
+                }
+            };
+            let Some(song) = usize::try_from(ui.get_selected_song())
+                .ok()
+                .and_then(|index| range_state.borrow().songs.get(index).cloned())
+            else {
+                ui.set_status("Select a song in the Editor before applying a practice range.".into());
+                return;
+            };
+
+            let notes = extract_practice_notes(&song.content, start, count);
+            let note_count = notes.len();
+            *range_trainer.borrow_mut() = Some(TrainerSession::new(notes, 160.0));
+            *range_epoch.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) =
+                Instant::now();
+            ui.set_trainer_range_summary(trainer_range_label(start, count).into());
+            let trainer = range_trainer.borrow();
+            refresh_trainer_ui(&ui, trainer.as_ref(), &song.name, None);
+            ui.set_status(
+                if note_count == 0 {
+                    "No playable notes fall inside that range. Adjust the start/end notes.".into()
+                } else {
+                    format!("Practice range applied: {} · {} notes.", trainer_range_label(start, count), note_count).into()
+                },
+            );
+        }
+    });
+
+    let weak = ui.as_weak();
     let section_state = state.clone();
     let section_trainer = trainer_state.clone();
     let section_epoch = trainer_started_at.clone();
@@ -858,8 +942,21 @@ fn main() -> Result<(), slint::PlatformError> {
                 });
                 match song {
                     Some(song) => {
-                        let notes = extract_practice_notes(&song.content, 0, None);
+                        let (range_start, range_count) = match parse_trainer_range(
+                            ui.get_trainer_range_start().as_str(),
+                            ui.get_trainer_range_end().as_str(),
+                        ) {
+                            Ok(range) => range,
+                            Err(error) => {
+                                ui.set_status(error.into());
+                                return;
+                            }
+                        };
+                        let notes = extract_practice_notes(&song.content, range_start, range_count);
                         let note_count = notes.len();
+                        ui.set_trainer_range_summary(
+                            trainer_range_label(range_start, range_count).into(),
+                        );
                         let session = TrainerSession::new(notes, 160.0);
                         *section_trainer.borrow_mut() = Some(session);
                         *section_epoch.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) =
@@ -1426,8 +1523,21 @@ fn main() -> Result<(), slint::PlatformError> {
             let song = selected.and_then(|index| restart_state.borrow().songs.get(index).cloned());
             match song {
                 Some(song) => {
-                    let notes = extract_practice_notes(&song.content, 0, None);
+                    let (range_start, range_count) = match parse_trainer_range(
+                        ui.get_trainer_range_start().as_str(),
+                        ui.get_trainer_range_end().as_str(),
+                    ) {
+                        Ok(range) => range,
+                        Err(error) => {
+                            ui.set_status(error.into());
+                            return;
+                        }
+                    };
+                    let notes = extract_practice_notes(&song.content, range_start, range_count);
                     *restart_trainer.borrow_mut() = Some(TrainerSession::new(notes, 160.0));
+                    ui.set_trainer_range_summary(
+                        trainer_range_label(range_start, range_count).into(),
+                    );
                     *restart_epoch.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) =
                         Instant::now();
                     let trainer = restart_trainer.borrow();
@@ -1622,6 +1732,28 @@ fn main() -> Result<(), slint::PlatformError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn trainer_range_parser_supports_all_notes_and_one_based_inclusive_ranges() {
+        assert_eq!(parse_trainer_range("1", ""), Ok((0, None)));
+        assert_eq!(parse_trainer_range("4", "4"), Ok((3, Some(1))));
+        assert_eq!(parse_trainer_range("4", "9"), Ok((3, Some(6))));
+        assert_eq!(trainer_range_label(0, None), "All notes");
+        assert_eq!(trainer_range_label(3, Some(1)), "Note 4");
+        assert_eq!(trainer_range_label(3, Some(6)), "Notes 4–9");
+        assert_eq!(trainer_range_label(3, None), "From note 4 onward");
+    }
+
+    #[test]
+    fn trainer_range_parser_rejects_invalid_or_reversed_ranges() {
+        assert!(parse_trainer_range("", "").is_err());
+        assert!(parse_trainer_range("0", "").is_err());
+        assert!(parse_trainer_range("-2", "").is_err());
+        assert!(parse_trainer_range("abc", "").is_err());
+        assert!(parse_trainer_range("5", "4").is_err());
+        assert!(parse_trainer_range("1", "last").is_err());
+        assert!(parse_trainer_range("9223372036854775808", "").is_err());
+    }
 
     #[test]
     fn player_bpm_controls_step_by_five_and_clamp_to_supported_range() {

@@ -161,6 +161,9 @@ export component MainWindow inherits Window {
     in-out property <color> trainer-flash-color: #d9b45f;
     in-out property <string> trainer-flash-color-hex: "#D9B45F";
     in-out property <bool> trainer-global-input-enabled: false;
+    in-out property <string> trainer-range-start: "1";
+    in-out property <string> trainer-range-end: "";
+    in-out property <string> trainer-range-summary: "All notes";
 
     callback section-selected(string);
     callback play-requested();
@@ -181,6 +184,7 @@ export component MainWindow inherits Window {
     callback trainer-feedback-mode-changed(int);
     callback trainer-feedback-color-changed(string);
     callback trainer-global-input-toggled(bool);
+    callback trainer-range-changed(string, string);
     callback about-requested();
 
     VerticalBox {
@@ -521,6 +525,71 @@ export component MainWindow inherits Window {
                                         font-size: 14px;
                                         wrap: word-wrap;
                                     }
+                                }
+                            }
+
+                            HorizontalBox {
+                                spacing: 6px;
+                                alignment: center;
+                                Text {
+                                    text: "PRACTICE NOTES";
+                                    color: #a4b1c0;
+                                    font-size: 9px;
+                                    font-weight: 700;
+                                }
+                                Text { text: "From"; color: #8795a5; font-size: 10px; }
+                                Rectangle {
+                                    width: 58px;
+                                    height: 32px;
+                                    background: #0d131a;
+                                    border-radius: 7px;
+                                    border-width: 1px;
+                                    border-color: #354252;
+                                    TextInput {
+                                        enabled: !root.trainer-global-input-enabled;
+                                        text <=> root.trainer-range-start;
+                                        color: #edf1f5;
+                                        font-size: 11px;
+                                        horizontal-alignment: center;
+                                        vertical-alignment: center;
+                                        accepted => {
+                                            root.trainer-range-changed(root.trainer-range-start, root.trainer-range-end);
+                                        }
+                                    }
+                                }
+                                Text { text: "To"; color: #8795a5; font-size: 10px; }
+                                Rectangle {
+                                    width: 58px;
+                                    height: 32px;
+                                    background: #0d131a;
+                                    border-radius: 7px;
+                                    border-width: 1px;
+                                    border-color: #354252;
+                                    TextInput {
+                                        enabled: !root.trainer-global-input-enabled;
+                                        text <=> root.trainer-range-end;
+                                        color: #edf1f5;
+                                        font-size: 11px;
+                                        horizontal-alignment: center;
+                                        vertical-alignment: center;
+                                        accepted => {
+                                            root.trainer-range-changed(root.trainer-range-start, root.trainer-range-end);
+                                        }
+                                    }
+                                }
+                                ActionButton {
+                                    width: 88px;
+                                    caption: "Apply range";
+                                    primary: true;
+                                    clicked => {
+                                        root.trainer-range-changed(root.trainer-range-start, root.trainer-range-end);
+                                    }
+                                }
+                                Rectangle { horizontal-stretch: 1; }
+                                Text {
+                                    text: root.trainer-range-summary;
+                                    color: #c3ceda;
+                                    font-size: 10px;
                                 }
                             }
 
