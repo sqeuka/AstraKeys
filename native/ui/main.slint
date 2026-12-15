@@ -1135,3 +1135,103 @@ export component MainWindow inherits Window {
         }
     }
 }
+
+
+// A compact, non-focus-stealing quick view used while the Trainer receives
+// global keyboard input. Platform code applies the native no-activate style.
+export component TrainerOverlay inherits Window {
+    title: "AstraKeys Trainer";
+    no-frame: true;
+    always-on-top: true;
+    preferred-width: 440px;
+    preferred-height: 166px;
+    min-width: 400px;
+    min-height: 150px;
+    background: #e810161f;
+
+    in property <string> current-note: "—";
+    in property <string> active-group: "Ready";
+    in property <string> upcoming: "";
+    in property <string> progress: "0%";
+
+    VerticalBox {
+        padding: 8px;
+        spacing: 0px;
+
+        Rectangle {
+            background: #f2141b25;
+            border-radius: 12px;
+            border-width: 1px;
+            border-color: #7c6740;
+
+            VerticalBox {
+                padding: 13px;
+                spacing: 7px;
+
+                HorizontalBox {
+                    spacing: 8px;
+                    alignment: center;
+
+                    Text {
+                        text: "ASTRAKEYS  ·  TRAINER";
+                        color: #d9b45f;
+                        font-size: 9px;
+                        font-weight: 750;
+                        letter-spacing: 1px;
+                    }
+
+                    Rectangle { horizontal-stretch: 1; }
+
+                    Text {
+                        text: root.progress;
+                        color: #d9b45f;
+                        font-size: 11px;
+                        font-weight: 700;
+                    }
+                }
+
+                Text {
+                    text: root.current-note;
+                    color: #f4f2ec;
+                    font-size: 23px;
+                    font-weight: 800;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+
+                Text {
+                    text: root.active-group;
+                    color: #e7c77f;
+                    font-size: 11px;
+                    font-weight: 650;
+                    horizontal-alignment: center;
+                }
+
+                Rectangle {
+                    height: 1px;
+                    background: #344151;
+                }
+
+                HorizontalBox {
+                    spacing: 8px;
+                    alignment: center;
+
+                    Text {
+                        text: "NEXT";
+                        color: #8493a4;
+                        font-size: 9px;
+                        font-weight: 750;
+                    }
+
+                    Text {
+                        text: root.upcoming;
+                        color: #abb7c4;
+                        font-size: 10px;
+                        horizontal-stretch: 1;
+                        overflow: elide;
+                    }
+                }
+            }
+        }
+    }
+}
