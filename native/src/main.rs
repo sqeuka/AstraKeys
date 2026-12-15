@@ -1622,6 +1622,12 @@ fn main() -> Result<(), slint::PlatformError> {
                 "drop" => MidiRangeMode::Drop,
                 _ => return Err("Unknown keyboard range mode.".to_owned()),
             };
+            let timing_mode = match ui.get_midi_import_timing_mode().to_string().as_str() {
+                "pedal_grid" => MidiTimingMode::PedalGrid,
+                "exact" => MidiTimingMode::Exact,
+                "grid" => MidiTimingMode::Grid,
+                _ => return Err("Unknown timing mode.".to_owned()),
+            };
             Ok(MidiConversionOptions {
                 bpm: parse_f64(ui.get_midi_import_bpm().to_string(), "BPM")?,
                 subdivisions: parse_u8(ui.get_midi_import_subdivisions().to_string(), "Subdivisions")?,
@@ -1630,11 +1636,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 range_mode,
                 wrap: parse_u16(ui.get_midi_import_wrap().to_string(), "Line wrapping")?,
                 rests: ui.get_midi_import_rests(),
-                timing_mode: if ui.get_midi_import_quantize() {
-                    MidiTimingMode::Grid
-                } else {
-                    MidiTimingMode::PedalGrid
-                },
+                timing_mode,
                 min_velocity: parse_u8(ui.get_midi_import_min_velocity().to_string(), "Minimum velocity")?,
                 min_duration_ms: parse_f64(ui.get_midi_import_min_duration().to_string(), "Minimum duration")?,
             })
