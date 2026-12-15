@@ -150,13 +150,16 @@ mod tests {
         save_pedal_keys(&path, &['q', '-', 'q', '[']).unwrap();
         assert_eq!(load_pedal_keys(&path), vec!['-', '[', 'q']);
 
-        // Saving again replaces the existing file without a partial write.
-        save_pedal_keys(&path, &['x', 'w']).unwrap();
-        assert_eq!(load_pedal_keys(&path), vec!['w', 'x']);
-
         let text = fs::read_to_string(&path).unwrap();
         assert!(text.contains("\"-\""));
         assert!(text.contains("\"[\""));
+
+        // Saving again replaces the existing file without a partial write.
+        save_pedal_keys(&path, &['x', 'w']).unwrap();
+        assert_eq!(load_pedal_keys(&path), vec!['w', 'x']);
+        let replaced = fs::read_to_string(&path).unwrap();
+        assert!(replaced.contains("\"w\""));
+        assert!(replaced.contains("\"x\""));
         let _ = fs::remove_dir_all(directory);
     }
 
