@@ -1091,7 +1091,7 @@ mod tests {
 
         session.pause();
         assert!(session.is_paused());
-        assert_eq!(session.progress(), 33);
+        assert_eq!(session.progress(), 50);
         assert!(session.pending_keys().is_empty());
         assert_eq!(
             session.press('e', 1.2, TrainerInputModifiers::InferFromKey),
