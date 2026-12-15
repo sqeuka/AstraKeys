@@ -495,11 +495,73 @@ impl From<KeyboardOutputError> for PlaybackRunError {
     }
 }
 
+/// Set the absolute in-game transpose target with the same arrow-key
+/// semantics as the legacy Python player.
+fn transpose_to<E: KeyEmitter>(
+    output: &mut KeyboardOutput<E>,
+    current_transpose: &mut i32,
+    target: i32,
+) -> Result<(), PlaybackRunError> {
+    if target.unsigned_abs() > MAX_TRANSPOSE_STEPS as u32 {
+        return Err(PlaybackRunError(format!(
+            "Transpose target {target} is outside the supported -{MAX_TRANSPOSE_STEPS}..={MAX_TRANSPOSE_STEPS} range."
+        )));
+    }
+
+    let step = if target > *current_transpose { 1 } else { -1 };
+    while *current_transpose != target {
+        let key = if step > 0 {
+            OutputKey::ArrowUp
+        } else {
+            OutputKey::ArrowDown
+        };
+        if let Err(error) = output.tap_key(key) {
+            // A key-down may have succeeded even if its key-up failed. The
+            // output retains that key for cleanup, so track the game step too.
+            if output.held_special_key_count() > 0 {
+                *current_transpose += step;
+            }
+            return Err(PlaybackRunError(format!("Transpose input failed: {error}")));
+        }
+        *current_transpose += step;
+        thread::sleep(Duration::from_millis(4));
+    }
+    Ok(())
+}
+
+fn cleanup_after_playback<E: KeyEmitter>(
+    output: &mut KeyboardOutput<E>,
+    current_transpose: &mut i32,
+) -> Result<(), PlaybackRunError> {
+    let mut errors = Vec::new();
+    if let Err(error) = output.release_all() {
+        errors.push(format!("could not release active keys: {error}"));
+    }
+
+    if *current_transpose != 0 {
+        if output.held_special_key_count() == 0 {
+            if let Err(error) = transpose_to(output, current_transpose, 0) {
+                errors.push(format!("could not restore the original transpose: {error}"));
+            }
+        } else {
+            errors.push(
+                "a transpose arrow is still held; the original transpose could not be restored."
+                    .to_owned(),
+            );
+        }
+    }
+
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(PlaybackRunError(errors.join("; ")))
+    }
+}
+
 /// Execute scheduled key-down/key-up events against a monotonic clock.
 ///
 /// The final 500 microseconds are spin-waited to avoid accumulating coarse
-/// sleep jitter. Cancellation is checked between short sleep slices and all
-/// active keys/modifiers are released before returning.
+/// sleep jitter. Cancellation releases all held input and restores transpose.
 pub fn run_timed_schedule<E, C>(
     schedule: &[ScheduledPlaybackEvent],
     output: &mut KeyboardOutput<E>,
@@ -510,17 +572,25 @@ where
     C: Fn() -> bool,
 {
     let start = Instant::now();
+    let mut current_transpose = 0;
 
     for event in schedule {
         if !event.deadline_seconds.is_finite() || event.deadline_seconds < 0.0 {
             let error = PlaybackRunError("Playback event has an invalid deadline.".to_owned());
-            return Err(release_after_failure(output, error));
+            return Err(release_after_failure(output, &mut current_transpose, error));
         }
 
         let deadline = start + Duration::from_secs_f64(event.deadline_seconds);
         if !wait_until(deadline, &should_cancel) {
-            output.release_all()?;
+            cleanup_after_playback(output, &mut current_transpose)?;
             return Ok(PlaybackRunResult::Cancelled);
+        }
+
+        if let Some(target) = event.transpose_target {
+            if let Err(error) = transpose_to(output, &mut current_transpose, target) {
+                return Err(release_after_failure(output, &mut current_transpose, error));
+            }
+            continue;
         }
 
         let dispatched = match event.action {
@@ -530,18 +600,20 @@ where
         if let Err(error) = dispatched {
             return Err(release_after_failure(
                 output,
+                &mut current_transpose,
                 PlaybackRunError(error.to_string()),
             ));
         }
     }
 
-    output.release_all()?;
+    cleanup_after_playback(output, &mut current_transpose)?;
     Ok(PlaybackRunResult::Completed)
 }
 
 /// Execute a pedal-driven schedule, consuming pedal transitions in their
 /// original order. Press edges wait for pedal-down; release edges wait for
-/// pedal-up. Cancellation always releases every active key and modifier.
+/// pedal-up. Transpose control events execute in source order without an
+/// additional pedal transition.
 pub fn run_pedal_schedule<E, C>(
     schedule: &[ScheduledPlaybackEvent],
     output: &mut KeyboardOutput<E>,
@@ -553,12 +625,24 @@ where
     C: Fn() -> bool,
 {
     let mut pedal_down = pedal_input.is_down();
+    let mut current_transpose = 0;
 
     for event in schedule {
+        if let Some(target) = event.transpose_target {
+            if should_cancel() {
+                cleanup_after_playback(output, &mut current_transpose)?;
+                return Ok(PlaybackRunResult::Cancelled);
+            }
+            if let Err(error) = transpose_to(output, &mut current_transpose, target) {
+                return Err(release_after_failure(output, &mut current_transpose, error));
+            }
+            continue;
+        }
+
         let target_pedal_down = event.action == TimedAction::Press;
         while pedal_down != target_pedal_down {
             if should_cancel() {
-                output.release_all()?;
+                cleanup_after_playback(output, &mut current_transpose)?;
                 return Ok(PlaybackRunResult::Cancelled);
             }
             if let Some(next_state) = pedal_input.take_transition() {
@@ -569,7 +653,7 @@ where
         }
 
         if should_cancel() {
-            output.release_all()?;
+            cleanup_after_playback(output, &mut current_transpose)?;
             return Ok(PlaybackRunResult::Cancelled);
         }
 
@@ -580,12 +664,13 @@ where
         if let Err(error) = dispatched {
             return Err(release_after_failure(
                 output,
+                &mut current_transpose,
                 PlaybackRunError(error.to_string()),
             ));
         }
     }
 
-    output.release_all()?;
+    cleanup_after_playback(output, &mut current_transpose)?;
     Ok(PlaybackRunResult::Completed)
 }
 
@@ -620,12 +705,13 @@ where
 
 fn release_after_failure<E: KeyEmitter>(
     output: &mut KeyboardOutput<E>,
+    current_transpose: &mut i32,
     error: PlaybackRunError,
 ) -> PlaybackRunError {
-    match output.release_all() {
+    match cleanup_after_playback(output, current_transpose) {
         Ok(()) => error,
         Err(cleanup) => PlaybackRunError(format!(
-            "{}; additionally failed to release active keys: {}",
+            "{}; additionally failed to clean up playback: {}",
             error, cleanup
         )),
     }
