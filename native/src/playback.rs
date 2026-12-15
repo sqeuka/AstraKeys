@@ -2,8 +2,9 @@
 
 use crate::keyboard_output::{KeyEmitter, KeyboardOutput, KeyboardOutputError};
 use crate::notation::{
-    is_valid_key, parse_playback_chord, parse_timed_note_text_preserving_source_order,
-    sanitize_note_text, TimedAction, TimedEvent, TIMED_MARKER, TRANSPOSE_END, TRANSPOSE_START,
+    is_valid_key, parse_playback_chord, parse_timed_note_text,
+    parse_timed_note_text_preserving_source_order, sanitize_note_text, TimedAction, TimedEvent,
+    TIMED_MARKER, TRANSPOSE_END, TRANSPOSE_START,
 };
 use std::collections::VecDeque;
 use std::hint::spin_loop;
