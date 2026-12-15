@@ -900,6 +900,18 @@ fn main() -> Result<(), slint::PlatformError> {
         flash_blue,
     ));
 
+    // Apply the non-activating creation hint only to the floating Trainer
+    // window. The main AstraKeys window keeps its normal focus behavior.
+    slint::BackendSelector::new()
+        .with_winit_window_attributes_hook(|attributes| {
+            if attributes.title == "AstraKeys Trainer" {
+                attributes.with_active(false)
+            } else {
+                attributes
+            }
+        })
+        .select()?;
+
     {
         let state = state.borrow();
         let selected = if state.songs.is_empty() { None } else { Some(0) };
