@@ -58,6 +58,14 @@ pub struct MidiImportResult {
     pub skipped_pitch_count: usize,
 }
 
+/// Optional MIDI import behavior. Both options default to the legacy-compatible
+/// behavior: ignore percussion channel 10 and ignore sustain-pedal CC64.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct MidiImportOptions {
+    pub include_drums: bool,
+    pub respect_sustain: bool,
+}
+
 #[derive(Clone, Copy, Debug)]
 struct Note {
     start_seconds: f64,
@@ -129,13 +137,28 @@ fn parse_events(bytes: &[u8]) -> Result<(Vec<MidiFileEvent>, f64), MidiImportErr
     Ok((events, end_time))
 }
 
-fn collect_notes(events: &[MidiFileEvent], file_end_time: f64) -> Vec<Note> {
+fn push_note(notes: &mut Vec<Note>, start_seconds: f64, end_seconds: f64, pitch: u8) {
+    notes.push(Note {
+        start_seconds,
+        end_seconds: end_seconds.max(start_seconds),
+        pitch,
+    });
+}
+
+/// Pair MIDI note edges, optionally applying per-channel sustain and controller
+/// semantics. Queues preserve FIFO pairing for repeated same-pitch note-ons.
+fn collect_notes(
+    events: &[MidiFileEvent],
+    file_end_time: f64,
+    options: MidiImportOptions,
+) -> Vec<Note> {
     let mut active = HashMap::<(u8, u8), VecDeque<f64>>::new();
+    let mut pedal_down = HashMap::<u8, bool>::new();
+    let mut sustained = HashMap::<u8, Vec<(f64, u8)>>::new();
     let mut notes = Vec::new();
 
     for event in events {
-        // Match the existing converter's default: ignore MIDI percussion channel 10.
-        if event.channel == 9 {
+        if event.channel == 9 && !options.include_drums {
             continue;
         }
         if !event.time_seconds.is_finite()
@@ -145,45 +168,112 @@ fn collect_notes(events: &[MidiFileEvent], file_end_time: f64) -> Vec<Note> {
             continue;
         }
 
-        let id = (event.channel, event.data1);
+        let channel = event.channel;
+        let id = (channel, event.data1);
         match event.event_type {
             1 if event.data2 > 0 => {
                 active.entry(id).or_default().push_back(event.time_seconds);
             }
             2 => {
-                let mut queue_empty = false;
-                if let Some(queue) = active.get_mut(&id) {
-                    if let Some(start_seconds) = queue.pop_front() {
-                        notes.push(Note {
-                            start_seconds,
-                            end_seconds: event.time_seconds.max(start_seconds),
-                            pitch: event.data1,
-                        });
+                let start_seconds = active.get_mut(&id).and_then(VecDeque::pop_front);
+                if let Some(start_seconds) = start_seconds {
+                    if options.respect_sustain && pedal_down.get(&channel).copied().unwrap_or(false) {
+                        sustained.entry(channel).or_default().push((start_seconds, event.data1));
+                    } else {
+                        push_note(&mut notes, start_seconds, event.time_seconds, event.data1);
                     }
-                    queue_empty = queue.is_empty();
                 }
-                if queue_empty {
+                if active.get(&id).is_some_and(VecDeque::is_empty) {
                     active.remove(&id);
                 }
             }
-            // Controller events (including CC64) are intentionally ignored by
-            // default, matching the desktop converter's default setting.
+            3 => match event.data1 {
+                // CC64: sustain pedal. A transition from down to up releases
+                // every note currently held by the pedal on this channel.
+                64 if options.respect_sustain => {
+                    let was_down = pedal_down.get(&channel).copied().unwrap_or(false);
+                    let is_down = event.data2 >= 64;
+                    pedal_down.insert(channel, is_down);
+                    if was_down && !is_down {
+                        if let Some(pending) = sustained.remove(&channel) {
+                            for (start, pitch) in pending {
+                                push_note(&mut notes, start, event.time_seconds, pitch);
+                            }
+                        }
+                    }
+                }
+                // CC120: All Sound Off closes both physically-held and
+                // sustain-held notes immediately, irrespective of pedal state.
+                120 => {
+                    let keys: Vec<(u8, u8)> = active
+                        .keys()
+                        .copied()
+                        .filter(|(active_channel, _)| *active_channel == channel)
+                        .collect();
+                    for key in keys {
+                        if let Some(queue) = active.remove(&key) {
+                            for start in queue {
+                                push_note(&mut notes, start, event.time_seconds, key.1);
+                            }
+                        }
+                    }
+                    if let Some(pending) = sustained.remove(&channel) {
+                        for (start, pitch) in pending {
+                            push_note(&mut notes, start, event.time_seconds, pitch);
+                        }
+                    }
+                }
+                // CC121: Reset All Controllers. The legacy converter releases
+                // sustain-held notes on this event when sustain handling is on.
+                121 if options.respect_sustain => {
+                    pedal_down.insert(channel, false);
+                    if let Some(pending) = sustained.remove(&channel) {
+                        for (start, pitch) in pending {
+                            push_note(&mut notes, start, event.time_seconds, pitch);
+                        }
+                    }
+                }
+                // CC123: All Notes Off. Notes still gated by an active sustain
+                // pedal continue until pedal-up; otherwise they end now.
+                123 => {
+                    let sustain_is_down =
+                        options.respect_sustain && pedal_down.get(&channel).copied().unwrap_or(false);
+                    let keys: Vec<(u8, u8)> = active
+                        .keys()
+                        .copied()
+                        .filter(|(active_channel, _)| *active_channel == channel)
+                        .collect();
+                    for key in keys {
+                        if let Some(queue) = active.remove(&key) {
+                            for start in queue {
+                                if sustain_is_down {
+                                    sustained.entry(channel).or_default().push((start, key.1));
+                                } else {
+                                    push_note(&mut notes, start, event.time_seconds, key.1);
+                                }
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            },
             _ => {}
         }
     }
 
-    for ((channel, pitch), queue) in active {
-        if channel == 9 {
-            continue;
-        }
-        for start_seconds in queue {
-            notes.push(Note {
-                start_seconds,
-                end_seconds: file_end_time.max(start_seconds),
-                pitch,
-            });
+    // Any note edge or sustain-held note left open at end-of-file is clipped to
+    // the actual MIDI file end, matching the previous converter's behavior.
+    for ((_, pitch), queue) in active {
+        for start in queue {
+            push_note(&mut notes, start, file_end_time, pitch);
         }
     }
+    for pending in sustained.into_values() {
+        for (start, pitch) in pending {
+            push_note(&mut notes, start, file_end_time, pitch);
+        }
+    }
+
     notes
 }
 
@@ -351,12 +441,20 @@ fn render_timed_notation(notes: &[GridNote]) -> String {
     format!("{TIMED_MARKER}{tokens}")
 }
 
-/// Convert a Standard MIDI File byte buffer into portable AstraKeys timed notation.
+/// Convert a Standard MIDI File byte buffer with the legacy-compatible defaults.
+pub fn import_midi_bytes(bytes: &[u8]) -> Result<MidiImportResult, MidiImportError> {
+    import_midi_bytes_with_options(bytes, MidiImportOptions::default())
+}
+
+/// Convert MIDI/KAR bytes into portable AstraKeys timed notation.
 ///
 /// Events are kept on a 0.1 ms integer grid, preserving tempo maps and exact
-/// note-on/note-off spacing. Drums are ignored by default; sustain CC64 is not
-/// interpreted by default, matching the existing desktop converter.
-pub fn import_midi_bytes(bytes: &[u8]) -> Result<MidiImportResult, MidiImportError> {
+/// note-on/note-off spacing. Drums are ignored and sustain CC64 is ignored by
+/// default; both behaviors can be enabled explicitly through `options`.
+pub fn import_midi_bytes_with_options(
+    bytes: &[u8],
+    options: MidiImportOptions,
+) -> Result<MidiImportResult, MidiImportError> {
     if bytes.len() as u64 > MAX_MIDI_FILE_BYTES {
         return Err(MidiImportError::FileTooLarge);
     }
@@ -368,7 +466,7 @@ pub fn import_midi_bytes(bytes: &[u8]) -> Result<MidiImportResult, MidiImportErr
     if end_time > MAX_MIDI_SECONDS {
         return Err(MidiImportError::InvalidDuration);
     }
-    let notes = collect_notes(&events, end_time);
+    let notes = collect_notes(&events, end_time, options);
     if notes.is_empty() {
         return Err(MidiImportError::NoPlayableNotes);
     }
@@ -384,6 +482,13 @@ pub fn import_midi_bytes(bytes: &[u8]) -> Result<MidiImportResult, MidiImportErr
 }
 
 pub fn import_midi_file(path: &Path) -> Result<MidiImportResult, MidiImportError> {
+    import_midi_file_with_options(path, MidiImportOptions::default())
+}
+
+pub fn import_midi_file_with_options(
+    path: &Path,
+    options: MidiImportOptions,
+) -> Result<MidiImportResult, MidiImportError> {
     let extension = path
         .extension()
         .and_then(|value| value.to_str())
@@ -402,7 +507,7 @@ pub fn import_midi_file(path: &Path) -> Result<MidiImportResult, MidiImportError
     }
     let bytes = std::fs::read(path)
         .map_err(|error| MidiImportError::FileRead(error.to_string()))?;
-    import_midi_bytes(&bytes)
+    import_midi_bytes_with_options(&bytes, options)
 }
 
 #[cfg(test)]
