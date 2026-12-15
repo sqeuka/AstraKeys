@@ -9,5 +9,6 @@ pub mod playlist;
 pub mod trainer;
 pub mod audio_output;
 pub mod keyboard_output;
+pub mod global_keyboard;
 pub mod midi_export;
 pub mod midi_import;
