@@ -75,6 +75,11 @@ Official references:
 - Provides no-pedal playback for ordinary notes/chords and timed notation, with a
   three-second focus-switch countdown, adjustable 40–300 BPM tempo (5 BPM steps),
   and a Stop control.
+- Ordinary keyboard playback supports inline `Transpose by: ±N` markers as
+  absolute in-game transpose targets. It taps the required Up/Down steps and
+  restores the starting transpose on completion, cancellation, or error.
+  Targets are bounded to ±127 steps. Transpose markers inside timed notation
+  and transpose-aware built-in synth playback are not yet supported.
 - Provides pedal-driven playback that follows source note-edge order: pedal-down
   triggers note presses and pedal-up triggers note releases. Recorded timestamps,
   speed and BPM are ignored in this mode, and the BPM controls are hidden.
@@ -99,8 +104,9 @@ be required), and Linux/X11. Linux Wayland global capture is not supported by
 this listener. The floating Trainer quick view is currently Windows-only;
 macOS and Linux use the in-window Trainer. Global hotkeys, MIDI device I/O,
 sample-based piano instruments,
-audio/video transcription, sustain-pedal import
-options, transpose handling, and release/update workflows are still missing.
+audio/video transcription, sustain-pedal import options, transpose markers
+inside timed notation, transpose-aware built-in synth playback, and release/update
+workflows are still missing.
 Standard MIDI import (.mid/.midi/.kar) and export are implemented.
 The Player supports experimental pedal and no-pedal keyboard playback plus a
 built-in synth audio preview. The synth is not a sampled piano instrument and
