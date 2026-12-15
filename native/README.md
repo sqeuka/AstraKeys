@@ -36,6 +36,9 @@ Official references:
   key accuracy and relative rhythm feedback.
 - Scores key presses from the focused in-window practice area, including
   Ctrl/Shift/Alt requirements and shifted symbols.
+- Provides opt-in global keyboard capture (off by default) for playing in another
+  app window. Only recognized Virtual Piano keys are forwarded to the Trainer;
+  the OS key events are not suppressed, so the target game still receives them.
 - Measures key hold duration for timed notes, with a ±15% target tolerance and
   separate too-short/too-long feedback.
 - Records wrong keys, wrong modifiers, early/late rhythm and inaccurate holds
@@ -63,20 +66,26 @@ Official references:
 
 ## Still not implemented
 
-This is not a production replacement. The Trainer reads keys only while its
-practice area is focused inside the app; global/background keyboard capture,
-global hotkeys, pedal-bound playback, MIDI device I/O, sample-based piano
-instruments, audio/video transcription, sustain-pedal import options, transpose
-handling, and release/update workflows are still missing. Standard MIDI import (.mid/.midi/.kar) and export are
-implemented.
+This is not a production replacement. Global keyboard capture is opt-in and
+works through the platform hook on Windows, macOS (Accessibility permission may
+be required), and Linux/X11. Linux Wayland global capture is not supported by
+this listener. Global hotkeys, pedal-bound playback, MIDI device I/O,
+sample-based piano instruments, audio/video transcription, sustain-pedal import
+options, transpose handling, and release/update workflows are still missing.
+Standard MIDI import (.mid/.midi/.kar) and export are implemented.
 The Player supports experimental no-pedal keyboard playback and built-in
 synth audio preview; this is not a sampled piano instrument and does not send
 MIDI to external devices.
 
 Keyboard output currently uses Enigo's default Linux X11 backend; Linux Wayland
-input is not enabled. macOS may require Accessibility permission. Windows
-User Interface Privilege Isolation (UIPI) can block input into a higher-integrity
-target application when AstraKeys is not running at the same privilege level.
+output is not enabled. Global keyboard capture uses rdev and is disabled until
+the user enables the Trainer's Global input control. After first activation the
+OS hook remains installed until the preview exits, but events are forwarded only
+while the control is on and the Trainer is active. macOS may require Accessibility
+permission; Linux capture requires an X11/XRecord session and is not supported
+on Wayland. Windows User Interface Privilege Isolation (UIPI) can block keyboard
+output into a higher-integrity target application when AstraKeys is not running
+at the same privilege level.
 See the Enigo platform and permissions notes:
 https://docs.rs/crate/enigo/0.6.1
 

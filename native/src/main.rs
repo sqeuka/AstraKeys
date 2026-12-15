@@ -2,12 +2,17 @@ use slint::{ComponentHandle, SharedString, VecModel};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::mpsc::{self, TryRecvError};
+use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use astrakeys_native_spike::audio_output::{
     run_audio_schedule, AudioPlaybackResult, NativeAudioOutput,
+};
+use astrakeys_native_spike::global_keyboard::{
+    start_global_keyboard_listener, GlobalKeyboardAction, GlobalKeyboardInput,
+    GlobalKeyboardMessage,
 };
 use astrakeys_native_spike::keyboard_output::NativeKeyboardOutput;
 use astrakeys_native_spike::midi_export::export_song_to_midi_bytes;
@@ -356,6 +361,103 @@ const TRAINER_FEEDBACK_TEXT: i32 = 0;
 const TRAINER_FEEDBACK_FLASH: i32 = 1;
 const TRAINER_FEEDBACK_SILENT: i32 = 2;
 
+fn apply_global_trainer_input(
+    ui: &MainWindow,
+    trainer_state: &Rc<RefCell<Option<TrainerSession>>>,
+    state: &Rc<RefCell<AppState>>,
+    input: GlobalKeyboardInput,
+    flash_timer: &slint::Timer,
+) {
+    if !ui.get_trainer_global_input_enabled()
+        || ui.get_active_section().as_str() != "trainer"
+        || ui.get_playback_active()
+    {
+        return;
+    }
+
+    let song_name = usize::try_from(ui.get_selected_song())
+        .ok()
+        .and_then(|index| state.borrow().songs.get(index).map(|song| song.name.clone()))
+        .unwrap_or_else(|| "Selected song".to_owned());
+
+    match input.action {
+        GlobalKeyboardAction::Press => {
+            let mut modifiers = ModifierMask::default();
+            if input.ctrl {
+                modifiers = modifiers.with(ModifierMask::CTRL);
+            }
+            if input.shift {
+                modifiers = modifiers.with(ModifierMask::SHIFT);
+            }
+            if input.alt {
+                modifiers = modifiers.with(ModifierMask::ALT);
+            }
+            let (_, character_requires_shift) = get_keyboard_parts(input.key);
+            if character_requires_shift {
+                modifiers = modifiers.with(ModifierMask::SHIFT);
+            }
+
+            let (result, mistake_added) = {
+                let mut trainer = trainer_state.borrow_mut();
+                let Some(session) = trainer.as_mut() else {
+                    return;
+                };
+                let previous_mistakes = session.mistakes().len();
+                let result = session.press(
+                    input.key,
+                    input.timestamp,
+                    TrainerInputModifiers::Explicit(modifiers),
+                );
+                (result, session.mistakes().len() > previous_mistakes)
+            };
+            if result == PracticeResult::Ignored {
+                return;
+            }
+            if mistake_added && ui.get_trainer_feedback_mode() == TRAINER_FEEDBACK_FLASH {
+                trigger_trainer_flash(ui, flash_timer);
+            }
+            let feedback = if result == PracticeResult::Duplicate {
+                Some("Already counted — release the key before pressing it again.")
+            } else {
+                None
+            };
+            let trainer = trainer_state.borrow();
+            refresh_trainer_ui(ui, trainer.as_ref(), &song_name, feedback);
+        }
+        GlobalKeyboardAction::Release => {
+            let (result, mistake_added) = {
+                let mut trainer = trainer_state.borrow_mut();
+                let Some(session) = trainer.as_mut() else {
+                    return;
+                };
+                let previous_mistakes = session.mistakes().len();
+                let result = session.release(input.key, input.timestamp);
+                (result, session.mistakes().len() > previous_mistakes)
+            };
+            if result == HoldDurationResult::Ignored {
+                return;
+            }
+            if mistake_added && ui.get_trainer_feedback_mode() == TRAINER_FEEDBACK_FLASH {
+                trigger_trainer_flash(ui, flash_timer);
+            }
+            let feedback = match result {
+                HoldDurationResult::WithinTolerance => {
+                    Some("Hold duration is accurate (at least 85% of target).")
+                }
+                HoldDurationResult::TooShort => {
+                    Some("Held too briefly. Aim for at least 85% of the target duration.")
+                }
+                HoldDurationResult::TooLong => {
+                    Some("Held too long. Release closer to the target duration.")
+                }
+                HoldDurationResult::Released | HoldDurationResult::Ignored => None,
+            };
+            let trainer = trainer_state.borrow();
+            refresh_trainer_ui(ui, trainer.as_ref(), &song_name, feedback);
+        }
+    }
+}
+
 fn parse_hex_rgb(value: &str) -> Option<(u8, u8, u8)> {
     let value = value.trim().strip_prefix('#').unwrap_or(value.trim());
     if value.len() != 6 || !value.is_ascii() {
@@ -543,8 +645,14 @@ fn main() -> Result<(), slint::PlatformError> {
         writes_enabled,
     }));
     let trainer_state = Rc::new(RefCell::new(None::<TrainerSession>));
-    let trainer_started_at = Rc::new(RefCell::new(Instant::now()));
+    let trainer_started_at = Arc::new(Mutex::new(Instant::now()));
     let trainer_flash_timer = Rc::new(slint::Timer::default());
+    let (global_keyboard_sender, global_keyboard_receiver) =
+        mpsc::channel::<GlobalKeyboardMessage>();
+    let global_keyboard_enabled = Arc::new(AtomicBool::new(false));
+    let global_listener_started = Rc::new(Cell::new(false));
+    let global_keyboard_receiver = Rc::new(RefCell::new(global_keyboard_receiver));
+    let global_keyboard_timer = Rc::new(slint::Timer::default());
     let playback_cancel = Arc::new(AtomicBool::new(false));
     let audio_cancel = Arc::new(AtomicBool::new(false));
     let playback_bpm = Rc::new(Cell::new(120));
@@ -603,13 +711,132 @@ fn main() -> Result<(), slint::PlatformError> {
     });
 
     let weak = ui.as_weak();
+    let global_toggle_enabled = global_keyboard_enabled.clone();
+    let global_toggle_started = global_listener_started.clone();
+    let global_toggle_epoch = trainer_started_at.clone();
+    let global_toggle_sender = global_keyboard_sender.clone();
+    let global_toggle_trainer = trainer_state.clone();
+    let global_toggle_state = state.clone();
+    ui.on_trainer_global_input_toggled(move |requested| {
+        if let Some(ui) = weak.upgrade() {
+            let enabled = requested && ui.get_active_section().as_str() == "trainer";
+            ui.set_trainer_global_input_enabled(enabled);
+            global_toggle_enabled.store(enabled, Ordering::Release);
+
+            if enabled && !global_toggle_started.get() {
+                match start_global_keyboard_listener(
+                    global_toggle_sender.clone(),
+                    global_toggle_enabled.clone(),
+                    global_toggle_epoch.clone(),
+                ) {
+                    Ok(()) => {
+                        global_toggle_started.set(true);
+                        ui.set_status(
+                            "Global input is on. Piano keys still pass through to the game.".into(),
+                        );
+                    }
+                    Err(error) => {
+                        global_toggle_enabled.store(false, Ordering::Release);
+                        ui.set_trainer_global_input_enabled(false);
+                        ui.set_status(format!("Could not start global input: {error}").into());
+                    }
+                }
+            } else if enabled {
+                ui.set_status(
+                    "Global input is on. Piano keys still pass through to the game.".into(),
+                );
+            } else {
+                {
+                    let mut trainer = global_toggle_trainer.borrow_mut();
+                    if let Some(session) = trainer.as_mut() {
+                        session.cancel_active_input();
+                    }
+                }
+                let song_name = usize::try_from(ui.get_selected_song())
+                    .ok()
+                    .and_then(|index| global_toggle_state.borrow().songs.get(index).map(|song| song.name.clone()))
+                    .unwrap_or_else(|| "Selected song".to_owned());
+                let trainer = global_toggle_trainer.borrow();
+                refresh_trainer_ui(&ui, trainer.as_ref(), &song_name, None);
+                ui.set_status("Global keyboard input is off.".into());
+            }
+        }
+    });
+
+    let weak = ui.as_weak();
+    let global_event_rx = global_keyboard_receiver.clone();
+    let global_event_enabled = global_keyboard_enabled.clone();
+    let global_event_started = global_listener_started.clone();
+    let global_event_trainer = trainer_state.clone();
+    let global_event_state = state.clone();
+    let global_event_flash = trainer_flash_timer.clone();
+    global_keyboard_timer.start(
+        slint::TimerMode::Repeated,
+        Duration::from_millis(8),
+        move || {
+            let Some(ui) = weak.upgrade() else {
+                return;
+            };
+            loop {
+                let message = { global_event_rx.borrow_mut().try_recv() };
+                match message {
+                    Ok(GlobalKeyboardMessage::Input(input)) => {
+                        if global_event_enabled.load(Ordering::Acquire) {
+                            apply_global_trainer_input(
+                                &ui,
+                                &global_event_trainer,
+                                &global_event_state,
+                                input,
+                                &global_event_flash,
+                            );
+                        }
+                    }
+                    Ok(GlobalKeyboardMessage::Unavailable(error)) => {
+                        global_event_enabled.store(false, Ordering::Release);
+                        global_event_started.set(false);
+                        ui.set_trainer_global_input_enabled(false);
+                        {
+                            let mut trainer = global_event_trainer.borrow_mut();
+                            if let Some(session) = trainer.as_mut() {
+                                session.cancel_active_input();
+                            }
+                        }
+                        let song_name = usize::try_from(ui.get_selected_song())
+                            .ok()
+                            .and_then(|index| global_event_state.borrow().songs.get(index).map(|song| song.name.clone()))
+                            .unwrap_or_else(|| "No song selected".to_owned());
+                        let trainer = global_event_trainer.borrow();
+                        refresh_trainer_ui(&ui, trainer.as_ref(), &song_name, None);
+                        ui.set_status(
+                            format!(
+                                "Global keyboard input unavailable: {error}. Check OS permissions and display support."
+                            )
+                            .into(),
+                        );
+                    }
+                    Err(TryRecvError::Empty) | Err(TryRecvError::Disconnected) => break,
+                }
+            }
+        },
+    );
+
+    let weak = ui.as_weak();
     let section_state = state.clone();
     let section_trainer = trainer_state.clone();
     let section_epoch = trainer_started_at.clone();
+    let section_global_enabled = global_keyboard_enabled.clone();
     let section_playback_cancel = playback_cancel.clone();
     let section_audio_cancel = audio_cancel.clone();
     ui.on_section_selected(move |section| {
         if let Some(ui) = weak.upgrade() {
+            if section.as_str() != "trainer" {
+                section_global_enabled.store(false, Ordering::Release);
+                ui.set_trainer_global_input_enabled(false);
+                let mut trainer = section_trainer.borrow_mut();
+                if let Some(session) = trainer.as_mut() {
+                    session.cancel_active_input();
+                }
+            }
             if section.as_str() != "player" && ui.get_playback_active() {
                 section_playback_cancel.store(true, Ordering::Release);
                 section_audio_cancel.store(true, Ordering::Release);
@@ -635,7 +862,8 @@ fn main() -> Result<(), slint::PlatformError> {
                         let note_count = notes.len();
                         let session = TrainerSession::new(notes, 160.0);
                         *section_trainer.borrow_mut() = Some(session);
-                        *section_epoch.borrow_mut() = Instant::now();
+                        *section_epoch.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) =
+                            Instant::now();
                         let trainer = section_trainer.borrow();
                         refresh_trainer_ui(
                             &ui,
@@ -647,7 +875,7 @@ fn main() -> Result<(), slint::PlatformError> {
                             if note_count == 0 {
                                 "The selected song contains no playable notes.".into()
                             } else {
-                                format!("Trainer loaded: {} notes. Click the practice area to focus it.", note_count).into()
+                                format!("Trainer loaded: {} notes. Use the local keyboard area or enable Global input.", note_count).into()
                             },
                         );
                     }
@@ -1200,7 +1428,8 @@ fn main() -> Result<(), slint::PlatformError> {
                 Some(song) => {
                     let notes = extract_practice_notes(&song.content, 0, None);
                     *restart_trainer.borrow_mut() = Some(TrainerSession::new(notes, 160.0));
-                    *restart_epoch.borrow_mut() = Instant::now();
+                    *restart_epoch.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) =
+                        Instant::now();
                     let trainer = restart_trainer.borrow();
                     refresh_trainer_ui(&ui, trainer.as_ref(), &song.name, None);
                     ui.set_status("Trainer restarted from the selected song.".into());
@@ -1243,7 +1472,11 @@ fn main() -> Result<(), slint::PlatformError> {
         if alt {
             modifiers = modifiers.with(ModifierMask::ALT);
         }
-        let timestamp = key_epoch.borrow().elapsed().as_secs_f64();
+        let timestamp = key_epoch
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .elapsed()
+            .as_secs_f64();
         let (result, mistake_added) = {
             let mut trainer = key_trainer.borrow_mut();
             let Some(session) = trainer.as_mut() else {
@@ -1291,7 +1524,11 @@ fn main() -> Result<(), slint::PlatformError> {
         let Some(character) = key.chars().next() else {
             return;
         };
-        let timestamp = release_epoch.borrow().elapsed().as_secs_f64();
+        let timestamp = release_epoch
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .elapsed()
+            .as_secs_f64();
         let (result, mistake_added) = {
             let mut trainer = release_trainer.borrow_mut();
             let Some(session) = trainer.as_mut() else {
@@ -1335,13 +1572,16 @@ fn main() -> Result<(), slint::PlatformError> {
     let lost_trainer = trainer_state.clone();
     let lost_state = state.clone();
     ui.on_trainer_input_focus_lost(move || {
-        {
-            let mut session = lost_trainer.borrow_mut();
-            if let Some(session) = session.as_mut() {
-                session.cancel_active_input();
-            }
-        }
         if let Some(ui) = weak.upgrade() {
+            if ui.get_trainer_global_input_enabled() {
+                return;
+            }
+            {
+                let mut session = lost_trainer.borrow_mut();
+                if let Some(session) = session.as_mut() {
+                    session.cancel_active_input();
+                }
+            }
             let song_name = usize::try_from(ui.get_selected_song())
                 .ok()
                 .and_then(|index| lost_state.borrow().songs.get(index).map(|song| song.name.clone()))

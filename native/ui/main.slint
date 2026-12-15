@@ -160,6 +160,7 @@ export component MainWindow inherits Window {
     in-out property <bool> trainer-flash-active: false;
     in-out property <color> trainer-flash-color: #d9b45f;
     in-out property <string> trainer-flash-color-hex: "#D9B45F";
+    in-out property <bool> trainer-global-input-enabled: false;
 
     callback section-selected(string);
     callback play-requested();
@@ -179,6 +180,7 @@ export component MainWindow inherits Window {
     callback trainer-restart-requested();
     callback trainer-feedback-mode-changed(int);
     callback trainer-feedback-color-changed(string);
+    callback trainer-global-input-toggled(bool);
     callback about-requested();
 
     VerticalBox {
@@ -549,6 +551,14 @@ export component MainWindow inherits Window {
                                     primary: root.trainer-feedback-mode == 2;
                                     clicked => { root.trainer-feedback-mode-changed(2); }
                                 }
+                                ActionButton {
+                                    width: 108px;
+                                    caption: root.trainer-global-input-enabled ? "Global input: On" : "Global input: Off";
+                                    primary: root.trainer-global-input-enabled;
+                                    clicked => {
+                                        root.trainer-global-input-toggled(!root.trainer-global-input-enabled);
+                                    }
+                                }
                                 Rectangle { horizontal-stretch: 1; }
                                 Text {
                                     text: "HEX";
@@ -563,6 +573,7 @@ export component MainWindow inherits Window {
                                     border-width: 1px;
                                     border-color: #354252;
                                     TextInput {
+                                        enabled: !root.trainer-global-input-enabled;
                                         text <=> root.trainer-flash-color-hex;
                                         color: #edf1f5;
                                         font-size: 11px;
@@ -588,7 +599,7 @@ export component MainWindow inherits Window {
                                     focus-on-click: true;
                                     key-pressed(event) => {
                                         if (root.active-section == "trainer") {
-                                            if (!event.repeat) {
+                                            if (!root.trainer-global-input-enabled && !event.repeat) {
                                                 root.trainer-key-pressed(
                                                     event.text,
                                                     event.modifiers.control,
@@ -604,7 +615,9 @@ export component MainWindow inherits Window {
                                     }
                                     key-released(event) => {
                                         if (root.active-section == "trainer") {
-                                            root.trainer-key-released(event.text);
+                                            if (!root.trainer-global-input-enabled) {
+                                                root.trainer-key-released(event.text);
+                                            }
                                             accept
                                         } else {
                                             reject
@@ -626,7 +639,9 @@ export component MainWindow inherits Window {
                                             horizontal-alignment: center;
                                         }
                                         Text {
-                                            text: "Click here to focus, then play the notes with your keyboard.";
+                                            text: root.trainer-global-input-enabled
+                                                ? "Global input is on. Play in your piano/game window; key events pass through."
+                                                : "Click here to focus, then play the notes with your keyboard.";
                                             color: #a4b1c0;
                                             font-size: 12px;
                                             horizontal-alignment: center;
@@ -685,7 +700,9 @@ export component MainWindow inherits Window {
                             HorizontalBox {
                                 alignment: center;
                                 Text {
-                                    text: "Keyboard input is captured only while this app window is focused.";
+                                    text: root.trainer-global-input-enabled
+                                        ? "Global capture is enabled for this Trainer session."
+                                        : "Local keyboard input requires focus in the practice area.";
                                     color: #758597;
                                     font-size: 10px;
                                 }
