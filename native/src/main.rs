@@ -422,7 +422,14 @@ fn refresh_trainer_ui(
             .into(),
     );
     ui.set_trainer_correct(session.correct().to_string().into());
-    ui.set_trainer_wrong(session.wrong().to_string().into());
+    let wrong_count = if session.completed()
+        || ui.get_trainer_feedback_mode() != TRAINER_FEEDBACK_SILENT
+    {
+        session.wrong().to_string()
+    } else {
+        "—".to_owned()
+    };
+    ui.set_trainer_wrong(wrong_count.into());
     ui.set_trainer_hint(trainer_hint(session).into());
 
     let summary = session.summary();
