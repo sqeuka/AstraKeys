@@ -396,6 +396,7 @@ pub struct TrainerSession {
     duration_scores: Vec<i32>,
     last_duration_error_ms: Option<f64>,
     mistakes: Vec<TrainerMistake>,
+    paused: bool,
     last_result: PracticeResult,
 }
 
@@ -420,6 +421,7 @@ impl TrainerSession {
             duration_scores: Vec::new(),
             last_duration_error_ms: None,
             mistakes: Vec::new(),
+            paused: false,
             last_result: PracticeResult::Ready,
         };
         session.restart();
@@ -443,6 +445,35 @@ impl TrainerSession {
         self.duration_scores.clear();
         self.last_duration_error_ms = None;
         self.mistakes.clear();
+        self.paused = false;
+        self.last_result = PracticeResult::Ready;
+    }
+
+    /// Whether this session is temporarily paused without discarding its scores.
+    pub fn is_paused(&self) -> bool {
+        self.paused
+    }
+
+    /// Pause input and discard any partially-entered chord or held-key state.
+    /// Existing scores and the current note position are preserved.
+    pub fn pause(&mut self) {
+        if self.completed() || self.paused {
+            return;
+        }
+        self.cancel_active_input();
+        self.paused = true;
+        self.last_result = PracticeResult::Ready;
+    }
+
+    /// Resume from the current note. Rhythm timing is rebased so the pause
+    /// duration is never counted as a late note.
+    pub fn resume(&mut self) {
+        if !self.paused {
+            return;
+        }
+        self.paused = false;
+        self.first_actual_time = None;
+        self.first_expected_time = None;
         self.last_result = PracticeResult::Ready;
     }
 
@@ -577,6 +608,9 @@ impl TrainerSession {
         timestamp: f64,
         modifiers: TrainerInputModifiers,
     ) -> PracticeResult {
+        if self.paused {
+            return PracticeResult::Ignored;
+        }
         if self.completed() {
             self.last_result = PracticeResult::Completed;
             return self.last_result;
@@ -720,6 +754,9 @@ impl TrainerSession {
 
     /// Register a key-up and score its hold duration when the note is timed.
     pub fn release(&mut self, key: char, timestamp: f64) -> HoldDurationResult {
+        if self.paused {
+            return HoldDurationResult::Ignored;
+        }
         if !timestamp.is_finite() || timestamp < 0.0 {
             return HoldDurationResult::Ignored;
         }
@@ -1037,6 +1074,42 @@ mod tests {
             session.press('w', 2.1, TrainerInputModifiers::InferFromKey),
             PracticeResult::Completed
         );
+        assert_eq!(session.wrong(), 0);
+    }
+
+    #[test]
+    fn pausing_discards_partial_chord_input_and_resume_keeps_progress() {
+        let mut session = TrainerSession::new(extract_practice_notes("q [we]", 0, None), 160.0);
+        assert_eq!(
+            session.press('q', 1.0, TrainerInputModifiers::InferFromKey),
+            PracticeResult::Correct
+        );
+        assert_eq!(
+            session.press('w', 1.1, TrainerInputModifiers::InferFromKey),
+            PracticeResult::Partial
+        );
+
+        session.pause();
+        assert!(session.is_paused());
+        assert_eq!(session.progress(), 33);
+        assert!(session.pending_keys().is_empty());
+        assert_eq!(
+            session.press('e', 1.2, TrainerInputModifiers::InferFromKey),
+            PracticeResult::Ignored
+        );
+        assert_eq!(session.release('w', 1.3), HoldDurationResult::Ignored);
+
+        session.resume();
+        assert!(!session.is_paused());
+        assert_eq!(
+            session.press('w', 5.0, TrainerInputModifiers::InferFromKey),
+            PracticeResult::Partial
+        );
+        assert_eq!(
+            session.press('e', 5.1, TrainerInputModifiers::InferFromKey),
+            PracticeResult::Completed
+        );
+        assert_eq!(session.correct(), 2);
         assert_eq!(session.wrong(), 0);
     }
 
