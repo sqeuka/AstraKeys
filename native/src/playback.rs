@@ -1371,6 +1371,51 @@ mod tests {
         );
     }
 
+    #[derive(Default)]
+    struct FailOnceOnArrowReleaseEmitter {
+        events: Vec<(OutputKey, KeyDirection)>,
+        failed: bool,
+    }
+
+    impl KeyEmitter for FailOnceOnArrowReleaseEmitter {
+        fn emit(&mut self, key: OutputKey, direction: KeyDirection) -> Result<(), String> {
+            if key == OutputKey::ArrowUp && direction == KeyDirection::Release && !self.failed {
+                self.failed = true;
+                return Err("simulated transient arrow key-up failure".to_owned());
+            }
+            self.events.push((key, direction));
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn transient_arrow_release_failure_retries_cleanup_and_restores_transpose() {
+        let schedule = vec![ScheduledPlaybackEvent {
+            deadline_seconds: 0.0,
+            key: String::new(),
+            action: TimedAction::Press,
+            ctrl: false,
+            transpose_target: Some(1),
+        }];
+        let mut output = KeyboardOutput::new(FailOnceOnArrowReleaseEmitter::default());
+
+        let error = run_timed_schedule(&schedule, &mut output, || false)
+            .expect_err("the initial arrow key-up failure should be reported");
+
+        assert!(error.to_string().contains("simulated transient arrow key-up failure"));
+        assert_eq!(
+            output.emitter().events,
+            vec![
+                (OutputKey::ArrowUp, KeyDirection::Press),
+                (OutputKey::ArrowUp, KeyDirection::Release),
+                (OutputKey::ArrowDown, KeyDirection::Press),
+                (OutputKey::ArrowDown, KeyDirection::Release),
+            ]
+        );
+        assert_eq!(output.held_special_key_count(), 0);
+        assert_eq!(output.held_key_count(), 0);
+    }
+
     #[test]
     fn cancellation_after_transpose_restores_the_original_game_state() {
         use crate::keyboard_output::{KeyDirection, KeyboardOutput, OutputKey};
