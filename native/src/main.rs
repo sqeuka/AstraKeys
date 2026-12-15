@@ -21,6 +21,9 @@ use astrakeys_native_spike::midi_import::{
     import_midi_file_with_conversion_options, MidiConversionOptions, MidiImportOptions,
     MidiRangeMode, MidiTimingMode,
 };
+use astrakeys_native_spike::midi_converter_settings::{
+    load_or_import_midi_converter_settings, save_midi_converter_settings, MidiConverterSettings,
+};
 use astrakeys_native_spike::playback::{
     build_song_audio_schedule, build_song_pedal_schedule, build_song_playback_schedule,
     run_pedal_schedule, run_timed_schedule, PedalInputBuffer, PlaybackRunResult,
@@ -876,6 +879,18 @@ fn main() -> Result<(), slint::PlatformError> {
         &preview_trainer_settings_path,
         &legacy_trainer_settings_path,
     );
+    let preview_midi_converter_settings_path = preview_path
+        .parent()
+        .map(|parent| parent.join("converter_settings.json"))
+        .unwrap_or_else(|| "converter_settings.json".into());
+    let legacy_midi_converter_settings_path = production_path
+        .parent()
+        .map(|parent| parent.join("converter_settings.json"))
+        .unwrap_or_else(|| "converter_settings.json".into());
+    let initial_midi_converter_settings = load_or_import_midi_converter_settings(
+        &preview_midi_converter_settings_path,
+        &legacy_midi_converter_settings_path,
+    );
     let (songs, writes_enabled, initial_status) =
         match load_or_import_preview_playlist(&production_path, &preview_path) {
             Ok(songs) => {
@@ -934,6 +949,27 @@ fn main() -> Result<(), slint::PlatformError> {
     let trainer_overlay_native_configured = Rc::new(Cell::new(false));
     ui.set_playback_bpm_label("120 BPM".into());
     ui.set_playback_pedal_keys_text(format_pedal_keys(&pedal_keys.borrow()).into());
+    ui.set_midi_import_include_drums(initial_midi_converter_settings.import_options.include_drums);
+    ui.set_midi_import_respect_sustain(initial_midi_converter_settings.import_options.respect_sustain);
+    let converter_options = initial_midi_converter_settings.conversion_options;
+    ui.set_midi_import_bpm(converter_options.bpm.to_string().into());
+    ui.set_midi_import_subdivisions(converter_options.subdivisions.to_string().into());
+    ui.set_midi_import_chord_window(converter_options.chord_window_ms.to_string().into());
+    ui.set_midi_import_max_chord(converter_options.max_chord.to_string().into());
+    ui.set_midi_import_min_velocity(converter_options.min_velocity.to_string().into());
+    ui.set_midi_import_min_duration(converter_options.min_duration_ms.to_string().into());
+    ui.set_midi_import_wrap(converter_options.wrap.to_string().into());
+    ui.set_midi_import_range_mode(match converter_options.range_mode {
+        MidiRangeMode::Ctrl => "ctrl",
+        MidiRangeMode::Fold => "fold",
+        MidiRangeMode::Drop => "drop",
+    }.into());
+    ui.set_midi_import_timing_mode(match converter_options.timing_mode {
+        MidiTimingMode::PedalGrid => "pedal_grid",
+        MidiTimingMode::Exact => "exact",
+        MidiTimingMode::Grid => "grid",
+    }.into());
+    ui.set_midi_import_rests(converter_options.rests);
     ui.set_trainer_feedback_mode(initial_trainer_settings.feedback_mode);
     ui.set_trainer_flash_color_hex(initial_trainer_settings.flash_color_hex.clone().into());
     let (flash_red, flash_green, flash_blue) =
@@ -1579,6 +1615,7 @@ fn main() -> Result<(), slint::PlatformError> {
 
     let weak = ui.as_weak();
     let import_state = state.clone();
+    let save_converter_settings_path = preview_midi_converter_settings_path.clone();
     ui.on_midi_import_requested(move || {
         let Some(ui) = weak.upgrade() else {
             return;
@@ -1648,6 +1685,13 @@ fn main() -> Result<(), slint::PlatformError> {
                 return;
             }
         };
+        let preference_warning = save_midi_converter_settings(
+            &save_converter_settings_path,
+            &MidiConverterSettings { import_options, conversion_options },
+        )
+        .err()
+        .map(|error| format!(" Preferences were not saved: {error}"))
+        .unwrap_or_default();
         let imported = match import_midi_file_with_conversion_options(
             std::path::Path::new(&source),
             import_options,
@@ -1683,7 +1727,7 @@ fn main() -> Result<(), slint::PlatformError> {
                     &state,
                     Some(index),
                     &format!(
-                        "MIDI imported: {imported_notes}/{input_notes} notes, {filtered_notes} filtered, {skipped_pitches} out of range, {trimmed_notes} chord-limited, {chords} chords. Drums: {}; sustain CC64: {}; timing: {}.",
+                        "MIDI imported: {imported_notes}/{input_notes} notes, {filtered_notes} filtered, {skipped_pitches} out of range, {trimmed_notes} chord-limited, {chords} chords. Drums: {}; sustain CC64: {}; timing: {}.{preference_warning}",
                         if import_options.include_drums { "included" } else { "ignored" },
                         if import_options.respect_sustain { "respected" } else { "ignored" },
                         if conversion_options.timing_mode == MidiTimingMode::Grid { "BPM grid" } else if conversion_options.timing_mode == MidiTimingMode::Exact { "exact ms" } else { "0.1 ms" },
