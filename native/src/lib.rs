@@ -12,5 +12,6 @@ pub mod keyboard_output;
 pub mod global_keyboard;
 pub mod midi_export;
 pub mod midi_import;
+pub mod midi_converter_settings;
 pub mod settings;
 pub mod trainer_settings;
