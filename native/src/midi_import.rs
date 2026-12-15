@@ -129,7 +129,7 @@ impl Default for MidiConversionOptions {
 }
 
 impl MidiConversionOptions {
-    fn validate(self) -> Result<(), MidiImportError> {
+    pub fn validate(self) -> Result<(), MidiImportError> {
         if !self.bpm.is_finite() || !(20.0..=400.0).contains(&self.bpm) {
             return Err(MidiImportError::InvalidOptions("BPM must be between 20 and 400.".to_owned()));
         }
