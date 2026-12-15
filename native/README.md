@@ -90,17 +90,22 @@ Official references:
   physical pedal keys are released before raising the pedal. Stop/error cleanup
   releases all active output keys.
 - Imports Standard MIDI/KAR files while preserving tempo-map timing and note
-  durations on a 0.1 ms grid by default. The Converter can optionally include
-  percussion (MIDI channel 10) and respect sustain pedal CC64; both remain off
-  by default. CC64 is tracked per channel and CC120/121/123 follow the desktop
-  converter's note-release semantics.
+  durations on a 0.1 ms grid by default. The low-level Rust import API keeps
+  drums and sustain off by default; the native Converter UI mirrors the Python
+  dialog defaults (drums off, sustain CC64 on). CC64 is tracked per channel and
+  CC120/121/123 follow the desktop converter's note-release semantics.
 - Ports the desktop MIDI conversion controls: BPM and subdivisions for optional
   onset quantization, chord grouping and maximum chord size, rests, tokens per
   line, minimum velocity and duration filters, plus full/fold/drop keyboard
   range modes. Exact-millisecond and 0.1 ms timed modes preserve individual note
-  releases; quantized mode intentionally produces untimed keyboard notation.
-  MIDI 97 maps to the standard shifted key, and the high Ctrl extension begins
-  at MIDI 98 to match the Python keyboard layout.
+  releases; BPM-grid mode intentionally produces untimed keyboard notation.
+  Line wrapping applies to all modes and timing uses Python-compatible
+  ties-to-even rounding. MIDI 97 maps to the standard shifted key; the high Ctrl
+  extension begins at MIDI 98.
+- Converter preferences are migrated once from the desktop `converter_settings.json`
+  and then saved atomically to the isolated `AstraKeys-Native-Preview` folder.
+  BPM, subdivision, chord, range, filter, drum, sustain and timing-mode choices
+  survive restarts without writing to production settings.
 - Exports saved songs as Standard MIDI files, preserving chord simultaneity and
   explicit timed-note durations; exports live in a separate preview folder and
   never alter the production playlist.
