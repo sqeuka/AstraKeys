@@ -750,11 +750,13 @@ fn convert_notes(
 }
 
 fn count_timed_chords(notes: &[GridNote]) -> usize {
-    let mut groups = BTreeMap::<(u64, u64), usize>::new();
-    for note in notes.iter().filter(|note| !note.ctrl) {
-        *groups.entry((note.start, note.end)).or_default() += 1;
+    // Match the desktop converter: simultaneous note-on events count as one
+    // chord even when their note-off times differ, including Ctrl-range notes.
+    let mut starts = BTreeMap::<u64, usize>::new();
+    for note in notes {
+        *starts.entry(note.start).or_default() += 1;
     }
-    groups.values().filter(|count| **count > 1).count()
+    starts.values().filter(|count| **count > 1).count()
 }
 
 /// Convert a Standard MIDI File byte buffer with the legacy-compatible defaults.
@@ -872,6 +874,7 @@ mod tests {
         );
         let imported = import_midi_bytes(&bytes).unwrap();
         assert_eq!(imported.note_count, 2);
+        assert_eq!(imported.chord_count, 1);
         let parsed = parse_timed_note_text(&imported.notation, 125.0, 120.0)
             .unwrap()
             .unwrap();
