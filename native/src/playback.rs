@@ -533,8 +533,13 @@ fn cleanup_after_playback<E: KeyEmitter>(
     current_transpose: &mut i32,
 ) -> Result<(), PlaybackRunError> {
     let mut errors = Vec::new();
-    if let Err(error) = output.release_all() {
-        errors.push(format!("could not release active keys: {error}"));
+    if let Err(first_error) = output.release_all() {
+        // Retry transient OS key-up failures before restoring the game state.
+        if let Err(retry_error) = output.release_all() {
+            errors.push(format!(
+                "could not release active keys after retry ({first_error}): {retry_error}"
+            ));
+        }
     }
 
     if *current_transpose != 0 {
@@ -982,16 +987,21 @@ mod tests {
     }
 
     #[test]
-    fn song_schedule_reports_empty_and_unsupported_transpose_input() {
+    fn song_schedule_reports_empty_input_and_schedules_ordinary_transpose_markers() {
         assert_eq!(
             build_song_playback_schedule("   ", 120, 1.0),
             Err(PlaybackScheduleError::EmptySong)
         );
+
         let transpose = format!("{TRANSPOSE_START}2{TRANSPOSE_END} q");
-        assert_eq!(
-            build_song_playback_schedule(&transpose, 120, 1.0),
-            Err(PlaybackScheduleError::UnsupportedTranspose)
-        );
+        let schedule = build_song_playback_schedule(&transpose, 120, 1.0)
+            .expect("ordinary transpose markers should be scheduled");
+        assert_eq!(schedule.len(), 3);
+        assert_eq!(schedule[0].transpose_target, Some(2));
+        assert_eq!(schedule[1].key, "q");
+        assert_eq!(schedule[1].action, TimedAction::Press);
+        assert_eq!(schedule[2].key, "q");
+        assert_eq!(schedule[2].action, TimedAction::Release);
     }
 
     #[test]
