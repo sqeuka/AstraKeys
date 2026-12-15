@@ -389,11 +389,25 @@ const TRAINER_OVERLAY_AVAILABLE: bool = false;
 /// activates. This is intentionally Windows-only until equivalent behavior
 /// can be guaranteed on macOS and X11/Wayland.
 #[cfg(windows)]
-fn configure_trainer_overlay_window(overlay: &TrainerOverlay) -> bool {
+fn configure_trainer_overlay_window(
+    overlay: &TrainerOverlay,
+    main_window: &MainWindow,
+) -> bool {
     use slint::winit_030::{
         WinitWindowAccessor,
         winit::raw_window_handle::{HasWindowHandle, RawWindowHandle},
     };
+
+    // Position the quick view on the same monitor as the main AstraKeys
+    // window, rather than assuming that the primary display hosts the game.
+    let mut main_monitor = None;
+    let _ = main_window.window().with_winit_window(|native_window| {
+        if let Some(monitor) = native_window.current_monitor() {
+            let origin = monitor.position();
+            let size = monitor.size();
+            main_monitor = Some((origin.x, origin.y, size.width, size.height));
+        }
+    });
 
     let mut configured = false;
     let _ = overlay.window().with_winit_window(|native_window| {
@@ -408,19 +422,14 @@ fn configure_trainer_overlay_window(overlay: &TrainerOverlay) -> bool {
             return;
         }
 
-        // Keep the quick view out of the center of the target piano/game
-        // area. Use the monitor containing this native window.
-        if let Some(monitor) = native_window.current_monitor() {
-            let origin = monitor.position();
-            let monitor_size = monitor.size();
+        if let Some((origin_x, origin_y, monitor_width, _monitor_height)) = main_monitor {
             let window_size = native_window.outer_size();
             let right_margin = 18_u32;
-            let x_offset = monitor_size
-                .width
+            let x_offset = monitor_width
                 .saturating_sub(window_size.width)
                 .saturating_sub(right_margin);
-            let x = origin.x.saturating_add(i32::try_from(x_offset).unwrap_or(i32::MAX));
-            let y = origin.y.saturating_add(18);
+            let x = origin_x.saturating_add(i32::try_from(x_offset).unwrap_or(i32::MAX));
+            let y = origin_y.saturating_add(18);
             native_window.set_outer_position(
                 slint::winit_030::winit::dpi::PhysicalPosition::new(x, y),
             );
@@ -455,7 +464,10 @@ fn configure_trainer_overlay_window(overlay: &TrainerOverlay) -> bool {
 }
 
 #[cfg(not(windows))]
-fn configure_trainer_overlay_window(_overlay: &TrainerOverlay) -> bool {
+fn configure_trainer_overlay_window(
+    _overlay: &TrainerOverlay,
+    _main_window: &MainWindow,
+) -> bool {
     false
 }
 
@@ -982,12 +994,19 @@ fn main() -> Result<(), slint::PlatformError> {
             overlay_window.set_flash_color(ui.get_trainer_flash_color());
 
             if !overlay_visible.get() {
+                // Configure before showing when the native handle is already
+                // available; retry after show below if Winit creates it lazily.
+                if !overlay_native_configured.get()
+                    && configure_trainer_overlay_window(&overlay_window, &ui)
+                {
+                    overlay_native_configured.set(true);
+                }
                 overlay_window.window().show();
                 overlay_visible.set(true);
             }
 
             if !overlay_native_configured.get()
-                && configure_trainer_overlay_window(&overlay_window)
+                && configure_trainer_overlay_window(&overlay_window, &ui)
             {
                 overlay_native_configured.set(true);
             }
