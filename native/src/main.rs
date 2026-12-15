@@ -17,7 +17,7 @@ use astrakeys_native_spike::global_keyboard::{
 };
 use astrakeys_native_spike::keyboard_output::NativeKeyboardOutput;
 use astrakeys_native_spike::midi_export::export_song_to_midi_bytes;
-use astrakeys_native_spike::midi_import::import_midi_file;
+use astrakeys_native_spike::midi_import::{import_midi_file_with_options, MidiImportOptions};
 use astrakeys_native_spike::playback::{
     build_song_audio_schedule, build_song_pedal_schedule, build_song_playback_schedule,
     run_pedal_schedule, run_timed_schedule, PedalInputBuffer, PlaybackRunResult,
@@ -1596,7 +1596,14 @@ fn main() -> Result<(), slint::PlatformError> {
             return;
         }
 
-        let imported = match import_midi_file(std::path::Path::new(&source)) {
+        let import_options = MidiImportOptions {
+            include_drums: ui.get_midi_import_include_drums(),
+            respect_sustain: ui.get_midi_import_respect_sustain(),
+        };
+        let imported = match import_midi_file_with_options(
+            std::path::Path::new(&source),
+            import_options,
+        ) {
             Ok(imported) => imported,
             Err(error) => {
                 ui.set_status(format!("MIDI import failed: {error}").into());
@@ -1623,7 +1630,9 @@ fn main() -> Result<(), slint::PlatformError> {
                     &state,
                     Some(index),
                     &format!(
-                        "MIDI imported: {imported_notes} notes added, {skipped_pitches} pitches skipped."
+                        "MIDI imported: {imported_notes} notes added, {skipped_pitches} pitches skipped. Drums: {}; sustain CC64: {}.",
+                        if import_options.include_drums { "included" } else { "ignored" },
+                        if import_options.respect_sustain { "respected" } else { "ignored" },
                     ),
                 );
             }
