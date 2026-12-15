@@ -18,8 +18,8 @@ use astrakeys_native_spike::keyboard_output::NativeKeyboardOutput;
 use astrakeys_native_spike::midi_export::export_song_to_midi_bytes;
 use astrakeys_native_spike::midi_import::import_midi_file;
 use astrakeys_native_spike::playback::{
-    build_song_audio_schedule, build_song_playback_schedule, run_timed_schedule,
-    PlaybackRunResult,
+    build_song_audio_schedule, build_song_pedal_schedule, build_song_playback_schedule,
+    run_pedal_schedule, run_timed_schedule, PedalInputBuffer, PlaybackRunResult,
 };
 use astrakeys_native_spike::playlist::{
     default_playlist_paths, load_or_import_preview_playlist, save_playlist, SongRecord,
@@ -363,6 +363,7 @@ fn trainer_hint(session: &TrainerSession) -> String {
 const TRAINER_FEEDBACK_TEXT: i32 = 0;
 const TRAINER_FEEDBACK_FLASH: i32 = 1;
 const TRAINER_FEEDBACK_SILENT: i32 = 2;
+const DEFAULT_PEDAL_KEYS: &[char] = &['-', '=', '[', ']'];
 
 /// Parse a one-based inclusive practice range. A blank end means "through the
 /// final note". The returned start is zero-based for extract_practice_notes.
@@ -410,9 +411,19 @@ fn apply_global_trainer_input(
     ui: &MainWindow,
     trainer_state: &Rc<RefCell<Option<TrainerSession>>>,
     state: &Rc<RefCell<AppState>>,
+    pedal_input: &PedalInputBuffer,
     input: GlobalKeyboardInput,
     flash_timer: &slint::Timer,
 ) {
+    if ui.get_active_section().as_str() == "player"
+        && ui.get_playback_active()
+        && ui.get_playback_with_pedal()
+        && DEFAULT_PEDAL_KEYS.contains(&input.key)
+    {
+        pedal_input.set_down(input.action == GlobalKeyboardAction::Press);
+        return;
+    }
+
     if !ui.get_trainer_global_input_enabled()
         || ui.get_active_section().as_str() != "trainer"
         || ui.get_trainer_paused()
@@ -704,6 +715,7 @@ fn main() -> Result<(), slint::PlatformError> {
     let (global_keyboard_sender, global_keyboard_receiver) =
         mpsc::channel::<GlobalKeyboardMessage>();
     let global_keyboard_enabled = Arc::new(AtomicBool::new(false));
+    let pedal_input = Arc::new(PedalInputBuffer::default());
     let global_listener_started = Rc::new(Cell::new(false));
     let global_keyboard_receiver = Rc::new(RefCell::new(global_keyboard_receiver));
     let global_keyboard_timer = Rc::new(slint::Timer::default());
@@ -824,6 +836,8 @@ fn main() -> Result<(), slint::PlatformError> {
     let global_event_trainer = trainer_state.clone();
     let global_event_state = state.clone();
     let global_event_flash = trainer_flash_timer.clone();
+    let global_event_pedal_input = pedal_input.clone();
+    let global_event_playback_cancel = playback_cancel.clone();
     global_keyboard_timer.start(
         slint::TimerMode::Repeated,
         Duration::from_millis(8),
@@ -840,6 +854,7 @@ fn main() -> Result<(), slint::PlatformError> {
                                 &ui,
                                 &global_event_trainer,
                                 &global_event_state,
+                                &global_event_pedal_input,
                                 input,
                                 &global_event_flash,
                             );
@@ -849,6 +864,10 @@ fn main() -> Result<(), slint::PlatformError> {
                         global_event_enabled.store(false, Ordering::Release);
                         global_event_started.set(false);
                         ui.set_trainer_global_input_enabled(false);
+                        global_event_pedal_input.reset();
+                        if ui.get_playback_active() && ui.get_playback_with_pedal() {
+                            global_event_playback_cancel.store(true, Ordering::Release);
+                        }
                         {
                             let mut trainer = global_event_trainer.borrow_mut();
                             if let Some(session) = trainer.as_mut() {
@@ -1175,6 +1194,22 @@ fn main() -> Result<(), slint::PlatformError> {
     });
 
     let weak = ui.as_weak();
+    ui.on_playback_mode_changed(move |with_pedal| {
+        if let Some(ui) = weak.upgrade() {
+            if ui.get_playback_active() {
+                ui.set_status("Stop playback before changing its mode.".into());
+                return;
+            }
+            ui.set_playback_with_pedal(with_pedal);
+            ui.set_status(if with_pedal {
+                "Pedal mode selected. Default pedal keys: - = [ ]. Song timestamps and BPM are ignored.".into()
+            } else {
+                "No-pedal mode selected. Playback follows the BPM tempo control.".into()
+            });
+        }
+    });
+
+    let weak = ui.as_weak();
     let import_state = state.clone();
     ui.on_midi_import_requested(move || {
         let Some(ui) = weak.upgrade() else {
@@ -1385,6 +1420,11 @@ fn main() -> Result<(), slint::PlatformError> {
     let play_bpm = playback_bpm.clone();
     let play_cancel = playback_cancel.clone();
     let play_worker = playback_worker.clone();
+    let play_pedal_input = pedal_input.clone();
+    let play_global_enabled = global_keyboard_enabled.clone();
+    let play_global_started = global_listener_started.clone();
+    let play_global_sender = global_keyboard_sender.clone();
+    let play_global_epoch = trainer_started_at.clone();
     ui.on_play_requested(move || {
         let Some(ui) = weak.upgrade() else {
             return;
@@ -1413,7 +1453,13 @@ fn main() -> Result<(), slint::PlatformError> {
         };
 
         let bpm = play_bpm.get();
-        let schedule = match build_song_playback_schedule(&song.content, bpm, 1.0) {
+        let with_pedal = ui.get_playback_with_pedal();
+        let schedule_result = if with_pedal {
+            build_song_pedal_schedule(&song.content)
+        } else {
+            build_song_playback_schedule(&song.content, bpm, 1.0)
+        };
+        let schedule = match schedule_result {
             Ok(schedule) if !schedule.is_empty() => schedule,
             Ok(_) => {
                 ui.set_status("The selected song contains no playable notes.".into());
@@ -1444,20 +1490,46 @@ fn main() -> Result<(), slint::PlatformError> {
 
         play_cancel.store(false, Ordering::Release);
         ui.set_audio_playback_active(false);
+        play_pedal_input.reset();
+        if with_pedal {
+            if !play_global_started.get() {
+                if let Err(error) = start_global_keyboard_listener(
+                    play_global_sender.clone(),
+                    play_global_enabled.clone(),
+                    play_global_epoch.clone(),
+                ) {
+                    ui.set_status(format!("Could not start pedal input: {error}").into());
+                    return;
+                }
+                play_global_started.set(true);
+            }
+            play_global_enabled.store(true, Ordering::Release);
+        } else {
+            play_global_enabled.store(false, Ordering::Release);
+        }
         ui.set_playback_active(true);
-        ui.set_status(
+        ui.set_status(if with_pedal {
+            "Preparing pedal playback. Press/release one of the default pedal keys (- = [ ]) to advance notes; recorded timing and BPM are ignored."
+                .into()
+        } else {
             format!("Preparing keyboard output at {bpm} BPM. Playback starts after a 3-second countdown.")
-                .into(),
-        );
+                .into()
+        });
 
         let worker_weak = ui.as_weak();
         let cancel = play_cancel.clone();
+        let pedal_input_for_worker = play_pedal_input.clone();
+        let global_enabled_for_worker = play_global_enabled.clone();
         let handle = thread::Builder::new()
             .name("astrakeys-native-playback".to_owned())
             .spawn(move || {
                 let mut output = match NativeKeyboardOutput::connect() {
                     Ok(output) => output,
                     Err(error) => {
+                        if with_pedal {
+                            global_enabled_for_worker.store(false, Ordering::Release);
+                            pedal_input_for_worker.reset();
+                        }
                         post_playback_finished(
                             worker_weak,
                             format!("Keyboard output unavailable: {error}"),
@@ -1469,6 +1541,10 @@ fn main() -> Result<(), slint::PlatformError> {
                 for remaining in (1..=3).rev() {
                     if cancel.load(Ordering::Acquire) {
                         let _ = output.release_all();
+                        if with_pedal {
+                            global_enabled_for_worker.store(false, Ordering::Release);
+                            pedal_input_for_worker.reset();
+                        }
                         post_playback_finished(
                             worker_weak,
                             "Playback cancelled before the first note.".to_owned(),
@@ -1482,6 +1558,10 @@ fn main() -> Result<(), slint::PlatformError> {
                     for _ in 0..20 {
                         if cancel.load(Ordering::Acquire) {
                             let _ = output.release_all();
+                            if with_pedal {
+                                global_enabled_for_worker.store(false, Ordering::Release);
+                                pedal_input_for_worker.reset();
+                            }
                             post_playback_finished(
                                 worker_weak,
                                 "Playback cancelled before the first note.".to_owned(),
@@ -1494,6 +1574,10 @@ fn main() -> Result<(), slint::PlatformError> {
 
                 if cancel.load(Ordering::Acquire) {
                     let _ = output.release_all();
+                    if with_pedal {
+                        global_enabled_for_worker.store(false, Ordering::Release);
+                        pedal_input_for_worker.reset();
+                    }
                     post_playback_finished(
                         worker_weak,
                         "Playback cancelled before the first note.".to_owned(),
@@ -1503,11 +1587,25 @@ fn main() -> Result<(), slint::PlatformError> {
 
                 post_playback_progress(
                     worker_weak.clone(),
-                    format!("Playing the selected song in no-pedal mode at {bpm} BPM…"),
+                    if with_pedal {
+                        "Pedal mode is active. Use - = [ ]: press to start notes, release to end notes.".to_owned()
+                    } else {
+                        format!("Playing the selected song in no-pedal mode at {bpm} BPM…")
+                    },
                 );
-                let result = run_timed_schedule(&schedule, &mut output, || {
-                    cancel.load(Ordering::Acquire)
-                });
+                let result = if with_pedal {
+                    run_pedal_schedule(&schedule, &mut output, &pedal_input_for_worker, || {
+                        cancel.load(Ordering::Acquire)
+                    })
+                } else {
+                    run_timed_schedule(&schedule, &mut output, || {
+                        cancel.load(Ordering::Acquire)
+                    })
+                };
+                if with_pedal {
+                    global_enabled_for_worker.store(false, Ordering::Release);
+                    pedal_input_for_worker.reset();
+                }
                 let message = match result {
                     Ok(PlaybackRunResult::Completed) => {
                         "Playback finished. All simulated keys were released.".to_owned()
@@ -1525,6 +1623,10 @@ fn main() -> Result<(), slint::PlatformError> {
         match handle {
             Ok(handle) => *play_worker.borrow_mut() = Some(handle),
             Err(error) => {
+                if with_pedal {
+                    play_global_enabled.store(false, Ordering::Release);
+                    play_pedal_input.reset();
+                }
                 ui.set_playback_active(false);
                 ui.set_status(format!("Could not start playback worker: {error}").into());
             }
@@ -1829,6 +1931,11 @@ mod tests {
         assert!(parse_trainer_range("5", "4").is_err());
         assert!(parse_trainer_range("1", "last").is_err());
         assert!(parse_trainer_range("9223372036854775808", "").is_err());
+    }
+
+    #[test]
+    fn player_default_pedal_keys_match_the_legacy_pedal_key_set() {
+        assert_eq!(DEFAULT_PEDAL_KEYS, &['-', '=', '[', ']']);
     }
 
     #[test]
