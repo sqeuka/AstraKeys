@@ -57,6 +57,9 @@ Official references:
 - Offers inline-text, brief translucent-flash, and silent immediate feedback
   modes. The flash uses a user-entered six-digit HEX color. Detailed mistakes
   stay hidden until the session ends and are then shown in the final report.
+- Persists the feedback mode and normalized HEX flash color atomically in
+  preview-only `trainer_settings.json`. A legacy sidecar is imported once when
+  present; settings and playlist data remain separate from the production app.
 - Clears incomplete chord and held-key state when the practice area loses focus.
 - Provides a CPAL built-in synth audio preview through the default output device,
   using the Rust block synthesizer with preallocated callback buffers and a
