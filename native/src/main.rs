@@ -449,25 +449,16 @@ fn refresh_trainer_ui(
     };
     ui.set_trainer_result_summary(summary_text.into());
 
-    const MAX_VISIBLE_MISTAKES: usize = 5;
-    let visible_mistakes = session
-        .mistakes()
-        .iter()
-        .rev()
-        .take(MAX_VISIBLE_MISTAKES)
-        .rev()
-        .map(|mistake| mistake.line())
-        .collect::<Vec<_>>();
-    let mut history = visible_mistakes.join("\n");
-    if session.mistakes().len() > MAX_VISIBLE_MISTAKES {
-        history = format!(
-            "Showing the latest {MAX_VISIBLE_MISTAKES} of {} mistakes\n{history}",
-            session.mistakes().len()
-        );
-    }
-    if history.is_empty() {
-        history = "No mistakes recorded.".to_owned();
-    }
+    let history = if session.mistakes().is_empty() {
+        "No mistakes recorded.".to_owned()
+    } else {
+        session
+            .mistakes()
+            .iter()
+            .map(|mistake| mistake.line())
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
     ui.set_trainer_error_history(history.into());
 
     ui.set_trainer_feedback(

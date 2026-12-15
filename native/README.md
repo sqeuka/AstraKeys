@@ -38,6 +38,10 @@ Official references:
   Ctrl/Shift/Alt requirements and shifted symbols.
 - Measures key hold duration for timed notes, with a ±15% target tolerance and
   separate too-short/too-long feedback.
+- Records wrong keys, wrong modifiers, early/late rhythm and inaccurate holds
+  with the note position plus expected and actual input values.
+- Shows a completed-session summary with note progress, accuracy, rhythm and
+  hold scores; the full mistake history remains scrollable.
 - Clears incomplete chord and held-key state when the practice area loses focus.
 - Provides a CPAL built-in synth audio preview through the default output device,
   using the Rust block synthesizer with preallocated callback buffers and a

@@ -1,4 +1,4 @@
-import { HorizontalBox, VerticalBox, TextEdit } from "std-widgets.slint";
+import { HorizontalBox, VerticalBox, TextEdit, ScrollView } from "std-widgets.slint";
 
 export struct SongItem {
     title: string,
@@ -607,11 +607,18 @@ export component MainWindow inherits Window {
                                         font-weight: 650;
                                         wrap: word-wrap;
                                     }
-                                    Text {
-                                        text: root.trainer-error-history;
-                                        color: #aebac7;
-                                        font-size: 10px;
-                                        wrap: word-wrap;
+                                    ScrollView {
+                                        height: 76px;
+                                        content-width: self.width;
+                                        horizontal-scrollbar-policy: always-off;
+                                        VerticalBox {
+                                            Text {
+                                                text: root.trainer-error-history;
+                                                color: #aebac7;
+                                                font-size: 10px;
+                                                wrap: word-wrap;
+                                            }
+                                        }
                                     }
                                 }
                             }
