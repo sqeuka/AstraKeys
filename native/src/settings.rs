@@ -4,7 +4,6 @@
 //! future edits beside its isolated preview playlist. It never writes to the
 //! production settings file.
 
-use crate::notation::is_valid_key;
 use serde_json::Value;
 use std::collections::BTreeSet;
 use std::fs::{self, OpenOptions};
@@ -17,11 +16,17 @@ static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 pub const DEFAULT_PEDAL_KEYS: &[char] = &['-', '=', '[', ']'];
 const MAX_TEMP_ATTEMPTS: usize = 32;
 
+/// A pedal trigger must be a single printable ASCII key that the global
+/// keyboard hook can resolve, not necessarily a piano-note character.
+pub fn is_valid_pedal_key(key: char) -> bool {
+    key.is_ascii_graphic()
+}
+
 /// Validate, sort, and deduplicate pedal keys supported by Virtual Piano.
 pub fn normalize_pedal_keys(keys: &[char]) -> Result<Vec<char>, String> {
     let mut normalized = BTreeSet::new();
     for key in keys {
-        if !is_valid_key(*key) {
+        if !is_valid_pedal_key(*key) {
             return Err(format!("Unsupported Virtual Piano pedal key: {key:?}."));
         }
         normalized.insert(*key);
@@ -52,7 +57,7 @@ pub fn load_pedal_keys(path: &Path) -> Vec<char> {
         let Some(text) = entry.as_str() else { continue };
         let mut chars = text.chars();
         let Some(key) = chars.next() else { continue };
-        if chars.next().is_none() && is_valid_key(key) {
+        if chars.next().is_none() && is_valid_pedal_key(key) {
             keys.insert(key);
         }
     }

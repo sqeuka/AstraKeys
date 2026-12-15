@@ -1,7 +1,8 @@
 //! Opt-in global keyboard input for the native Trainer.
 //!
-//! The listener observes events without suppressing them. Only recognized
-//! Virtual Piano keys are forwarded while the user has enabled capture.
+//! The listener observes events without suppressing them. Printable keyboard
+//! keys are forwarded while capture is enabled; the Trainer applies its own
+//! stricter Virtual Piano note filter and the Player handles configured pedals.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -12,7 +13,7 @@ use std::time::Instant;
 
 use rdev::{listen, Event, EventType, Key};
 
-use crate::notation::is_valid_key;
+use crate::settings::is_valid_pedal_key;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GlobalKeyboardAction {
@@ -164,7 +165,7 @@ impl GlobalKeyboardNormalizer {
 fn single_supported_character(name: &str) -> Option<char> {
     let mut chars = name.chars();
     let character = chars.next()?;
-    if chars.next().is_some() || !is_valid_key(character) {
+    if chars.next().is_some() || !is_valid_pedal_key(character) {
         return None;
     }
     Some(character)
@@ -254,7 +255,7 @@ fn physical_key_character(key: Key, shift: bool) -> Option<char> {
     } else {
         base
     };
-    is_valid_key(character).then_some(character)
+    is_valid_pedal_key(character).then_some(character)
 }
 
 /// Start the platform hook on a detached thread.
@@ -352,6 +353,37 @@ mod tests {
             )
             .unwrap();
         assert_eq!(input.key, 'q');
+    }
+
+    #[test]
+    fn default_pedal_symbols_are_forwarded_as_global_keyboard_events() {
+        let mut normalizer = GlobalKeyboardNormalizer::default();
+        for (character, key) in [
+            ('-', Key::Minus),
+            ('=', Key::Equal),
+            ('[', Key::LeftBracket),
+            (']', Key::RightBracket),
+        ] {
+            let press = normalizer
+                .handle_event(
+                    event(Some(&character.to_string()), EventType::KeyPress(key)),
+                    0.01,
+                    true,
+                )
+                .expect("pedal key-down should be forwarded");
+            assert_eq!(press.key, character);
+            assert_eq!(press.action, GlobalKeyboardAction::Press);
+
+            let release = normalizer
+                .handle_event(
+                    event(None, EventType::KeyRelease(key)),
+                    0.02,
+                    true,
+                )
+                .expect("pedal key-up should be forwarded");
+            assert_eq!(release.key, character);
+            assert_eq!(release.action, GlobalKeyboardAction::Release);
+        }
     }
 
     #[test]

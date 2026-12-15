@@ -26,7 +26,8 @@ use astrakeys_native_spike::playlist::{
     default_playlist_paths, load_or_import_preview_playlist, save_playlist, SongRecord,
 };
 use astrakeys_native_spike::settings::{
-    load_or_import_pedal_keys, normalize_pedal_keys, save_pedal_keys, DEFAULT_PEDAL_KEYS,
+    is_valid_pedal_key, load_or_import_pedal_keys, normalize_pedal_keys, save_pedal_keys,
+    DEFAULT_PEDAL_KEYS,
 };
 use astrakeys_native_spike::trainer::{
     extract_practice_notes, HoldDurationResult, ModifierMask, PracticeResult,
@@ -381,8 +382,8 @@ fn parse_pedal_keys_text(value: &str) -> Result<Vec<char>, String> {
         if chars.next().is_some() {
             return Err("Use one key per item, separated by spaces (example: - = [ ]).".into());
         }
-        if !is_valid_key(key) {
-            return Err(format!("Unsupported Virtual Piano key: {key:?}."));
+        if !is_valid_pedal_key(key) {
+            return Err(format!("Unsupported printable pedal key: {key:?}."));
         }
         keys.insert(key);
     }
@@ -453,6 +454,7 @@ fn apply_global_trainer_input(
         || ui.get_active_section().as_str() != "trainer"
         || ui.get_trainer_paused()
         || ui.get_playback_active()
+        || !is_valid_key(input.key)
     {
         return;
     }

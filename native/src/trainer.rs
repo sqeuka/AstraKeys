@@ -657,7 +657,7 @@ impl TrainerSession {
             return self.last_result;
         }
 
-        if self.pending.is_empty() {
+        if self.pending.is_empty() && self.pending_started_at.is_none() {
             self.pending_started_at = Some(timestamp);
         }
         let expected_duration_seconds = self
