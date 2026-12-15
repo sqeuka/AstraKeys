@@ -29,6 +29,9 @@ use astrakeys_native_spike::settings::{
     is_valid_pedal_key, load_or_import_pedal_keys, normalize_pedal_keys, save_pedal_keys,
     DEFAULT_PEDAL_KEYS,
 };
+use astrakeys_native_spike::trainer_settings::{
+    load_or_import_trainer_settings, save_trainer_settings, TrainerSettings,
+};
 use astrakeys_native_spike::trainer::{
     extract_practice_notes, HoldDurationResult, ModifierMask, PracticeResult,
     TrainerInputModifiers, TrainerMistakeKind, TrainerSession,
@@ -748,6 +751,18 @@ fn main() -> Result<(), slint::PlatformError> {
         &preview_pedal_settings_path,
         &legacy_pedal_settings_path,
     );
+    let preview_trainer_settings_path = preview_path
+        .parent()
+        .map(|parent| parent.join("trainer_settings.json"))
+        .unwrap_or_else(|| "trainer_settings.json".into());
+    let legacy_trainer_settings_path = production_path
+        .parent()
+        .map(|parent| parent.join("trainer_settings.json"))
+        .unwrap_or_else(|| "trainer_settings.json".into());
+    let initial_trainer_settings = load_or_import_trainer_settings(
+        &preview_trainer_settings_path,
+        &legacy_trainer_settings_path,
+    );
     let (songs, writes_enabled, initial_status) =
         match load_or_import_preview_playlist(&production_path, &preview_path) {
             Ok(songs) => {
@@ -771,6 +786,7 @@ fn main() -> Result<(), slint::PlatformError> {
         writes_enabled,
     }));
     let trainer_state = Rc::new(RefCell::new(None::<TrainerSession>));
+    let trainer_settings = Rc::new(RefCell::new(initial_trainer_settings.clone()));
     let trainer_applied_range = Rc::new(RefCell::new(("1".to_owned(), String::new())));
     let trainer_started_at = Arc::new(Mutex::new(Instant::now()));
     let trainer_flash_timer = Rc::new(slint::Timer::default());
@@ -788,7 +804,16 @@ fn main() -> Result<(), slint::PlatformError> {
     let ui = MainWindow::new()?;
     ui.set_playback_bpm_label("120 BPM".into());
     ui.set_playback_pedal_keys_text(format_pedal_keys(&pedal_keys.borrow()).into());
-    ui.set_trainer_flash_color(slint::Color::from_argb_u8(104, 217, 180, 95));
+    ui.set_trainer_feedback_mode(initial_trainer_settings.feedback_mode);
+    ui.set_trainer_flash_color_hex(initial_trainer_settings.flash_color_hex.clone().into());
+    let (flash_red, flash_green, flash_blue) =
+        parse_hex_rgb(&initial_trainer_settings.flash_color_hex).unwrap_or((217, 180, 95));
+    ui.set_trainer_flash_color(slint::Color::from_argb_u8(
+        104,
+        flash_red,
+        flash_green,
+        flash_blue,
+    ));
 
     {
         let state = state.borrow();
@@ -800,6 +825,8 @@ fn main() -> Result<(), slint::PlatformError> {
     let feedback_state = state.clone();
     let feedback_trainer = trainer_state.clone();
     let feedback_timer = trainer_flash_timer.clone();
+    let feedback_settings = trainer_settings.clone();
+    let feedback_settings_path = preview_trainer_settings_path.clone();
     ui.on_trainer_feedback_mode_changed(move |requested_mode| {
         if let Some(ui) = weak.upgrade() {
             let mode = requested_mode.clamp(
@@ -810,26 +837,49 @@ fn main() -> Result<(), slint::PlatformError> {
             ui.set_trainer_flash_active(false);
             feedback_timer.stop();
 
+            let mut settings = feedback_settings.borrow().clone();
+            settings.feedback_mode = mode;
+            *feedback_settings.borrow_mut() = settings.clone();
+            let save_result = save_trainer_settings(&feedback_settings_path, &settings);
+
             let song_name = usize::try_from(ui.get_selected_song())
                 .ok()
                 .and_then(|index| feedback_state.borrow().songs.get(index).map(|song| song.name.clone()))
                 .unwrap_or_else(|| "No song selected".to_owned());
             let trainer = feedback_trainer.borrow();
             refresh_trainer_ui(&ui, trainer.as_ref(), &song_name, None);
+            ui.set_status(match save_result {
+                Ok(()) => "Trainer feedback preference saved.".into(),
+                Err(error) => format!(
+                    "Feedback mode changed for this session, but could not be saved: {error}"
+                )
+                .into(),
+            });
         }
     });
 
     let weak = ui.as_weak();
+    let color_settings = trainer_settings.clone();
+    let color_settings_path = preview_trainer_settings_path.clone();
     ui.on_trainer_feedback_color_changed(move |value| {
         if let Some(ui) = weak.upgrade() {
             match parse_hex_rgb(value.as_str()) {
                 Some((red, green, blue)) => {
                     let color = slint::Color::from_argb_u8(104, red, green, blue);
                     ui.set_trainer_flash_color(color);
-                    ui.set_trainer_flash_color_hex(
-                        format!("#{red:02X}{green:02X}{blue:02X}").into(),
-                    );
-                    ui.set_status("Trainer flash color updated for this session.".into());
+                    let normalized_color = format!("#{red:02X}{green:02X}{blue:02X}");
+                    ui.set_trainer_flash_color_hex(normalized_color.clone().into());
+                    let mut settings = color_settings.borrow().clone();
+                    settings.flash_color_hex = normalized_color;
+                    *color_settings.borrow_mut() = settings.clone();
+                    let save_result = save_trainer_settings(&color_settings_path, &settings);
+                    ui.set_status(match save_result {
+                        Ok(()) => "Trainer flash color saved.".into(),
+                        Err(error) => format!(
+                            "Flash color changed for this session, but could not be saved: {error}"
+                        )
+                        .into(),
+                    });
                 }
                 None => {
                     ui.set_status(
