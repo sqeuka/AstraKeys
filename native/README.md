@@ -66,8 +66,10 @@ Official references:
   and a Stop control.
 - Provides pedal-driven playback that follows source note-edge order: pedal-down
   triggers note presses and pedal-up triggers note releases. Recorded timestamps,
-  speed and BPM are ignored in this mode, and the BPM controls are hidden. The
-  default pedal keys are - = [ ]; custom pedal-key editing is not migrated yet.
+  speed and BPM are ignored in this mode, and the BPM controls are hidden.
+  Pedal keys can be edited in Player as a space-separated list and reset to
+  - = [ ]. The settings are atomically saved in preview-only pedal_settings.json;
+  the legacy per-user file is imported once if the preview settings do not exist.
   A queued edge buffer preserves quick pedal taps and waits until all configured
   physical pedal keys are released before raising the pedal. Stop/error cleanup
   releases all active output keys.
@@ -83,8 +85,8 @@ Official references:
 This is not a production replacement. Global keyboard capture is opt-in and
 works through the platform hook on Windows, macOS (Accessibility permission may
 be required), and Linux/X11. Linux Wayland global capture is not supported by
-this listener. Global hotkeys, custom pedal-key settings, MIDI device I/O,
-sample-based piano instruments, audio/video transcription, sustain-pedal import
+this listener. Global hotkeys, MIDI device I/O, sample-based piano instruments,
+audio/video transcription, sustain-pedal import
 options, transpose handling, and release/update workflows are still missing.
 Standard MIDI import (.mid/.midi/.kar) and export are implemented.
 The Player supports experimental pedal and no-pedal keyboard playback plus a

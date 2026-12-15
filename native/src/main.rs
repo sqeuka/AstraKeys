@@ -2042,7 +2042,7 @@ mod tests {
     #[test]
     fn pedal_key_text_parser_accepts_supported_unique_keys() {
         assert_eq!(parse_pedal_keys_text("- = [ ] q q").unwrap(), vec!['-', '=', '[', ']', 'q']);
-        assert_eq!(parse_pedal_keys_text("! @ #").unwrap(), vec!['!', '@', '#']);
+        assert_eq!(parse_pedal_keys_text("! @ #").unwrap(), vec!['!', '#', '@']);
     }
 
     #[test]
