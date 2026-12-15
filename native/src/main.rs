@@ -369,6 +369,8 @@ fn refresh_trainer_ui(
         ui.set_trainer_correct("0".into());
         ui.set_trainer_wrong("0".into());
         ui.set_trainer_hint("No song selected.".into());
+        ui.set_trainer_result_summary("No session yet.".into());
+        ui.set_trainer_error_history("No mistakes recorded.".into());
         ui.set_trainer_feedback(
             feedback_override.unwrap_or("Choose a song with notes to begin.").into(),
         );
@@ -422,6 +424,52 @@ fn refresh_trainer_ui(
     ui.set_trainer_correct(session.correct().to_string().into());
     ui.set_trainer_wrong(session.wrong().to_string().into());
     ui.set_trainer_hint(trainer_hint(session).into());
+
+    let summary = session.summary();
+    let percent = |value: Option<i32>| {
+        value.map(|number| format!("{number}%")).unwrap_or_else(|| "—".to_owned())
+    };
+    let summary_text = if session.completed() {
+        format!(
+            "Complete · {}/{} notes · {} mistakes · accuracy {} · rhythm {} · hold {}",
+            summary.completed_notes,
+            summary.total_notes,
+            summary.mistake_count,
+            percent(summary.accuracy_percent),
+            percent(summary.rhythm_accuracy_percent),
+            percent(summary.hold_accuracy_percent),
+        )
+    } else {
+        format!(
+            "In progress · {}/{} notes · {} mistakes",
+            summary.completed_notes,
+            summary.total_notes,
+            summary.mistake_count,
+        )
+    };
+    ui.set_trainer_result_summary(summary_text.into());
+
+    const MAX_VISIBLE_MISTAKES: usize = 5;
+    let visible_mistakes = session
+        .mistakes()
+        .iter()
+        .rev()
+        .take(MAX_VISIBLE_MISTAKES)
+        .rev()
+        .map(|mistake| mistake.line())
+        .collect::<Vec<_>>();
+    let mut history = visible_mistakes.join("\n");
+    if session.mistakes().len() > MAX_VISIBLE_MISTAKES {
+        history = format!(
+            "Showing the latest {MAX_VISIBLE_MISTAKES} of {} mistakes\n{history}",
+            session.mistakes().len()
+        );
+    }
+    if history.is_empty() {
+        history = "No mistakes recorded.".to_owned();
+    }
+    ui.set_trainer_error_history(history.into());
+
     ui.set_trainer_feedback(
         feedback_override
             .unwrap_or_else(|| trainer_feedback(session))

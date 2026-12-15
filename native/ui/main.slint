@@ -153,6 +153,8 @@ export component MainWindow inherits Window {
     in-out property <string> trainer-correct: "0";
     in-out property <string> trainer-wrong: "0";
     in-out property <string> trainer-hint: "No song selected.";
+    in-out property <string> trainer-result-summary: "No session yet.";
+    in-out property <string> trainer-error-history: "No mistakes recorded.";
     in-out property <string> trainer-feedback: "Choose a song with notes to begin.";
 
     callback section-selected(string);
@@ -579,6 +581,37 @@ export component MainWindow inherits Window {
                                             horizontal-alignment: center;
                                             wrap: word-wrap;
                                         }
+                                    }
+                                }
+                            }
+
+                            Rectangle {
+                                background: #0d131a;
+                                border-radius: 10px;
+                                border-width: 1px;
+                                border-color: #2b3948;
+                                VerticalBox {
+                                    padding: 12px;
+                                    spacing: 6px;
+                                    Text {
+                                        text: "SESSION RESULT";
+                                        color: #d9b45f;
+                                        font-size: 9px;
+                                        font-weight: 750;
+                                        letter-spacing: 1px;
+                                    }
+                                    Text {
+                                        text: root.trainer-result-summary;
+                                        color: #edf1f5;
+                                        font-size: 12px;
+                                        font-weight: 650;
+                                        wrap: word-wrap;
+                                    }
+                                    Text {
+                                        text: root.trainer-error-history;
+                                        color: #aebac7;
+                                        font-size: 10px;
+                                        wrap: word-wrap;
                                     }
                                 }
                             }

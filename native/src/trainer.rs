@@ -296,6 +296,7 @@ pub enum TrainerInputModifiers {
 struct HeldKey {
     pressed_at: f64,
     note_index: usize,
+    key: char,
     expected_duration_seconds: Option<f64>,
 }
 
@@ -306,6 +307,64 @@ pub enum HoldDurationResult {
     TooShort,
     TooLong,
     Ignored,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TrainerMistakeKind {
+    WrongKey,
+    WrongModifier,
+    HoldTooShort,
+    HoldTooLong,
+    RhythmEarly,
+    RhythmLate,
+}
+
+impl TrainerMistakeKind {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::WrongKey => "Wrong key",
+            Self::WrongModifier => "Wrong modifier",
+            Self::HoldTooShort => "Hold too short",
+            Self::HoldTooLong => "Hold too long",
+            Self::RhythmEarly => "Too early",
+            Self::RhythmLate => "Too late",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct TrainerMistake {
+    /// Human-readable, one-based position in the selected practice sequence.
+    pub note_number: usize,
+    pub kind: TrainerMistakeKind,
+    pub expected: String,
+    pub actual: String,
+    /// Signed timing or hold error. Negative means early/short; positive late/long.
+    pub error_ms: Option<f64>,
+}
+
+impl TrainerMistake {
+    pub fn line(&self) -> String {
+        format!(
+            "#{} · {} · expected {} · got {}",
+            self.note_number,
+            self.kind.label(),
+            self.expected,
+            self.actual
+        )
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TrainerSummary {
+    pub total_notes: usize,
+    pub completed_notes: usize,
+    pub correct_notes: usize,
+    pub wrong_attempts: usize,
+    pub mistake_count: usize,
+    pub accuracy_percent: Option<i32>,
+    pub rhythm_accuracy_percent: Option<i32>,
+    pub hold_accuracy_percent: Option<i32>,
 }
 
 pub const HOLD_DURATION_TOLERANCE_RATIO: f64 = 0.15;
@@ -329,6 +388,7 @@ pub struct TrainerSession {
     duration_errors_ms: Vec<f64>,
     duration_scores: Vec<i32>,
     last_duration_error_ms: Option<f64>,
+    mistakes: Vec<TrainerMistake>,
     last_result: PracticeResult,
 }
 
@@ -352,6 +412,7 @@ impl TrainerSession {
             duration_errors_ms: Vec::new(),
             duration_scores: Vec::new(),
             last_duration_error_ms: None,
+            mistakes: Vec::new(),
             last_result: PracticeResult::Ready,
         };
         session.restart();
@@ -374,6 +435,7 @@ impl TrainerSession {
         self.duration_errors_ms.clear();
         self.duration_scores.clear();
         self.last_duration_error_ms = None;
+        self.mistakes.clear();
         self.last_result = PracticeResult::Ready;
     }
 
@@ -484,6 +546,23 @@ impl TrainerSession {
         self.last_result
     }
 
+    pub fn mistakes(&self) -> &[TrainerMistake] {
+        &self.mistakes
+    }
+
+    pub fn summary(&self) -> TrainerSummary {
+        TrainerSummary {
+            total_notes: self.notes.len(),
+            completed_notes: self.index.min(self.notes.len()),
+            correct_notes: self.correct,
+            wrong_attempts: self.wrong,
+            mistake_count: self.mistakes.len(),
+            accuracy_percent: self.accuracy(),
+            rhythm_accuracy_percent: self.timing_accuracy(),
+            hold_accuracy_percent: self.duration_accuracy(),
+        }
+    }
+
     /// Register a key-down. A missing modifier mask infers Shift from the key.
     pub fn press(
         &mut self,
@@ -512,6 +591,18 @@ impl TrainerSession {
         }
         if !group.keys.contains(&key) || actual_modifiers != group.modifiers {
             self.wrong += 1;
+            let kind = if group.keys.contains(&key) {
+                TrainerMistakeKind::WrongModifier
+            } else {
+                TrainerMistakeKind::WrongKey
+            };
+            self.mistakes.push(TrainerMistake {
+                note_number: self.index + 1,
+                kind,
+                expected: modifier_group_label(&group),
+                actual: format_input_label(key, actual_modifiers),
+                error_ms: None,
+            });
             // Do not count hold durations from a chord attempt that was
             // invalidated by a wrong key or modifier.
             for held in self.held_keys.values_mut() {
@@ -536,6 +627,7 @@ impl TrainerSession {
             HeldKey {
                 pressed_at: timestamp,
                 note_index: self.index,
+                key,
                 expected_duration_seconds,
             },
         );
@@ -566,6 +658,19 @@ impl TrainerSession {
                     let expected_offset = expected_time - first_expected;
                     let actual_offset = actual_onset - first_actual;
                     let error_ms = (actual_offset - expected_offset) * 1000.0;
+                    if error_ms.abs() > self.timing_tolerance_ms {
+                        self.mistakes.push(TrainerMistake {
+                            note_number: self.index + 1,
+                            kind: if error_ms < 0.0 {
+                                TrainerMistakeKind::RhythmEarly
+                            } else {
+                                TrainerMistakeKind::RhythmLate
+                            },
+                            expected: format!("+{:.0} ms from first note", expected_offset * 1000.0),
+                            actual: format!("+{:.0} ms from first note", actual_offset * 1000.0),
+                            error_ms: Some(error_ms),
+                        });
+                    }
                     let score = (100.0
                         * (1.0 - error_ms.abs() / self.timing_tolerance_ms))
                         .max(0.0);
@@ -631,13 +736,62 @@ impl TrainerSession {
         self.last_duration_error_ms = Some(error_ms);
 
         if actual < expected * (1.0 - HOLD_DURATION_TOLERANCE_RATIO) {
+            self.mistakes.push(TrainerMistake {
+                note_number: held.note_index + 1,
+                kind: TrainerMistakeKind::HoldTooShort,
+                expected: format!("{} · {:.0} ms hold", held.key, expected * 1000.0),
+                actual: format!("{} · {:.0} ms hold", held.key, actual * 1000.0),
+                error_ms: Some(error_ms),
+            });
             HoldDurationResult::TooShort
         } else if actual > expected * (1.0 + HOLD_DURATION_TOLERANCE_RATIO) {
+            self.mistakes.push(TrainerMistake {
+                note_number: held.note_index + 1,
+                kind: TrainerMistakeKind::HoldTooLong,
+                expected: format!("{} · {:.0} ms hold", held.key, expected * 1000.0),
+                actual: format!("{} · {:.0} ms hold", held.key, actual * 1000.0),
+                error_ms: Some(error_ms),
+            });
             HoldDurationResult::TooLong
         } else {
             HoldDurationResult::WithinTolerance
         }
     }
+}
+
+fn format_input_label(key: char, modifiers: ModifierMask) -> String {
+    let mut prefixes = Vec::new();
+    if modifiers.contains(ModifierMask::CTRL) {
+        prefixes.push("Ctrl");
+    }
+    if modifiers.contains(ModifierMask::SHIFT) {
+        prefixes.push("Shift");
+    }
+    if modifiers.contains(ModifierMask::ALT) {
+        prefixes.push("Alt");
+    }
+    if prefixes.is_empty() {
+        key.to_string()
+    } else {
+        format!("{}+{}", prefixes.join("+"), key)
+    }
+}
+
+fn modifier_group_label(group: &ModifierGroup) -> String {
+    if group.modifiers.is_empty() {
+        return group.keys.iter().collect();
+    }
+    let mut prefixes = Vec::new();
+    if group.modifiers.contains(ModifierMask::CTRL) {
+        prefixes.push("Ctrl");
+    }
+    if group.modifiers.contains(ModifierMask::SHIFT) {
+        prefixes.push("Shift");
+    }
+    if group.modifiers.contains(ModifierMask::ALT) {
+        prefixes.push("Alt");
+    }
+    format!("{}+{}", prefixes.join("+"), group.keys.iter().collect::<String>())
 }
 
 fn round_ties_even(value: f64) -> i32 {
@@ -1190,4 +1344,96 @@ mod tests {
         );
         assert_eq!(completed.current_group(), ModifierGroup::default());
     }
+    #[test]
+    fn wrong_inputs_are_recorded_with_note_position_and_modifier_context() {
+        let mut session = TrainerSession::new(extract_practice_notes("~q r", 0, None), 160.0);
+        assert_eq!(
+            session.press('x', 1.0, TrainerInputModifiers::Explicit(ModifierMask::CTRL)),
+            PracticeResult::Wrong
+        );
+        assert_eq!(
+            session.press('q', 1.1, TrainerInputModifiers::Explicit(ModifierMask::default())),
+            PracticeResult::Wrong
+        );
+        assert_eq!(
+            session.press('q', 1.2, TrainerInputModifiers::Explicit(ModifierMask::CTRL)),
+            PracticeResult::Correct
+        );
+        assert_eq!(
+            session.press('r', 1.3, TrainerInputModifiers::InferFromKey),
+            PracticeResult::Completed
+        );
+        assert_eq!(session.mistakes().len(), 2);
+        assert_eq!(session.mistakes()[0].note_number, 1);
+        assert_eq!(session.mistakes()[0].kind, TrainerMistakeKind::WrongKey);
+        assert_eq!(session.mistakes()[0].expected, "Ctrl+q");
+        assert_eq!(session.mistakes()[0].actual, "Ctrl+x");
+        assert_eq!(session.mistakes()[1].kind, TrainerMistakeKind::WrongModifier);
+        assert_eq!(session.mistakes()[1].actual, "q");
+        assert_eq!(session.summary().mistake_count, 2);
+        session.restart();
+        assert!(session.mistakes().is_empty());
+        assert_eq!(session.summary().mistake_count, 0);
+    }
+
+    #[test]
+    fn summary_reports_completed_notes_attempts_and_accuracy() {
+        let mut session = TrainerSession::new(extract_practice_notes("q w", 0, None), 160.0);
+        session.press('x', 1.0, TrainerInputModifiers::InferFromKey);
+        session.press('q', 1.1, TrainerInputModifiers::InferFromKey);
+        session.press('w', 1.2, TrainerInputModifiers::InferFromKey);
+        let summary = session.summary();
+        assert_eq!(summary.total_notes, 2);
+        assert_eq!(summary.completed_notes, 2);
+        assert_eq!(summary.correct_notes, 2);
+        assert_eq!(summary.wrong_attempts, 1);
+        assert_eq!(summary.mistake_count, 1);
+        assert_eq!(summary.accuracy_percent, Some(67));
+        assert_eq!(summary.rhythm_accuracy_percent, None);
+        assert_eq!(summary.hold_accuracy_percent, None);
+    }
+
+    #[test]
+    fn hold_mistakes_capture_expected_and_actual_duration() {
+        let song = format!("{TIMED_MARKER}q {{0ms press}} q {{120ms release}}");
+        let mut session = TrainerSession::new(extract_practice_notes(&song, 0, None), 160.0);
+        session.press('q', 1.0, TrainerInputModifiers::InferFromKey);
+        assert_eq!(session.release('q', 1.095), HoldDurationResult::TooShort);
+        let mistake = session.mistakes().last().unwrap();
+        assert_eq!(mistake.note_number, 1);
+        assert_eq!(mistake.kind, TrainerMistakeKind::HoldTooShort);
+        assert_eq!(mistake.expected, "q · 120 ms hold");
+        assert_eq!(mistake.actual, "q · 95 ms hold");
+        assert!((mistake.error_ms.unwrap() + 25.0).abs() < 0.001);
+    }
+
+    #[test]
+    fn rhythm_mistakes_capture_the_note_and_signed_offset() {
+        let song = format!(
+            "{TIMED_MARKER}q {{0ms press}} q {{100ms release}} w {{500ms press}} w {{600ms release}}"
+        );
+        let mut session = TrainerSession::new(extract_practice_notes(&song, 0, None), 100.0);
+        session.press('q', 5.0, TrainerInputModifiers::InferFromKey);
+        session.press('w', 5.8, TrainerInputModifiers::InferFromKey);
+        let mistake = session.mistakes().last().unwrap();
+        assert_eq!(mistake.note_number, 2);
+        assert_eq!(mistake.kind, TrainerMistakeKind::RhythmLate);
+        assert_eq!(mistake.expected, "+500 ms from first note");
+        assert_eq!(mistake.actual, "+800 ms from first note");
+        assert!((mistake.error_ms.unwrap() - 300.0).abs() < 0.001);
+    }
+
+    #[test]
+    fn completed_session_summary_keeps_full_error_history_after_later_correct_notes() {
+        let mut session = TrainerSession::new(extract_practice_notes("q w e", 0, None), 160.0);
+        session.press('x', 1.0, TrainerInputModifiers::InferFromKey);
+        session.press('q', 1.1, TrainerInputModifiers::InferFromKey);
+        session.press('w', 1.2, TrainerInputModifiers::InferFromKey);
+        session.press('e', 1.3, TrainerInputModifiers::InferFromKey);
+        assert!(session.completed());
+        assert_eq!(session.mistakes().len(), 1);
+        assert_eq!(session.mistakes()[0].note_number, 1);
+        assert_eq!(session.mistakes()[0].actual, "x");
+    }
+
 }
