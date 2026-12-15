@@ -3,7 +3,7 @@
 //! The listener observes events without suppressing them. Only recognized
 //! Virtual Piano keys are forwarded while the user has enabled capture.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
@@ -54,6 +54,7 @@ struct ModifierState {
 #[derive(Debug, Default)]
 pub struct GlobalKeyboardNormalizer {
     modifiers: ModifierState,
+    pressed_modifiers: HashSet<Key>,
     held: HashMap<Key, HeldKey>,
 }
 
@@ -76,6 +77,11 @@ impl GlobalKeyboardNormalizer {
                 }
                 if self.held.contains_key(&key) {
                     // Ignore key-repeat events until the physical key is released.
+                    return None;
+                }
+                if !enabled {
+                    // Do not retain piano-key identity while the global capture
+                    // switch is off. Modifier transitions are still tracked.
                     return None;
                 }
 
@@ -126,12 +132,31 @@ impl GlobalKeyboardNormalizer {
     }
 
     fn update_modifier(&mut self, key: Key, pressed: bool) -> bool {
-        match key {
-            Key::ControlLeft | Key::ControlRight => self.modifiers.ctrl = pressed,
-            Key::ShiftLeft | Key::ShiftRight => self.modifiers.shift = pressed,
-            Key::Alt | Key::AltGr => self.modifiers.alt = pressed,
-            _ => return false,
+        let is_modifier = matches!(
+            key,
+            Key::ControlLeft
+                | Key::ControlRight
+                | Key::ShiftLeft
+                | Key::ShiftRight
+                | Key::Alt
+                | Key::AltGr
+        );
+        if !is_modifier {
+            return false;
         }
+
+        if pressed {
+            self.pressed_modifiers.insert(key);
+        } else {
+            self.pressed_modifiers.remove(&key);
+        }
+
+        self.modifiers.ctrl = self.pressed_modifiers.contains(&Key::ControlLeft)
+            || self.pressed_modifiers.contains(&Key::ControlRight);
+        self.modifiers.shift = self.pressed_modifiers.contains(&Key::ShiftLeft)
+            || self.pressed_modifiers.contains(&Key::ShiftRight);
+        self.modifiers.alt = self.pressed_modifiers.contains(&Key::Alt)
+            || self.pressed_modifiers.contains(&Key::AltGr);
         true
     }
 }
@@ -375,7 +400,7 @@ mod tests {
     }
 
     #[test]
-    fn disabled_key_down_does_not_create_an_orphan_release_when_enabled_later() {
+    fn disabled_key_down_is_not_retained_and_cannot_create_an_orphan_release() {
         let mut normalizer = GlobalKeyboardNormalizer::default();
         assert!(normalizer
             .handle_event(
@@ -384,6 +409,8 @@ mod tests {
                 false,
             )
             .is_none());
+        assert!(normalizer.held.is_empty());
+
         assert!(normalizer
             .handle_event(
                 event(None, EventType::KeyRelease(Key::KeyQ)),
@@ -398,6 +425,41 @@ mod tests {
                 true,
             )
             .is_some());
+    }
+
+    #[test]
+    fn releasing_one_shift_side_keeps_the_other_side_active() {
+        let mut normalizer = GlobalKeyboardNormalizer::default();
+        normalizer.handle_event(event(None, EventType::KeyPress(Key::ShiftLeft)), 0.0, true);
+        normalizer.handle_event(event(None, EventType::KeyPress(Key::ShiftRight)), 0.01, true);
+        normalizer.handle_event(event(None, EventType::KeyRelease(Key::ShiftLeft)), 0.02, true);
+
+        let input = normalizer
+            .handle_event(
+                event(Some("Q"), EventType::KeyPress(Key::KeyQ)),
+                0.03,
+                true,
+            )
+            .unwrap();
+        assert_eq!(input.key, 'Q');
+        assert!(input.shift);
+    }
+
+    #[test]
+    fn releasing_one_ctrl_side_keeps_ctrl_active_until_both_sides_are_released() {
+        let mut normalizer = GlobalKeyboardNormalizer::default();
+        normalizer.handle_event(event(None, EventType::KeyPress(Key::ControlLeft)), 0.0, true);
+        normalizer.handle_event(event(None, EventType::KeyPress(Key::ControlRight)), 0.01, true);
+        normalizer.handle_event(event(None, EventType::KeyRelease(Key::ControlLeft)), 0.02, true);
+
+        let input = normalizer
+            .handle_event(
+                event(Some("q"), EventType::KeyPress(Key::KeyQ)),
+                0.03,
+                true,
+            )
+            .unwrap();
+        assert!(input.ctrl);
     }
 
     #[test]
