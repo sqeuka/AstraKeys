@@ -1114,6 +1114,36 @@ mod tests {
     }
 
     #[test]
+    fn pause_discards_held_timed_keyso_stale_release_after_resume_is_ignored() {
+        let song = format!(
+            "{TIMED_MARKER}q {{0ms press}} q {{120ms release}} w {{300ms press}} w {{420ms release}}"
+        );
+        let mut session = TrainerSession::new(extract_practice_notes(&song, 0, None), 160.0);
+
+        assert_eq!(
+            session.press('q', 1.0, TrainerInputModifiers::InferFromKey),
+            PracticeResult::Correct
+        );
+        assert_eq!(session.duration_scored(), 0);
+
+        session.pause();
+        session.resume();
+
+        // This is the key-up for a physical key held before the pause.
+        assert_eq!(session.release('q', 2.0), HoldDurationResult::Ignored);
+        assert_eq!(session.duration_scored(), 0);
+        assert!(session.mistakes().is_empty());
+
+        assert_eq!(
+            session.press('w', 2.5, TrainerInputModifiers::InferFromKey),
+            PracticeResult::Completed
+        );
+        assert_eq!(session.release('w', 2.62), HoldDurationResult::WithinTolerance);
+        assert_eq!(session.duration_scored(), 1);
+        assert_eq!(session.mistakes().len(), 0);
+    }
+
+    #[test]
     fn focus_loss_rebases_rhythm_without_scoring_the_time_away() {
         let song = format!(
             "{TIMED_MARKER}q {{0ms press}} q {{120ms release}} w {{500ms press}} w {{620ms release}} e {{1000ms press}} e {{1120ms release}}"
