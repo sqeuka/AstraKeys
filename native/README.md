@@ -38,11 +38,15 @@ Official references:
   practice; restart preserves the last valid range, invalid draft input reverts
   safely, and mistake entries retain their original full-song note positions.
   Timed-note hold targets are preserved when a fragment is selected.
+- Trainer pause/resume preserves the current note and accumulated scores while
+  clearing partial chords and held-key state; key-up events from before a pause
+  cannot be mistaken for new hold-duration measurements after resume.
 - Scores key presses from the focused in-window practice area, including
   Ctrl/Shift/Alt requirements and shifted symbols.
-- Provides opt-in global keyboard capture (off by default) for playing in another
-  app window. Only recognized Virtual Piano keys are forwarded to the Trainer;
-  the OS key events are not suppressed, so the target game still receives them.
+- Provides opt-in global keyboard capture for the Trainer and pedal-driven Player.
+  Recognized piano keys are forwarded to the Trainer; while pedal playback is
+  active, the default pedal keys (-, =, [, ]) are routed as pedal edges instead.
+  The OS key events are not suppressed, so the target game still receives them.
 - Measures key hold duration for timed notes, with a ±15% target tolerance and
   separate too-short/too-long feedback.
 - Records wrong keys, wrong modifiers, early/late rhythm and inaccurate holds
@@ -57,10 +61,15 @@ Official references:
 - Provides a CPAL built-in synth audio preview through the default output device,
   using the Rust block synthesizer with preallocated callback buffers and a
   lock-free command queue.
-- Starts no-pedal playback for ordinary notes/chords and timed notation, with a
-  three-second focus-switch countdown, adjustable 40–300 BPM tempo (5 BPM
-  steps), and a Stop control; active keys are released on completion,
-  cancellation, input failure, and output teardown.
+- Provides no-pedal playback for ordinary notes/chords and timed notation, with a
+  three-second focus-switch countdown, adjustable 40–300 BPM tempo (5 BPM steps),
+  and a Stop control.
+- Provides pedal-driven playback that follows source note-edge order: pedal-down
+  triggers note presses and pedal-up triggers note releases. Recorded timestamps,
+  speed and BPM are ignored in this mode, and the BPM controls are hidden. The
+  default pedal keys are - = [ ]; custom pedal-key editing is not migrated yet.
+  A queued edge buffer preserves quick pedal taps, and stop/error cleanup releases
+  all active output keys.
 - Imports Standard MIDI/KAR files into timed notation on a 0.1 ms grid, preserving
   tempo-map timing, simultaneous notes and the extended Ctrl keyboard range.
   Percussion is ignored by default; sustain-pedal CC64 is not interpreted.
@@ -73,19 +82,21 @@ Official references:
 This is not a production replacement. Global keyboard capture is opt-in and
 works through the platform hook on Windows, macOS (Accessibility permission may
 be required), and Linux/X11. Linux Wayland global capture is not supported by
-this listener. Global hotkeys, pedal-bound playback, MIDI device I/O,
+this listener. Global hotkeys, custom pedal-key settings, MIDI device I/O,
 sample-based piano instruments, audio/video transcription, sustain-pedal import
 options, transpose handling, and release/update workflows are still missing.
 Standard MIDI import (.mid/.midi/.kar) and export are implemented.
-The Player supports experimental no-pedal keyboard playback and built-in
-synth audio preview; this is not a sampled piano instrument and does not send
-MIDI to external devices.
+The Player supports experimental pedal and no-pedal keyboard playback plus a
+built-in synth audio preview. The synth is not a sampled piano instrument and
+does not send MIDI to external devices.
 
 Keyboard output currently uses Enigo's default Linux X11 backend; Linux Wayland
 output is not enabled. Global keyboard capture uses rdev and is disabled until
-the user enables the Trainer's Global input control. After first activation the
-OS hook remains installed until the preview exits, but events are forwarded only
-while the control is on and the Trainer is active. macOS may require Accessibility
+the user enables the Trainer's Global input control or starts pedal playback.
+After first activation the OS hook remains installed until the preview exits,
+but events are forwarded only while one of those features is active. In pedal
+mode the four default pedal keys are observed without suppressing their OS events.
+macOS may require Accessibility
 permission; Linux capture requires an X11/XRecord session and is not supported
 on Wayland. Windows User Interface Privilege Isolation (UIPI) can block keyboard
 output into a higher-integrity target application when AstraKeys is not running
