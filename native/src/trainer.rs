@@ -682,7 +682,8 @@ impl TrainerSession {
             if self.group_index + 1 < group_count {
                 self.group_index += 1;
                 self.pending.clear();
-                self.pending_started_at = None;
+                // Keep the first key-down as the note onset while the user
+                // moves through modifier groups that form one logical chord.
                 self.last_result = PracticeResult::Partial;
                 return self.last_result;
             }
@@ -1314,6 +1315,44 @@ mod tests {
         assert_eq!(session.timing_errors_ms(), &[0.0]);
         assert_eq!(session.timing_scored(), 1);
         assert_eq!(session.timing_accuracy(), Some(100));
+    }
+
+    #[test]
+    fn rhythm_onset_uses_first_key_across_sequential_modifier_groups() {
+        let notes = vec![
+            PracticeNote {
+                keys: vec!['e'],
+                source_index: 0,
+                time_seconds: Some(0.0),
+                duration_seconds: None,
+                key_modifiers: vec![ModifierMask::default()],
+            },
+            PracticeNote {
+                keys: vec!['q', 'w'],
+                source_index: 1,
+                time_seconds: Some(1.0),
+                duration_seconds: None,
+                key_modifiers: vec![ModifierMask::CTRL, ModifierMask::default()],
+            },
+        ];
+        let mut session = TrainerSession::new(notes, 160.0);
+
+        assert_eq!(
+            session.press('e', 10.0, TrainerInputModifiers::Explicit(ModifierMask::default())),
+            PracticeResult::Correct
+        );
+        assert_eq!(
+            session.press('q', 11.0, TrainerInputModifiers::Explicit(ModifierMask::CTRL)),
+            PracticeResult::Partial
+        );
+        assert_eq!(session.current_group_index(), 1);
+        assert_eq!(
+            session.press('w', 12.0, TrainerInputModifiers::Explicit(ModifierMask::default())),
+            PracticeResult::Completed
+        );
+        assert_eq!(session.timing_errors_ms(), &[0.0]);
+        assert_eq!(session.timing_accuracy(), Some(100));
+        assert!(session.mistakes().is_empty());
     }
 
     #[test]
