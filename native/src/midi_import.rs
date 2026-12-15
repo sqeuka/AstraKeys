@@ -370,7 +370,9 @@ fn notation_key_for_pitch(pitch: u8, range_mode: MidiRangeMode) -> Option<(char,
             36..=97 => standard_key_for_pitch(pitch).map(|key| (key, false)),
             98..=108 => HIGH_CTRL_KEYS
                 .chars()
-                .nth(usize::from(pitch - 98))
+                // MIDI 97 is already present in the ordinary layout, so the
+                // extended table starts at its second key (u) for MIDI 98.
+                .nth(usize::from(pitch - 97))
                 .map(|key| (key, true)),
             _ => None,
         },
@@ -1068,7 +1070,8 @@ mod tests {
     #[test]
     fn midi_97_uses_the_standard_shifted_key_before_the_high_ctrl_extension() {
         assert_eq!(notation_key_for_pitch(97, MidiRangeMode::Ctrl), Some(('M', false)));
-        assert_eq!(notation_key_for_pitch(98, MidiRangeMode::Ctrl), Some(('y', true)));
+        assert_eq!(notation_key_for_pitch(98, MidiRangeMode::Ctrl), Some(('u', true)));
+        assert_eq!(notation_key_for_pitch(108, MidiRangeMode::Ctrl), Some(('j', true)));
         assert_eq!(notation_key_for_pitch(97, MidiRangeMode::Drop), Some(('M', false)));
     }
 
