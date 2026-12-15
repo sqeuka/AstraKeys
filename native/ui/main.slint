@@ -156,6 +156,10 @@ export component MainWindow inherits Window {
     in-out property <string> trainer-result-summary: "No session yet.";
     in-out property <string> trainer-error-history: "No mistakes recorded.";
     in-out property <string> trainer-feedback: "Choose a song with notes to begin.";
+    in-out property <int> trainer-feedback-mode: 0;
+    in-out property <bool> trainer-flash-active: false;
+    in-out property <color> trainer-flash-color: #d9b45f;
+    in-out property <string> trainer-flash-color-hex: "#D9B45F";
 
     callback section-selected(string);
     callback play-requested();
@@ -173,6 +177,8 @@ export component MainWindow inherits Window {
     callback trainer-key-released(string);
     callback trainer-input-focus-lost();
     callback trainer-restart-requested();
+    callback trainer-feedback-mode-changed(int);
+    callback trainer-feedback-color-changed(string);
     callback about-requested();
 
     VerticalBox {
@@ -516,9 +522,62 @@ export component MainWindow inherits Window {
                                 }
                             }
 
+                            HorizontalBox {
+                                spacing: 6px;
+                                alignment: center;
+                                Text {
+                                    text: "ERROR FEEDBACK";
+                                    color: #a4b1c0;
+                                    font-size: 9px;
+                                    font-weight: 700;
+                                }
+                                ActionButton {
+                                    width: 54px;
+                                    caption: "Text";
+                                    primary: root.trainer-feedback-mode == 0;
+                                    clicked => { root.trainer-feedback-mode-changed(0); }
+                                }
+                                ActionButton {
+                                    width: 58px;
+                                    caption: "Flash";
+                                    primary: root.trainer-feedback-mode == 1;
+                                    clicked => { root.trainer-feedback-mode-changed(1); }
+                                }
+                                ActionButton {
+                                    width: 50px;
+                                    caption: "Off";
+                                    primary: root.trainer-feedback-mode == 2;
+                                    clicked => { root.trainer-feedback-mode-changed(2); }
+                                }
+                                Rectangle { horizontal-stretch: 1; }
+                                Text {
+                                    text: "HEX";
+                                    color: #8795a5;
+                                    font-size: 9px;
+                                }
+                                Rectangle {
+                                    width: 86px;
+                                    height: 34px;
+                                    background: #0d131a;
+                                    border-radius: 7px;
+                                    border-width: 1px;
+                                    border-color: #354252;
+                                    TextInput {
+                                        text <=> root.trainer-flash-color-hex;
+                                        color: #edf1f5;
+                                        font-size: 11px;
+                                        vertical-alignment: center;
+                                        horizontal-alignment: center;
+                                        accepted => {
+                                            root.trainer-feedback-color-changed(root.trainer-flash-color-hex);
+                                        }
+                                    }
+                                }
+                            }
+
                             Rectangle {
                                 height: 120px;
-                                background: #161f29;
+                                background: root.trainer-flash-active ? root.trainer-flash-color : #161f29;
                                 border-radius: 11px;
                                 border-width: 1px;
                                 border-color: #3a4653;

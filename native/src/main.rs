@@ -352,6 +352,40 @@ fn trainer_hint(session: &TrainerSession) -> String {
     }
 }
 
+const TRAINER_FEEDBACK_TEXT: i32 = 0;
+const TRAINER_FEEDBACK_FLASH: i32 = 1;
+const TRAINER_FEEDBACK_SILENT: i32 = 2;
+
+fn parse_hex_rgb(value: &str) -> Option<(u8, u8, u8)> {
+    let value = value.trim().strip_prefix('#').unwrap_or(value.trim());
+    if value.len() != 6 || !value.is_ascii() {
+        return None;
+    }
+    let encoded = u32::from_str_radix(value, 16).ok()?;
+    Some((
+        ((encoded >> 16) & 0xff) as u8,
+        ((encoded >> 8) & 0xff) as u8,
+        (encoded & 0xff) as u8,
+    ))
+}
+
+fn trigger_trainer_flash(ui: &MainWindow, timer: &slint::Timer) {
+    if ui.get_trainer_feedback_mode() != TRAINER_FEEDBACK_FLASH {
+        return;
+    }
+    ui.set_trainer_flash_active(true);
+    let weak = ui.as_weak();
+    timer.start(
+        slint::TimerMode::SingleShot,
+        Duration::from_millis(180),
+        move || {
+            if let Some(ui) = weak.upgrade() {
+                ui.set_trainer_flash_active(false);
+            }
+        },
+    );
+}
+
 fn refresh_trainer_ui(
     ui: &MainWindow,
     session: Option<&TrainerSession>,
@@ -371,8 +405,13 @@ fn refresh_trainer_ui(
         ui.set_trainer_hint("No song selected.".into());
         ui.set_trainer_result_summary("No session yet.".into());
         ui.set_trainer_error_history("No mistakes recorded.".into());
+        let feedback = feedback_override.unwrap_or("Choose a song with notes to begin.");
         ui.set_trainer_feedback(
-            feedback_override.unwrap_or("Choose a song with notes to begin.").into(),
+            if ui.get_trainer_feedback_mode() == TRAINER_FEEDBACK_TEXT {
+                feedback.into()
+            } else {
+                "".into()
+            },
         );
         return;
     };
@@ -448,15 +487,16 @@ fn refresh_trainer_ui(
         )
     } else {
         format!(
-            "In progress · {}/{} notes · {} mistakes",
+            "In progress · {}/{} notes",
             summary.completed_notes,
             summary.total_notes,
-            summary.mistake_count,
         )
     };
     ui.set_trainer_result_summary(summary_text.into());
 
-    let history = if session.mistakes().is_empty() {
+    let history = if !session.completed() {
+        "Detailed mistake history will appear when the session is complete.".to_owned()
+    } else if session.mistakes().is_empty() {
         "No mistakes recorded.".to_owned()
     } else {
         session
@@ -468,10 +508,13 @@ fn refresh_trainer_ui(
     };
     ui.set_trainer_error_history(history.into());
 
+    let feedback = feedback_override.unwrap_or_else(|| trainer_feedback(session));
     ui.set_trainer_feedback(
-        feedback_override
-            .unwrap_or_else(|| trainer_feedback(session))
-            .into(),
+        if ui.get_trainer_feedback_mode() == TRAINER_FEEDBACK_TEXT {
+            feedback.into()
+        } else {
+            "".into()
+        },
     );
 }
 
@@ -501,17 +544,63 @@ fn main() -> Result<(), slint::PlatformError> {
     }));
     let trainer_state = Rc::new(RefCell::new(None::<TrainerSession>));
     let trainer_started_at = Rc::new(RefCell::new(Instant::now()));
+    let trainer_flash_timer = Rc::new(slint::Timer::default());
     let playback_cancel = Arc::new(AtomicBool::new(false));
     let audio_cancel = Arc::new(AtomicBool::new(false));
     let playback_bpm = Rc::new(Cell::new(120));
     let ui = MainWindow::new()?;
     ui.set_playback_bpm_label("120 BPM".into());
+    ui.set_trainer_flash_color(slint::Color::from_argb_u8(104, 217, 180, 95));
 
     {
         let state = state.borrow();
         let selected = if state.songs.is_empty() { None } else { Some(0) };
         refresh_playlist_ui(&ui, &state, selected, &initial_status);
     }
+
+    let weak = ui.as_weak();
+    let feedback_state = state.clone();
+    let feedback_trainer = trainer_state.clone();
+    let feedback_timer = trainer_flash_timer.clone();
+    ui.on_trainer_feedback_mode_changed(move |requested_mode| {
+        if let Some(ui) = weak.upgrade() {
+            let mode = requested_mode.clamp(
+                TRAINER_FEEDBACK_TEXT,
+                TRAINER_FEEDBACK_SILENT,
+            );
+            ui.set_trainer_feedback_mode(mode);
+            ui.set_trainer_flash_active(false);
+            feedback_timer.stop();
+
+            let song_name = usize::try_from(ui.get_selected_song())
+                .ok()
+                .and_then(|index| feedback_state.borrow().songs.get(index).map(|song| song.name.clone()))
+                .unwrap_or_else(|| "No song selected".to_owned());
+            let trainer = feedback_trainer.borrow();
+            refresh_trainer_ui(&ui, trainer.as_ref(), &song_name, None);
+        }
+    });
+
+    let weak = ui.as_weak();
+    ui.on_trainer_feedback_color_changed(move |value| {
+        if let Some(ui) = weak.upgrade() {
+            match parse_hex_rgb(value.as_str()) {
+                Some((red, green, blue)) => {
+                    let color = slint::Color::from_argb_u8(104, red, green, blue);
+                    ui.set_trainer_flash_color(color);
+                    ui.set_trainer_flash_color_hex(
+                        format!("#{red:02X}{green:02X}{blue:02X}").into(),
+                    );
+                    ui.set_status("Trainer flash color updated for this session.".into());
+                }
+                None => {
+                    ui.set_status(
+                        "Invalid color. Enter six hexadecimal digits, for example #D9B45F.".into(),
+                    );
+                }
+            }
+        }
+    });
 
     let weak = ui.as_weak();
     let section_state = state.clone();
@@ -1129,6 +1218,7 @@ fn main() -> Result<(), slint::PlatformError> {
     let key_trainer = trainer_state.clone();
     let key_epoch = trainer_started_at.clone();
     let key_state = state.clone();
+    let key_flash_timer = trainer_flash_timer.clone();
     ui.on_trainer_key_pressed(move |key, control, shift, alt, repeat| {
         if repeat || key.chars().count() != 1 {
             return;
@@ -1154,16 +1244,18 @@ fn main() -> Result<(), slint::PlatformError> {
             modifiers = modifiers.with(ModifierMask::ALT);
         }
         let timestamp = key_epoch.borrow().elapsed().as_secs_f64();
-        let result = {
+        let (result, mistake_added) = {
             let mut trainer = key_trainer.borrow_mut();
             let Some(session) = trainer.as_mut() else {
                 return;
             };
-            session.press(
+            let previous_mistakes = session.mistakes().len();
+            let result = session.press(
                 character,
                 timestamp,
                 TrainerInputModifiers::Explicit(modifiers),
-            )
+            );
+            (result, session.mistakes().len() > previous_mistakes)
         };
 
         if let Some(ui) = weak.upgrade() {
@@ -1171,10 +1263,13 @@ fn main() -> Result<(), slint::PlatformError> {
                 .ok()
                 .and_then(|index| key_state.borrow().songs.get(index).map(|song| song.name.clone()))
                 .unwrap_or_else(|| "Selected song".to_owned());
-            let trainer = key_trainer.borrow();
             if result == PracticeResult::Ignored {
                 return;
             }
+            if mistake_added && ui.get_trainer_feedback_mode() == TRAINER_FEEDBACK_FLASH {
+                trigger_trainer_flash(&ui, &key_flash_timer);
+            }
+            let trainer = key_trainer.borrow();
             let feedback = if result == PracticeResult::Duplicate {
                 Some("Already counted — release the key before pressing it again.")
             } else {
@@ -1188,6 +1283,7 @@ fn main() -> Result<(), slint::PlatformError> {
     let release_trainer = trainer_state.clone();
     let release_epoch = trainer_started_at.clone();
     let release_state = state.clone();
+    let release_flash_timer = trainer_flash_timer.clone();
     ui.on_trainer_key_released(move |key| {
         if key.chars().count() != 1 {
             return;
@@ -1196,12 +1292,14 @@ fn main() -> Result<(), slint::PlatformError> {
             return;
         };
         let timestamp = release_epoch.borrow().elapsed().as_secs_f64();
-        let result = {
+        let (result, mistake_added) = {
             let mut trainer = release_trainer.borrow_mut();
             let Some(session) = trainer.as_mut() else {
                 return;
             };
-            session.release(character, timestamp)
+            let previous_mistakes = session.mistakes().len();
+            let result = session.release(character, timestamp);
+            (result, session.mistakes().len() > previous_mistakes)
         };
 
         let feedback = match result {
@@ -1221,6 +1319,9 @@ fn main() -> Result<(), slint::PlatformError> {
         };
 
         if let Some(ui) = weak.upgrade() {
+            if mistake_added && ui.get_trainer_feedback_mode() == TRAINER_FEEDBACK_FLASH {
+                trigger_trainer_flash(&ui, &release_flash_timer);
+            }
             let song_name = usize::try_from(ui.get_selected_song())
                 .ok()
                 .and_then(|index| release_state.borrow().songs.get(index).map(|song| song.name.clone()))
@@ -1422,5 +1523,19 @@ mod tests {
         assert!(!song_draft_is_dirty(&song, "Original", "[qwe] rty"));
         assert!(song_draft_is_dirty(&song, "Renamed", "[qwe] rty"));
         assert!(song_draft_is_dirty(&song, "Original", "[qwe] asd"));
+    }
+
+    #[test]
+    fn trainer_feedback_hex_color_parser_accepts_six_digit_colors() {
+        assert_eq!(parse_hex_rgb("#D9B45F"), Some((217, 180, 95)));
+        assert_eq!(parse_hex_rgb("00aBcD"), Some((0, 171, 205)));
+        assert_eq!(parse_hex_rgb("  #102030  "), Some((16, 32, 48)));
+    }
+
+    #[test]
+    fn trainer_feedback_hex_color_parser_rejects_malformed_values() {
+        for value in ["", "#FFF", "#12345678", "GG0000", "#12 456", "１２３４５６"] {
+            assert_eq!(parse_hex_rgb(value), None, "accepted invalid color {value:?}");
+        }
     }
 }

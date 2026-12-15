@@ -43,6 +43,9 @@ Official references:
   when training starts from a selected fragment.
 - Shows a completed-session summary with note progress, accuracy, rhythm and
   hold scores; the full mistake history remains scrollable.
+- Offers inline-text, brief translucent-flash, and silent immediate feedback
+  modes. The flash uses a user-entered six-digit HEX color. Detailed mistakes
+  stay hidden until the session ends and are then shown in the final report.
 - Clears incomplete chord and held-key state when the practice area loses focus.
 - Provides a CPAL built-in synth audio preview through the default output device,
   using the Rust block synthesizer with preallocated callback buffers and a
