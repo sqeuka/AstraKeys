@@ -1659,8 +1659,12 @@ fn main() -> Result<(), slint::PlatformError> {
                 return;
             }
         };
+        let input_notes = imported.input_note_count;
         let imported_notes = imported.note_count;
+        let filtered_notes = imported.filtered_note_count;
         let skipped_pitches = imported.skipped_pitch_count;
+        let trimmed_notes = imported.trimmed_note_count;
+        let chords = imported.chord_count;
         let suggested_name = std::path::Path::new(&source)
             .file_stem()
             .and_then(|stem| stem.to_str())
@@ -1674,14 +1678,12 @@ fn main() -> Result<(), slint::PlatformError> {
         match selected {
             Ok(index) => {
                 let state = import_state.borrow();
-                let filtered_notes = imported.filtered_note_count;
-                let chords = imported.chord_count;
                 refresh_playlist_ui(
                     &ui,
                     &state,
                     Some(index),
                     &format!(
-                        "MIDI imported: {imported_notes} notes added, {filtered_notes} filtered, {skipped_pitches} pitches skipped, {chords} chords. Drums: {}; sustain CC64: {}; timing: {}.",
+                        "MIDI imported: {imported_notes}/{input_notes} notes, {filtered_notes} filtered, {skipped_pitches} out of range, {trimmed_notes} chord-limited, {chords} chords. Drums: {}; sustain CC64: {}; timing: {}.",
                         if import_options.include_drums { "included" } else { "ignored" },
                         if import_options.respect_sustain { "respected" } else { "ignored" },
                         if conversion_options.timing_mode == MidiTimingMode::Grid { "BPM grid" } else if conversion_options.timing_mode == MidiTimingMode::Exact { "exact ms" } else { "0.1 ms" },
