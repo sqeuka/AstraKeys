@@ -2,8 +2,8 @@
 
 use crate::keyboard_output::{KeyEmitter, KeyboardOutput, KeyboardOutputError};
 use crate::notation::{
-    is_valid_key, parse_playback_chord, parse_timed_note_text, sanitize_note_text, TimedAction,
-    TimedEvent, TIMED_MARKER, TRANSPOSE_END, TRANSPOSE_START,
+    is_valid_key, parse_playback_chord, parse_timed_note_text_preserving_source_order,
+    sanitize_note_text, TimedAction, TimedEvent, TIMED_MARKER, TRANSPOSE_END, TRANSPOSE_START,
 };
 use std::collections::VecDeque;
 use std::hint::spin_loop;
@@ -204,7 +204,7 @@ pub fn build_song_pedal_schedule(song: &str) -> Result<Vec<ScheduledPlaybackEven
     // The resulting event deadlines are deliberately discarded.
     let (interval_seconds, tap_seconds) = no_pedal_timing(120, 1.0);
     let events = if normalized.starts_with(TIMED_MARKER) {
-        parse_timed_note_text(
+        parse_timed_note_text_preserving_source_order(
             &normalized,
             interval_seconds * 1000.0,
             tap_seconds * 1000.0,
@@ -890,7 +890,7 @@ mod tests {
     #[test]
     fn pedal_song_schedule_preserves_event_order_and_ignores_recorded_times() {
         let song = format!(
-            "{TIMED_MARKER}q {{100ms press}} q {{200ms release}} w {{9000ms press}} w {{9100ms release}}"
+            "{TIMED_MARKER}q {{5000ms press}} q {{100ms release}} w {{300ms press}} w {{200ms release}}"
         );
         let schedule = build_song_pedal_schedule(&song).unwrap();
         assert_eq!(

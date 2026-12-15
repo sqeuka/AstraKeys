@@ -589,6 +589,26 @@ pub fn parse_timed_note_text(
     default_gap_ms: f64,
     hold_ms: f64,
 ) -> Result<Option<Vec<TimedEvent>>, TimedParseError> {
+    parse_timed_note_text_with_sort(text, default_gap_ms, hold_ms, true)
+}
+
+/// Parse timed notes while preserving the original textual press/release order.
+/// The event timestamps are still parsed, but are not used to reorder events.
+/// This is used by pedal-driven playback, where the pedal controls note edges.
+pub fn parse_timed_note_text_preserving_source_order(
+    text: &str,
+    default_gap_ms: f64,
+    hold_ms: f64,
+) -> Result<Option<Vec<TimedEvent>>, TimedParseError> {
+    parse_timed_note_text_with_sort(text, default_gap_ms, hold_ms, false)
+}
+
+fn parse_timed_note_text_with_sort(
+    text: &str,
+    default_gap_ms: f64,
+    hold_ms: f64,
+    sort_by_time: bool,
+) -> Result<Option<Vec<TimedEvent>>, TimedParseError> {
     if text.is_empty() {
         return Ok(None);
     }
@@ -717,11 +737,13 @@ pub fn parse_timed_note_text(
         }
     }
 
-    events.sort_by(|left, right| {
-        left.time_seconds
-            .partial_cmp(&right.time_seconds)
-            .unwrap_or(std::cmp::Ordering::Equal)
-    });
+    if sort_by_time {
+        events.sort_by(|left, right| {
+            left.time_seconds
+                .partial_cmp(&right.time_seconds)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
+    }
     Ok(Some(events))
 }
 
@@ -827,6 +849,30 @@ mod tests {
         assert_eq!(events[0].time_seconds, 0.0);
         assert_eq!(events[1].time_seconds, 0.12);
         assert_eq!(events[0].key, "q");
+    }
+
+    #[test]
+    fn timed_source_order_parser_keeps_text_order_when_timestamps_are_out_of_order() {
+        let events = parse_timed_note_text_preserving_source_order(
+            "q {500ms press} q {100ms release} w {300ms press} w {200ms release}",
+            150.0,
+            120.0,
+        )
+        .unwrap()
+        .unwrap();
+
+        assert_eq!(
+            events
+                .iter()
+                .map(|event| (event.key.as_str(), event.action))
+                .collect::<Vec<_>>(),
+            vec![
+                ("q", TimedAction::Press),
+                ("q", TimedAction::Release),
+                ("w", TimedAction::Press),
+                ("w", TimedAction::Release),
+            ]
+        );
     }
 
     #[test]
