@@ -1188,4 +1188,221 @@ mod tests {
         assert!(should_show_bpm_controls(false));
         assert!(!should_show_bpm_controls(true));
     }
+    #[test]
+    fn plain_song_builder_keeps_absolute_transpose_targets_in_timeline_order() {
+        let schedule = build_song_playback_schedule(
+            "q Transpose by: +2 w Transpose by: -1 e",
+            120,
+            1.0,
+        )
+        .unwrap();
+
+        assert_eq!(schedule.len(), 8);
+        assert_eq!(schedule[0].key, "q");
+        assert_eq!(schedule[2].transpose_target, Some(2));
+        assert_eq!(schedule[3].key, "w");
+        assert_eq!(schedule[5].transpose_target, Some(-1));
+        assert_eq!(schedule[6].key, "e");
+        assert_eq!(schedule[2].deadline_seconds, 0.5);
+        assert_eq!(schedule[5].deadline_seconds, 1.0);
+    }
+
+    #[test]
+    fn pedal_builder_keeps_transpose_events_in_source_order() {
+        let schedule = build_song_pedal_schedule(
+            "Transpose by: +1 q Transpose by: 0",
+        )
+        .unwrap();
+
+        assert_eq!(schedule.len(), 4);
+        assert_eq!(schedule[0].transpose_target, Some(1));
+        assert_eq!(schedule[1].key, "q");
+        assert_eq!(schedule[2].action, TimedAction::Release);
+        assert_eq!(schedule[3].transpose_target, Some(0));
+        assert!(schedule.iter().all(|event| event.deadline_seconds == 0.0));
+    }
+
+    #[test]
+    fn transpose_targets_are_bounded_and_timed_audio_preview_is_explicitly_rejected() {
+        assert_eq!(
+            build_song_playback_schedule("Transpose by: +128 q", 120, 1.0),
+            Err(PlaybackScheduleError::UnsupportedTranspose)
+        );
+        assert_eq!(
+            build_song_audio_schedule("Transpose by: +2 q", 120, 1.0),
+            Err(PlaybackScheduleError::UnsupportedTranspose)
+        );
+
+        let timed = format!(
+            "{TIMED_MARKER}q {{0ms press}} q {{120ms release}} {TRANSPOSE_START}2{TRANSPOSE_END}"
+        );
+        assert_eq!(
+            build_song_playback_schedule(&timed, 120, 1.0),
+            Err(PlaybackScheduleError::UnsupportedTranspose)
+        );
+    }
+
+    #[test]
+    fn timed_runner_applies_absolute_transpose_and_restores_zero_at_end() {
+        use crate::keyboard_output::{KeyDirection, KeyboardOutput, OutputKey};
+
+        let schedule = vec![
+            ScheduledPlaybackEvent {
+                deadline_seconds: 0.0,
+                key: String::new(),
+                action: TimedAction::Press,
+                ctrl: false,
+                transpose_target: Some(2),
+            },
+            ScheduledPlaybackEvent {
+                deadline_seconds: 0.0,
+                key: "q".to_owned(),
+                action: TimedAction::Press,
+                ctrl: false,
+                transpose_target: None,
+            },
+            ScheduledPlaybackEvent {
+                deadline_seconds: 0.0,
+                key: "q".to_owned(),
+                action: TimedAction::Release,
+                ctrl: false,
+                transpose_target: None,
+            },
+            ScheduledPlaybackEvent {
+                deadline_seconds: 0.0,
+                key: String::new(),
+                action: TimedAction::Press,
+                ctrl: false,
+                transpose_target: Some(-1),
+            },
+        ];
+        let mut output = KeyboardOutput::new(RecordingEmitter::default());
+
+        assert_eq!(
+            run_timed_schedule(&schedule, &mut output, || false).unwrap(),
+            PlaybackRunResult::Completed
+        );
+        assert_eq!(
+            output.emitter().events,
+            vec![
+                (OutputKey::ArrowUp, KeyDirection::Press),
+                (OutputKey::ArrowUp, KeyDirection::Release),
+                (OutputKey::ArrowUp, KeyDirection::Press),
+                (OutputKey::ArrowUp, KeyDirection::Release),
+                (OutputKey::Character('q'), KeyDirection::Press),
+                (OutputKey::Character('q'), KeyDirection::Release),
+                (OutputKey::ArrowDown, KeyDirection::Press),
+                (OutputKey::ArrowDown, KeyDirection::Release),
+                (OutputKey::ArrowDown, KeyDirection::Press),
+                (OutputKey::ArrowDown, KeyDirection::Release),
+                (OutputKey::ArrowDown, KeyDirection::Press),
+                (OutputKey::ArrowDown, KeyDirection::Release),
+                (OutputKey::ArrowUp, KeyDirection::Press),
+                (OutputKey::ArrowUp, KeyDirection::Release),
+            ]
+        );
+        assert_eq!(output.held_key_count(), 0);
+        assert_eq!(output.held_special_key_count(), 0);
+    }
+
+    #[test]
+    fn pedal_runner_executes_transpose_without_an_extra_pedal_edge() {
+        use crate::keyboard_output::{KeyDirection, KeyboardOutput, OutputKey};
+
+        let schedule = vec![
+            ScheduledPlaybackEvent {
+                deadline_seconds: 0.0,
+                key: String::new(),
+                action: TimedAction::Press,
+                ctrl: false,
+                transpose_target: Some(1),
+            },
+            ScheduledPlaybackEvent {
+                deadline_seconds: 0.0,
+                key: "q".to_owned(),
+                action: TimedAction::Press,
+                ctrl: false,
+                transpose_target: None,
+            },
+            ScheduledPlaybackEvent {
+                deadline_seconds: 0.0,
+                key: "q".to_owned(),
+                action: TimedAction::Release,
+                ctrl: false,
+                transpose_target: None,
+            },
+            ScheduledPlaybackEvent {
+                deadline_seconds: 0.0,
+                key: String::new(),
+                action: TimedAction::Press,
+                ctrl: false,
+                transpose_target: Some(0),
+            },
+        ];
+        let pedal = PedalInputBuffer::default();
+        pedal.set_down(true);
+        pedal.set_down(false);
+        let mut output = KeyboardOutput::new(RecordingEmitter::default());
+
+        assert_eq!(
+            run_pedal_schedule(&schedule, &mut output, &pedal, || false).unwrap(),
+            PlaybackRunResult::Completed
+        );
+        assert_eq!(
+            output.emitter().events,
+            vec![
+                (OutputKey::ArrowUp, KeyDirection::Press),
+                (OutputKey::ArrowUp, KeyDirection::Release),
+                (OutputKey::Character('q'), KeyDirection::Press),
+                (OutputKey::Character('q'), KeyDirection::Release),
+                (OutputKey::ArrowDown, KeyDirection::Press),
+                (OutputKey::ArrowDown, KeyDirection::Release),
+            ]
+        );
+    }
+
+    #[test]
+    fn cancellation_after_transpose_restores_the_original_game_state() {
+        use crate::keyboard_output::{KeyDirection, KeyboardOutput, OutputKey};
+
+        let schedule = vec![
+            ScheduledPlaybackEvent {
+                deadline_seconds: 0.0,
+                key: String::new(),
+                action: TimedAction::Press,
+                ctrl: false,
+                transpose_target: Some(1),
+            },
+            ScheduledPlaybackEvent {
+                deadline_seconds: 30.0,
+                key: "q".to_owned(),
+                action: TimedAction::Press,
+                ctrl: false,
+                transpose_target: None,
+            },
+        ];
+        let mut output = KeyboardOutput::new(RecordingEmitter::default());
+        let checks = std::cell::Cell::new(0);
+
+        assert_eq!(
+            run_timed_schedule(&schedule, &mut output, || {
+                let current = checks.get();
+                checks.set(current + 1);
+                current >= 1
+            })
+            .unwrap(),
+            PlaybackRunResult::Cancelled
+        );
+        assert_eq!(
+            output.emitter().events,
+            vec![
+                (OutputKey::ArrowUp, KeyDirection::Press),
+                (OutputKey::ArrowUp, KeyDirection::Release),
+                (OutputKey::ArrowDown, KeyDirection::Press),
+                (OutputKey::ArrowDown, KeyDirection::Release),
+            ]
+        );
+    }
+
+
 }
