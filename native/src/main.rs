@@ -1837,7 +1837,7 @@ fn main() -> Result<(), slint::PlatformError> {
                         "The selected song contains no playable notes."
                     }
                     astrakeys_native_spike::playback::PlaybackScheduleError::UnsupportedTranspose => {
-                        "This native preview does not support transpose markers yet."
+                        "Timed notation transpose markers and targets outside the supported -127..127 range are not supported by keyboard playback."
                     }
                     other => {
                         ui.set_status(format!("Could not prepare playback: {other:?}").into());
