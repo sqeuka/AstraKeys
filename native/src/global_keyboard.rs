@@ -245,6 +245,7 @@ pub fn start_global_keyboard_listener(
     thread::Builder::new()
         .name("astrakeys-global-keyboard".to_owned())
         .spawn(move || {
+            let error_sender = sender.clone();
             let mut normalizer = GlobalKeyboardNormalizer::default();
             let result = listen(move |event| {
                 let timestamp = session_epoch
@@ -257,7 +258,7 @@ pub fn start_global_keyboard_listener(
                 }
             });
             if let Err(error) = result {
-                let _ = sender.send(GlobalKeyboardMessage::Unavailable(format!("{error:?}")));
+                let _ = error_sender.send(GlobalKeyboardMessage::Unavailable(format!("{error:?}")));
             }
         })?;
     Ok(())
