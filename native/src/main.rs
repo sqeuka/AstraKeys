@@ -881,6 +881,18 @@ fn main() -> Result<(), slint::PlatformError> {
     let playback_cancel = Arc::new(AtomicBool::new(false));
     let audio_cancel = Arc::new(AtomicBool::new(false));
     let playback_bpm = Rc::new(Cell::new(120));
+    // Apply the non-activating creation hint only to the floating Trainer
+    // window. The main AstraKeys window keeps its normal focus behavior.
+    slint::BackendSelector::new()
+        .with_winit_window_attributes_hook(|attributes| {
+            if attributes.title == "AstraKeys Trainer" {
+                attributes.with_active(false)
+            } else {
+                attributes
+            }
+        })
+        .select()?;
+
     let ui = MainWindow::new()?;
     let trainer_overlay = Rc::new(TrainerOverlay::new()?);
     trainer_overlay.window().hide();
@@ -899,18 +911,6 @@ fn main() -> Result<(), slint::PlatformError> {
         flash_green,
         flash_blue,
     ));
-
-    // Apply the non-activating creation hint only to the floating Trainer
-    // window. The main AstraKeys window keeps its normal focus behavior.
-    slint::BackendSelector::new()
-        .with_winit_window_attributes_hook(|attributes| {
-            if attributes.title == "AstraKeys Trainer" {
-                attributes.with_active(false)
-            } else {
-                attributes
-            }
-        })
-        .select()?;
 
     {
         let state = state.borrow();
