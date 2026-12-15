@@ -35,8 +35,9 @@ Official references:
 - Provides a dedicated Trainer workspace with current/upcoming notes, progress,
   key accuracy and relative rhythm feedback.
 - Trainer supports one-based inclusive note ranges (or all notes) for focused
-  practice; restart preserves the selected range and mistake entries retain
-  their original full-song note positions.
+  practice; restart preserves the last valid range, invalid draft input reverts
+  safely, and mistake entries retain their original full-song note positions.
+  Timed-note hold targets are preserved when a fragment is selected.
 - Scores key presses from the focused in-window practice area, including
   Ctrl/Shift/Alt requirements and shifted symbols.
 - Provides opt-in global keyboard capture (off by default) for playing in another

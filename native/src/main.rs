@@ -687,6 +687,7 @@ fn main() -> Result<(), slint::PlatformError> {
         writes_enabled,
     }));
     let trainer_state = Rc::new(RefCell::new(None::<TrainerSession>));
+    let trainer_applied_range = Rc::new(RefCell::new(("1".to_owned(), String::new())));
     let trainer_started_at = Arc::new(Mutex::new(Instant::now()));
     let trainer_flash_timer = Rc::new(slint::Timer::default());
     let (global_keyboard_sender, global_keyboard_receiver) =
@@ -865,6 +866,7 @@ fn main() -> Result<(), slint::PlatformError> {
     let weak = ui.as_weak();
     let range_state = state.clone();
     let range_trainer = trainer_state.clone();
+    let range_applied = trainer_applied_range.clone();
     let range_epoch = trainer_started_at.clone();
     ui.on_trainer_range_changed(move |start_text, end_text| {
         if let Some(ui) = weak.upgrade() {
@@ -874,6 +876,9 @@ fn main() -> Result<(), slint::PlatformError> {
             let (start, count) = match parse_trainer_range(start_text.as_str(), end_text.as_str()) {
                 Ok(range) => range,
                 Err(error) => {
+                    let (applied_start, applied_end) = range_applied.borrow().clone();
+                    ui.set_trainer_range_start(applied_start.into());
+                    ui.set_trainer_range_end(applied_end.into());
                     ui.set_status(error.into());
                     return;
                 }
@@ -882,10 +887,17 @@ fn main() -> Result<(), slint::PlatformError> {
                 .ok()
                 .and_then(|index| range_state.borrow().songs.get(index).cloned())
             else {
+                let (applied_start, applied_end) = range_applied.borrow().clone();
+                ui.set_trainer_range_start(applied_start.into());
+                ui.set_trainer_range_end(applied_end.into());
                 ui.set_status("Select a song in the Editor before applying a practice range.".into());
                 return;
             };
 
+            *range_applied.borrow_mut() = (
+                start_text.to_string(),
+                end_text.to_string(),
+            );
             let notes = extract_practice_notes(&song.content, start, count);
             let note_count = notes.len();
             *range_trainer.borrow_mut() = Some(TrainerSession::new(notes, 160.0));
@@ -907,6 +919,7 @@ fn main() -> Result<(), slint::PlatformError> {
     let weak = ui.as_weak();
     let section_state = state.clone();
     let section_trainer = trainer_state.clone();
+    let section_applied_range = trainer_applied_range.clone();
     let section_epoch = trainer_started_at.clone();
     let section_global_enabled = global_keyboard_enabled.clone();
     let section_playback_cancel = playback_cancel.clone();
@@ -942,16 +955,17 @@ fn main() -> Result<(), slint::PlatformError> {
                 });
                 match song {
                     Some(song) => {
-                        let (range_start, range_count) = match parse_trainer_range(
-                            ui.get_trainer_range_start().as_str(),
-                            ui.get_trainer_range_end().as_str(),
-                        ) {
-                            Ok(range) => range,
-                            Err(error) => {
-                                ui.set_status(error.into());
-                                return;
-                            }
-                        };
+                        let (applied_start, applied_end) = section_applied_range.borrow().clone();
+                        ui.set_trainer_range_start(applied_start.clone().into());
+                        ui.set_trainer_range_end(applied_end.clone().into());
+                        let (range_start, range_count) =
+                            match parse_trainer_range(&applied_start, &applied_end) {
+                                Ok(range) => range,
+                                Err(error) => {
+                                    ui.set_status(error.into());
+                                    return;
+                                }
+                            };
                         let notes = extract_practice_notes(&song.content, range_start, range_count);
                         let note_count = notes.len();
                         ui.set_trainer_range_summary(
@@ -1516,6 +1530,7 @@ fn main() -> Result<(), slint::PlatformError> {
     let weak = ui.as_weak();
     let restart_state = state.clone();
     let restart_trainer = trainer_state.clone();
+    let restart_applied_range = trainer_applied_range.clone();
     let restart_epoch = trainer_started_at.clone();
     ui.on_trainer_restart_requested(move || {
         if let Some(ui) = weak.upgrade() {
@@ -1523,16 +1538,17 @@ fn main() -> Result<(), slint::PlatformError> {
             let song = selected.and_then(|index| restart_state.borrow().songs.get(index).cloned());
             match song {
                 Some(song) => {
-                    let (range_start, range_count) = match parse_trainer_range(
-                        ui.get_trainer_range_start().as_str(),
-                        ui.get_trainer_range_end().as_str(),
-                    ) {
-                        Ok(range) => range,
-                        Err(error) => {
-                            ui.set_status(error.into());
-                            return;
-                        }
-                    };
+                    let (applied_start, applied_end) = restart_applied_range.borrow().clone();
+                    ui.set_trainer_range_start(applied_start.clone().into());
+                    ui.set_trainer_range_end(applied_end.clone().into());
+                    let (range_start, range_count) =
+                        match parse_trainer_range(&applied_start, &applied_end) {
+                            Ok(range) => range,
+                            Err(error) => {
+                                ui.set_status(error.into());
+                                return;
+                            }
+                        };
                     let notes = extract_practice_notes(&song.content, range_start, range_count);
                     *restart_trainer.borrow_mut() = Some(TrainerSession::new(notes, 160.0));
                     ui.set_trainer_range_summary(

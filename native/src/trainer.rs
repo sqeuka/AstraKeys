@@ -1462,6 +1462,41 @@ mod tests {
     }
 
     #[test]
+    fn sliced_practice_range_retains_full_song_note_positions_for_mistakes() {
+        let notes = extract_practice_notes("q w e r", 1, Some(2));
+        assert_eq!(
+            notes.iter().map(|note| note.source_index).collect::<Vec<_>>(),
+            vec![1, 2]
+        );
+
+        let mut session = TrainerSession::new(notes, 160.0);
+        assert_eq!(
+            session.press('x', 1.0, TrainerInputModifiers::InferFromKey),
+            PracticeResult::Wrong
+        );
+        assert_eq!(session.mistakes()[0].note_number, 2);
+    }
+
+    #[test]
+    fn sliced_timed_practice_range_keeps_hold_duration_and_original_position() {
+        let song = format!(
+            "{TIMED_MARKER}q {{0ms press}} q {{100ms release}} w {{150ms press}} w {{300ms release}} e {{400ms press}} e {{500ms release}}"
+        );
+        let notes = extract_practice_notes(&song, 1, Some(1));
+        assert_eq!(notes.len(), 1);
+        assert_eq!(notes[0].source_index, 1);
+        assert!((notes[0].duration_seconds.unwrap() - 0.15).abs() < 0.0001);
+
+        let mut session = TrainerSession::new(notes, 160.0);
+        assert_eq!(
+            session.press('w', 1.0, TrainerInputModifiers::InferFromKey),
+            PracticeResult::Completed
+        );
+        assert_eq!(session.release('w', 1.10), HoldDurationResult::TooShort);
+        assert_eq!(session.mistakes().last().unwrap().note_number, 2);
+    }
+
+    #[test]
     fn completed_session_summary_keeps_full_error_history_after_later_correct_notes() {
         let mut session = TrainerSession::new(extract_practice_notes("q w e", 0, None), 160.0);
         session.press('x', 1.0, TrainerInputModifiers::InferFromKey);
