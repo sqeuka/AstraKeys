@@ -1223,7 +1223,7 @@ mod tests {
                     ..MidiConversionOptions::default()
                 },
             ).unwrap();
-            assert!(imported.notation.contains('\\n'));
+            assert!(imported.notation.contains('\n'));
             assert!(imported.notation.starts_with(TIMED_MARKER));
         }
     }
