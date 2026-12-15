@@ -91,7 +91,10 @@ Official references:
   releases all active output keys.
 - Imports Standard MIDI/KAR files into timed notation on a 0.1 ms grid, preserving
   tempo-map timing, simultaneous notes and the extended Ctrl keyboard range.
-  Percussion is ignored by default; sustain-pedal CC64 is not interpreted.
+  The Converter can optionally include percussion (MIDI channel 10) and respect
+  sustain pedal CC64. Both options are off by default to preserve legacy import
+  behavior. CC64 is tracked independently per channel; CC120/121/123 follow the
+  existing desktop converter's note-release semantics.
 - Exports saved songs as Standard MIDI files, preserving chord simultaneity and
   explicit timed-note durations; exports live in a separate preview folder and
   never alter the production playlist.
@@ -104,9 +107,9 @@ be required), and Linux/X11. Linux Wayland global capture is not supported by
 this listener. The floating Trainer quick view is currently Windows-only;
 macOS and Linux use the in-window Trainer. Global hotkeys, MIDI device I/O,
 sample-based piano instruments,
-audio/video transcription, sustain-pedal import options, transpose markers
-inside timed notation, transpose-aware built-in synth playback, and release/update
-workflows are still missing.
+audio/video transcription, transpose markers inside timed notation,
+transpose-aware built-in synth playback, and release/update workflows are still
+missing.
 Standard MIDI import (.mid/.midi/.kar) and export are implemented.
 The Player supports experimental pedal and no-pedal keyboard playback plus a
 built-in synth audio preview. The synth is not a sampled piano instrument and
