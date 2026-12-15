@@ -13,6 +13,9 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 pub const NO_PEDAL_TAP_SECONDS: f64 = 0.035;
+/// Keep malformed or extreme inline transpose markers from producing an
+/// unbounded stream of navigation key presses.
+pub const MAX_TRANSPOSE_STEPS: i32 = 127;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct ScheduledPlaybackEvent {
@@ -20,6 +23,7 @@ pub struct ScheduledPlaybackEvent {
     pub key: String,
     pub action: TimedAction,
     pub ctrl: bool,
+    pub transpose_target: Option<i32>,
 }
 
 #[derive(Default)]
@@ -135,7 +139,11 @@ pub fn build_timed_playback_schedule(
         if !event.time_seconds.is_finite() || event.time_seconds < 0.0 {
             return Err(PlaybackScheduleError::InvalidEventTime);
         }
-        if event.key.trim().is_empty() {
+        if let Some(target) = event.transpose_target {
+            if target.abs() > MAX_TRANSPOSE_STEPS {
+                return Err(PlaybackScheduleError::UnsupportedTranspose);
+            }
+        } else if event.key.trim().is_empty() {
             return Err(PlaybackScheduleError::EmptyEventKey);
         }
         if limit_seconds > 0.0
@@ -165,6 +173,7 @@ pub fn build_timed_playback_schedule(
             key: event.key.clone(),
             action: event.action,
             ctrl: event.ctrl,
+            transpose_target: event.transpose_target,
         })
         .collect())
 }
@@ -173,8 +182,8 @@ pub fn build_timed_playback_schedule(
 /// Build a no-pedal schedule from ordinary or timed AstraKeys notation.
 ///
 /// Ordinary notes use the existing BPM interval and a short 35 ms key pulse.
-/// Timed notation preserves its explicit press/release timestamps. Transpose
-/// markers are rejected for now rather than silently playing the wrong keys.
+/// Inline transpose targets become navigation-key control events on the same
+/// timeline. Timed notation preserves its explicit press/release timestamps.
 pub fn build_song_playback_schedule(
     song: &str,
     bpm: i32,
@@ -184,7 +193,9 @@ pub fn build_song_playback_schedule(
     if normalized.is_empty() {
         return Err(PlaybackScheduleError::EmptySong);
     }
-    if normalized.contains(TRANSPOSE_START) || normalized.contains(TRANSPOSE_END) {
+    if normalized.starts_with(TIMED_MARKER)
+        && (normalized.contains(TRANSPOSE_START) || normalized.contains(TRANSPOSE_END))
+    {
         return Err(PlaybackScheduleError::UnsupportedTranspose);
     }
 
@@ -219,7 +230,9 @@ pub fn build_song_pedal_schedule(song: &str) -> Result<Vec<ScheduledPlaybackEven
     if normalized.is_empty() {
         return Err(PlaybackScheduleError::EmptySong);
     }
-    if normalized.contains(TRANSPOSE_START) || normalized.contains(TRANSPOSE_END) {
+    if normalized.starts_with(TIMED_MARKER)
+        && (normalized.contains(TRANSPOSE_START) || normalized.contains(TRANSPOSE_END))
+    {
         return Err(PlaybackScheduleError::UnsupportedTranspose);
     }
 
@@ -245,6 +258,7 @@ pub fn build_song_pedal_schedule(song: &str) -> Result<Vec<ScheduledPlaybackEven
             key: event.key,
             action: event.action,
             ctrl: event.ctrl,
+            transpose_target: event.transpose_target,
         })
         .collect();
     if schedule.is_empty() {
@@ -318,8 +332,30 @@ fn build_plain_note_events(
             index += 1;
             continue;
         }
-        if current == TRANSPOSE_START || current == TRANSPOSE_END {
-            // The public builder rejects transpose markers before reaching here.
+        if current == TRANSPOSE_START {
+            if let Some(end_offset) = chars[index + 1..]
+                .iter()
+                .position(|value| *value == TRANSPOSE_END)
+            {
+                let end_index = index + 1 + end_offset;
+                let target_text: String = chars[index + 1..end_index].iter().collect();
+                if let Ok(target) = target_text.trim().parse::<i32>() {
+                    events.push(TimedEvent {
+                        time_seconds,
+                        key: String::new(),
+                        action: TimedAction::Press,
+                        ctrl: false,
+                        transpose_target: None,
+                        transpose_target: Some(target),
+                    });
+                }
+                index = end_index + 1;
+            } else {
+                index += 1;
+            }
+            continue;
+        }
+        if current == TRANSPOSE_END {
             index += 1;
             continue;
         }
@@ -349,12 +385,14 @@ fn build_plain_note_events(
                 key: no_ctrl.clone(),
                 action: TimedAction::Press,
                 ctrl: false,
+                transpose_target: None,
             });
             events.push(TimedEvent {
                 time_seconds: time_seconds + tap_seconds,
                 key: no_ctrl,
                 action: TimedAction::Release,
                 ctrl: false,
+                transpose_target: None,
             });
             has_note = true;
         }
@@ -364,12 +402,14 @@ fn build_plain_note_events(
                 key: with_ctrl.clone(),
                 action: TimedAction::Press,
                 ctrl: true,
+                transpose_target: None,
             });
             events.push(TimedEvent {
                 time_seconds: time_seconds + tap_seconds,
                 key: with_ctrl,
                 action: TimedAction::Release,
                 ctrl: true,
+                transpose_target: None,
             });
             has_note = true;
         }
@@ -601,6 +641,7 @@ mod tests {
             key: key.to_owned(),
             action,
             ctrl: false,
+            transpose_target: None,
         }
     }
 
@@ -715,12 +756,14 @@ mod tests {
                 key: "q".to_owned(),
                 action: TimedAction::Press,
                 ctrl: false,
+                transpose_target: None,
             },
             ScheduledPlaybackEvent {
                 deadline_seconds: 0.0,
                 key: "q".to_owned(),
                 action: TimedAction::Release,
                 ctrl: false,
+                transpose_target: None,
             },
         ];
         let mut output = KeyboardOutput::new(RecordingEmitter::default());
@@ -747,6 +790,7 @@ mod tests {
             key: "Q!".to_owned(),
             action: TimedAction::Press,
             ctrl: true,
+            transpose_target: None,
         }];
         let mut output = KeyboardOutput::new(RecordingEmitter::default());
         output.press_chord("q", false).unwrap();
