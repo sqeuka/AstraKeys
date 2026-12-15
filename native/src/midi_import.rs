@@ -900,7 +900,12 @@ mod tests {
         let parsed = parse_timed_note_text(&imported.notation, 125.0, 120.0)
             .unwrap()
             .unwrap();
-        assert!(parsed.iter().filter(|event| event.action == TimedAction::Press).all(|event| event.ctrl));
+        let presses: Vec<_> = parsed.iter()
+            .filter(|event| event.action == TimedAction::Press)
+            .collect();
+        assert!(presses.iter().any(|event| event.key == "1" && event.ctrl));
+        // MIDI 97 is the final ordinary-layout key (Shift+M), not a Ctrl note.
+        assert!(presses.iter().any(|event| event.key == "M" && !event.ctrl));
     }
 
     #[test]
@@ -1056,5 +1061,153 @@ mod tests {
         assert!((included[0].end_seconds - 0.25).abs() < 0.000001);
     }
 
+    #[test]
+    fn midi_97_uses_the_standard_shifted_key_before_the_high_ctrl_extension() {
+        assert_eq!(notation_key_for_pitch(97, MidiRangeMode::Ctrl), Some(('M', false)));
+        assert_eq!(notation_key_for_pitch(98, MidiRangeMode::Ctrl), Some(('y', true)));
+        assert_eq!(notation_key_for_pitch(97, MidiRangeMode::Drop), Some(('M', false)));
+    }
 
+    #[test]
+    fn conversion_filters_velocity_and_minimum_duration_without_losing_other_notes() {
+        let bytes = make_midi(
+            &[
+                MidiWriteNote { pitch: 60, velocity: 40, start_beats: 0.0, duration_beats: 0.1 },
+                MidiWriteNote { pitch: 64, velocity: 100, start_beats: 0.5, duration_beats: 0.5 },
+            ],
+            120.0,
+        );
+        let imported = import_midi_bytes_with_conversion_options(
+            &bytes,
+            MidiImportOptions::default(),
+            MidiConversionOptions {
+                min_velocity: 80,
+                min_duration_ms: 100.0,
+                ..MidiConversionOptions::default()
+            },
+        ).unwrap();
+
+        assert_eq!(imported.note_count, 1);
+        assert_eq!(imported.filtered_note_count, 1);
+        assert_eq!(imported.skipped_pitch_count, 0);
+    }
+
+    #[test]
+    fn range_modes_fold_or_drop_notes_outside_the_standard_keyboard() {
+        let bytes = make_midi(
+            &[
+                MidiWriteNote { pitch: 24, velocity: 100, start_beats: 0.0, duration_beats: 0.5 },
+                MidiWriteNote { pitch: 60, velocity: 100, start_beats: 0.5, duration_beats: 0.5 },
+                MidiWriteNote { pitch: 120, velocity: 100, start_beats: 1.0, duration_beats: 0.5 },
+            ],
+            120.0,
+        );
+
+        let folded = import_midi_bytes_with_conversion_options(
+            &bytes,
+            MidiImportOptions::default(),
+            MidiConversionOptions { range_mode: MidiRangeMode::Fold, ..MidiConversionOptions::default() },
+        ).unwrap();
+        assert_eq!(folded.note_count, 3);
+        assert_eq!(folded.skipped_pitch_count, 0);
+
+        let dropped = import_midi_bytes_with_conversion_options(
+            &bytes,
+            MidiImportOptions::default(),
+            MidiConversionOptions { range_mode: MidiRangeMode::Drop, ..MidiConversionOptions::default() },
+        ).unwrap();
+        assert_eq!(dropped.note_count, 1);
+        assert_eq!(dropped.skipped_pitch_count, 2);
+    }
+
+    #[test]
+    fn bpm_grid_groups_chords_inserts_rests_and_wraps_output() {
+        let bytes = make_midi(
+            &[
+                MidiWriteNote { pitch: 60, velocity: 100, start_beats: 0.0, duration_beats: 0.5 },
+                MidiWriteNote { pitch: 64, velocity: 90, start_beats: 0.02, duration_beats: 0.5 },
+                MidiWriteNote { pitch: 67, velocity: 100, start_beats: 2.0, duration_beats: 0.5 },
+            ],
+            120.0,
+        );
+        let imported = import_midi_bytes_with_conversion_options(
+            &bytes,
+            MidiImportOptions::default(),
+            MidiConversionOptions {
+                timing_mode: MidiTimingMode::Grid,
+                bpm: 120.0,
+                subdivisions: 4,
+                chord_window_ms: 30.0,
+                rests: true,
+                wrap: 2,
+                ..MidiConversionOptions::default()
+            },
+        ).unwrap();
+
+        assert!(!imported.notation.contains("press}"));
+        assert!(imported.notation.contains("[tu]"));
+        assert!(imported.notation.contains("|"));
+        assert!(imported.notation.contains("\\n"));
+        assert_eq!(imported.chord_count, 1);
+    }
+
+    #[test]
+    fn maximum_chord_size_keeps_outer_notes_and_reports_trimmed_chord() {
+        let bytes = make_midi(
+            &[
+                MidiWriteNote { pitch: 60, velocity: 100, start_beats: 0.0, duration_beats: 0.5 },
+                MidiWriteNote { pitch: 64, velocity: 90, start_beats: 0.0, duration_beats: 0.5 },
+                MidiWriteNote { pitch: 67, velocity: 80, start_beats: 0.0, duration_beats: 0.5 },
+            ],
+            120.0,
+        );
+        let imported = import_midi_bytes_with_conversion_options(
+            &bytes,
+            MidiImportOptions::default(),
+            MidiConversionOptions {
+                timing_mode: MidiTimingMode::Grid,
+                chord_window_ms: 0.0,
+                max_chord: 2,
+                ..MidiConversionOptions::default()
+            },
+        ).unwrap();
+
+        assert_eq!(imported.note_count, 3);
+        assert_eq!(imported.chord_count, 1);
+        assert!(imported.notation.contains("[to]"));
+        assert!(!imported.notation.contains('u'));
+    }
+
+    #[test]
+    fn exact_timing_mode_writes_millisecond_annotations_and_default_stays_at_01ms() {
+        let bytes = make_midi(
+            &[MidiWriteNote { pitch: 60, velocity: 100, start_beats: 0.0, duration_beats: 0.5 }],
+            120.0,
+        );
+        let exact = import_midi_bytes_with_conversion_options(
+            &bytes,
+            MidiImportOptions::default(),
+            MidiConversionOptions { timing_mode: MidiTimingMode::Exact, ..MidiConversionOptions::default() },
+        ).unwrap();
+        assert!(exact.notation.contains("0ms press"));
+        assert!(exact.notation.contains("250ms release"));
+
+        let default = import_midi_bytes(&bytes).unwrap();
+        assert!(default.notation.contains("0g press"));
+        assert!(default.notation.contains("2500g release"));
+    }
+
+    #[test]
+    fn invalid_conversion_settings_are_rejected_before_rendering() {
+        let bytes = make_midi(
+            &[MidiWriteNote { pitch: 60, velocity: 100, start_beats: 0.0, duration_beats: 0.5 }],
+            120.0,
+        );
+        let result = import_midi_bytes_with_conversion_options(
+            &bytes,
+            MidiImportOptions::default(),
+            MidiConversionOptions { bpm: 0.0, ..MidiConversionOptions::default() },
+        );
+        assert!(matches!(result, Err(MidiImportError::InvalidOptions(_))));
+    }
 }
