@@ -24,6 +24,7 @@ pub enum MidiImportError {
     TooManyEvents,
     InvalidDuration,
     NoPlayableNotes,
+    InvalidOptions(String),
 }
 
 impl std::fmt::Display for MidiImportError {
@@ -45,6 +46,7 @@ impl std::fmt::Display for MidiImportError {
             Self::TooManyEvents => formatter.write_str("The MIDI file contains too many events (limit: 2,000,000)."),
             Self::InvalidDuration => formatter.write_str("The MIDI file contains a time outside the supported 24-hour range."),
             Self::NoPlayableNotes => formatter.write_str("No supported playable notes were found in this MIDI file."),
+            Self::InvalidOptions(error) => write!(formatter, "Invalid MIDI conversion options: {error}"),
         }
     }
 }
@@ -56,6 +58,8 @@ pub struct MidiImportResult {
     pub notation: String,
     pub note_count: usize,
     pub skipped_pitch_count: usize,
+    pub filtered_note_count: usize,
+    pub chord_count: usize,
 }
 
 /// Optional MIDI import behavior. Both options default to the legacy-compatible
@@ -71,6 +75,79 @@ struct Note {
     start_seconds: f64,
     end_seconds: f64,
     pitch: u8,
+    velocity: u8,
+}
+
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MidiRangeMode {
+    Ctrl,
+    Fold,
+    Drop,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MidiTimingMode {
+    PedalGrid,
+    Exact,
+    Grid,
+}
+
+/// Post-import conversion settings. The default retains absolute MIDI timing
+/// at 0.1 ms precision and the complete supported keyboard range.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MidiConversionOptions {
+    pub bpm: f64,
+    pub subdivisions: u8,
+    pub chord_window_ms: f64,
+    pub max_chord: u8,
+    pub range_mode: MidiRangeMode,
+    pub wrap: u16,
+    pub rests: bool,
+    pub timing_mode: MidiTimingMode,
+    pub min_velocity: u8,
+    pub min_duration_ms: f64,
+}
+
+impl Default for MidiConversionOptions {
+    fn default() -> Self {
+        Self {
+            bpm: 120.0,
+            subdivisions: 4,
+            chord_window_ms: 30.0,
+            max_chord: 0,
+            range_mode: MidiRangeMode::Ctrl,
+            wrap: 0,
+            rests: false,
+            timing_mode: MidiTimingMode::PedalGrid,
+            min_velocity: 0,
+            min_duration_ms: 0.0,
+        }
+    }
+}
+
+impl MidiConversionOptions {
+    fn validate(self) -> Result<(), MidiImportError> {
+        if !self.bpm.is_finite() || !(20.0..=400.0).contains(&self.bpm) {
+            return Err(MidiImportError::InvalidOptions("BPM must be between 20 and 400.".to_owned()));
+        }
+        if !(1..=16).contains(&self.subdivisions) {
+            return Err(MidiImportError::InvalidOptions("Subdivisions must be between 1 and 16.".to_owned()));
+        }
+        if !self.chord_window_ms.is_finite() || !(0.0..=500.0).contains(&self.chord_window_ms) {
+            return Err(MidiImportError::InvalidOptions("Chord window must be between 0 and 500 ms.".to_owned()));
+        }
+        if self.max_chord > 10 {
+            return Err(MidiImportError::InvalidOptions("Maximum chord size must be between 0 and 10.".to_owned()));
+        }
+        if self.wrap > 500 {
+            return Err(MidiImportError::InvalidOptions("Line wrapping must be between 0 and 500 tokens.".to_owned()));
+        }
+        if !self.min_duration_ms.is_finite() || !(0.0..=5000.0).contains(&self.min_duration_ms) {
+            return Err(MidiImportError::InvalidOptions("Minimum note duration must be between 0 and 5000 ms.".to_owned()));
+        }
+        Ok(())
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -137,11 +214,18 @@ fn parse_events(bytes: &[u8]) -> Result<(Vec<MidiFileEvent>, f64), MidiImportErr
     Ok((events, end_time))
 }
 
-fn push_note(notes: &mut Vec<Note>, start_seconds: f64, end_seconds: f64, pitch: u8) {
+fn push_note(
+    notes: &mut Vec<Note>,
+    start_seconds: f64,
+    end_seconds: f64,
+    pitch: u8,
+    velocity: u8,
+) {
     notes.push(Note {
         start_seconds,
         end_seconds: end_seconds.max(start_seconds),
         pitch,
+        velocity,
     });
 }
 
@@ -152,9 +236,9 @@ fn collect_notes(
     file_end_time: f64,
     options: MidiImportOptions,
 ) -> Vec<Note> {
-    let mut active = HashMap::<(u8, u8), VecDeque<f64>>::new();
+    let mut active = HashMap::<(u8, u8), VecDeque<(f64, u8)>>::new();
     let mut pedal_down = HashMap::<u8, bool>::new();
-    let mut sustained = HashMap::<u8, Vec<(f64, u8)>>::new();
+    let mut sustained = HashMap::<u8, Vec<(f64, u8, u8)>>::new();
     let mut notes = Vec::new();
 
     for event in events {
@@ -172,38 +256,34 @@ fn collect_notes(
         let id = (channel, event.data1);
         match event.event_type {
             1 if event.data2 > 0 => {
-                active.entry(id).or_default().push_back(event.time_seconds);
+                active.entry(id).or_default().push_back((event.time_seconds, event.data2));
             }
             2 => {
-                let start_seconds = active.get_mut(&id).and_then(VecDeque::pop_front);
-                if let Some(start_seconds) = start_seconds {
+                let started = active.get_mut(&id).and_then(VecDeque::pop_front);
+                if let Some((start_seconds, velocity)) = started {
                     if options.respect_sustain && pedal_down.get(&channel).copied().unwrap_or(false) {
-                        sustained.entry(channel).or_default().push((start_seconds, event.data1));
+                        sustained.entry(channel).or_default().push((start_seconds, event.data1, velocity));
                     } else {
-                        push_note(&mut notes, start_seconds, event.time_seconds, event.data1);
+                        push_note(&mut notes, start_seconds, event.time_seconds, event.data1, velocity);
                     }
                 }
-                if active.get(&id).is_some_and(VecDeque::is_empty) {
+                if active.get(&id).is_some_and(|queue| queue.is_empty()) {
                     active.remove(&id);
                 }
             }
             3 => match event.data1 {
-                // CC64: sustain pedal. A transition from down to up releases
-                // every note currently held by the pedal on this channel.
                 64 if options.respect_sustain => {
                     let was_down = pedal_down.get(&channel).copied().unwrap_or(false);
                     let is_down = event.data2 >= 64;
                     pedal_down.insert(channel, is_down);
                     if was_down && !is_down {
                         if let Some(pending) = sustained.remove(&channel) {
-                            for (start, pitch) in pending {
-                                push_note(&mut notes, start, event.time_seconds, pitch);
+                            for (start, pitch, velocity) in pending {
+                                push_note(&mut notes, start, event.time_seconds, pitch, velocity);
                             }
                         }
                     }
                 }
-                // CC120: All Sound Off closes both physically-held and
-                // sustain-held notes immediately, irrespective of pedal state.
                 120 => {
                     let keys: Vec<(u8, u8)> = active
                         .keys()
@@ -212,29 +292,25 @@ fn collect_notes(
                         .collect();
                     for key in keys {
                         if let Some(queue) = active.remove(&key) {
-                            for start in queue {
-                                push_note(&mut notes, start, event.time_seconds, key.1);
+                            for (start, velocity) in queue {
+                                push_note(&mut notes, start, event.time_seconds, key.1, velocity);
                             }
                         }
                     }
                     if let Some(pending) = sustained.remove(&channel) {
-                        for (start, pitch) in pending {
-                            push_note(&mut notes, start, event.time_seconds, pitch);
+                        for (start, pitch, velocity) in pending {
+                            push_note(&mut notes, start, event.time_seconds, pitch, velocity);
                         }
                     }
                 }
-                // CC121: Reset All Controllers. The legacy converter releases
-                // sustain-held notes on this event when sustain handling is on.
                 121 if options.respect_sustain => {
                     pedal_down.insert(channel, false);
                     if let Some(pending) = sustained.remove(&channel) {
-                        for (start, pitch) in pending {
-                            push_note(&mut notes, start, event.time_seconds, pitch);
+                        for (start, pitch, velocity) in pending {
+                            push_note(&mut notes, start, event.time_seconds, pitch, velocity);
                         }
                     }
                 }
-                // CC123: All Notes Off. Notes still gated by an active sustain
-                // pedal continue until pedal-up; otherwise they end now.
                 123 => {
                     let sustain_is_down =
                         options.respect_sustain && pedal_down.get(&channel).copied().unwrap_or(false);
@@ -245,11 +321,11 @@ fn collect_notes(
                         .collect();
                     for key in keys {
                         if let Some(queue) = active.remove(&key) {
-                            for start in queue {
+                            for (start, velocity) in queue {
                                 if sustain_is_down {
-                                    sustained.entry(channel).or_default().push((start, key.1));
+                                    sustained.entry(channel).or_default().push((start, key.1, velocity));
                                 } else {
-                                    push_note(&mut notes, start, event.time_seconds, key.1);
+                                    push_note(&mut notes, start, event.time_seconds, key.1, velocity);
                                 }
                             }
                         }
@@ -261,53 +337,73 @@ fn collect_notes(
         }
     }
 
-    // Any note edge or sustain-held note left open at end-of-file is clipped to
-    // the actual MIDI file end, matching the previous converter's behavior.
     for ((_, pitch), queue) in active {
-        for start in queue {
-            push_note(&mut notes, start, file_end_time, pitch);
+        for (start, velocity) in queue {
+            push_note(&mut notes, start, file_end_time, pitch, velocity);
         }
     }
     for pending in sustained.into_values() {
-        for (start, pitch) in pending {
-            push_note(&mut notes, start, file_end_time, pitch);
+        for (start, pitch, velocity) in pending {
+            push_note(&mut notes, start, file_end_time, pitch, velocity);
         }
     }
 
     notes
 }
 
-fn notation_key_for_pitch(pitch: u8) -> Option<(char, bool)> {
-    match pitch {
-        21..=35 => LOW_CTRL_KEYS
-            .chars()
-            .nth(usize::from(pitch - 21))
-            .map(|key| (key, true)),
-        36..=96 => ROBLOX_KEYS
-            .chars()
-            .find(|key| key_to_midi(*key) == Some(i32::from(pitch)))
-            .map(|key| (key, false)),
-        97..=108 => HIGH_CTRL_KEYS
-            .chars()
-            .nth(usize::from(pitch - 97))
-            .map(|key| (key, true)),
-        _ => None,
+fn standard_key_for_pitch(pitch: u8) -> Option<char> {
+    ROBLOX_KEYS
+        .chars()
+        .find(|key| key_to_midi(*key) == Some(i32::from(pitch)))
+}
+
+fn notation_key_for_pitch(pitch: u8, range_mode: MidiRangeMode) -> Option<(char, bool)> {
+    match range_mode {
+        MidiRangeMode::Ctrl => match pitch {
+            21..=35 => LOW_CTRL_KEYS
+                .chars()
+                .nth(usize::from(pitch - 21))
+                .map(|key| (key, true)),
+            36..=97 => standard_key_for_pitch(pitch).map(|key| (key, false)),
+            98..=108 => HIGH_CTRL_KEYS
+                .chars()
+                .nth(usize::from(pitch - 98))
+                .map(|key| (key, true)),
+            _ => None,
+        },
+        MidiRangeMode::Drop => {
+            if (36..=97).contains(&pitch) {
+                standard_key_for_pitch(pitch).map(|key| (key, false))
+            } else {
+                None
+            }
+        }
+        MidiRangeMode::Fold => {
+            let pitch = fold_pitch(pitch);
+            standard_key_for_pitch(pitch).map(|key| (key, false))
+        }
     }
 }
 
-fn seconds_to_grid(seconds: f64, origin: f64) -> Result<u64, MidiImportError> {
-    let relative = (seconds - origin).max(0.0);
-    if !relative.is_finite() || relative > MAX_MIDI_SECONDS {
-        return Err(MidiImportError::InvalidDuration);
+fn fold_pitch(pitch: u8) -> u8 {
+    let mut folded = i16::from(pitch);
+    while folded < 36 {
+        folded += 12;
     }
-    Ok((relative * GRID_UNITS_PER_SECOND).round() as u64)
+    while folded > 97 {
+        folded -= 12;
+    }
+    folded as u8
 }
 
-fn prepare_grid_notes(
+fn prepare_notes(
     notes: &[Note],
-) -> Result<(Vec<GridNote>, usize), MidiImportError> {
-    let mut supported = BTreeMap::<u8, Vec<Note>>::new();
-    let mut skipped = 0usize;
+    options: MidiConversionOptions,
+) -> Result<(Vec<Note>, usize, usize), MidiImportError> {
+    let minimum_duration_seconds = options.min_duration_ms / 1000.0;
+    let mut prepared = Vec::with_capacity(notes.len());
+    let mut skipped_pitch_count = 0usize;
+    let mut filtered_note_count = 0usize;
 
     for note in notes {
         if !note.start_seconds.is_finite()
@@ -315,78 +411,101 @@ fn prepare_grid_notes(
             || note.start_seconds < 0.0
             || note.end_seconds < note.start_seconds
         {
+            return Err(MidiImportError::InvalidDuration);
+        }
+        if note.velocity < options.min_velocity
+            || (note.end_seconds - note.start_seconds) < minimum_duration_seconds
+        {
+            filtered_note_count += 1;
             continue;
         }
-        if notation_key_for_pitch(note.pitch).is_none() {
-            skipped += 1;
+        let Some((_, _)) = notation_key_for_pitch(note.pitch, options.range_mode) else {
+            skipped_pitch_count += 1;
             continue;
-        }
-        supported.entry(note.pitch).or_default().push(*note);
+        };
+        let pitch = if options.range_mode == MidiRangeMode::Fold {
+            fold_pitch(note.pitch)
+        } else {
+            note.pitch
+        };
+        prepared.push(Note { pitch, ..*note });
     }
-    if supported.is_empty() {
+
+    if prepared.is_empty() {
         return Err(MidiImportError::NoPlayableNotes);
     }
+    Ok((prepared, skipped_pitch_count, filtered_note_count))
+}
 
-    // Normalize against the first supported note, just like the desktop converter.
-    let origin = supported
-        .values()
-        .flatten()
+fn seconds_to_units(
+    seconds: f64,
+    origin: f64,
+    units_per_second: f64,
+) -> Result<u64, MidiImportError> {
+    let relative = (seconds - origin).max(0.0);
+    if !relative.is_finite() || relative > MAX_MIDI_SECONDS {
+        return Err(MidiImportError::InvalidDuration);
+    }
+    Ok((relative * units_per_second).round() as u64)
+}
+
+fn prepare_timed_notes(
+    notes: &[Note],
+    range_mode: MidiRangeMode,
+    units_per_second: f64,
+) -> Result<Vec<GridNote>, MidiImportError> {
+    let origin = notes
+        .iter()
         .map(|note| note.start_seconds)
-        .min_by(|left, right| left.total_cmp(right))
+        .min_by(f64::total_cmp)
         .ok_or(MidiImportError::NoPlayableNotes)?;
 
-    let mut output = Vec::new();
-    for (pitch, pitch_notes) in supported {
-        let (key, ctrl) =
-            notation_key_for_pitch(pitch).ok_or(MidiImportError::NoPlayableNotes)?;
-        let mut spans = Vec::with_capacity(pitch_notes.len());
-        for note in pitch_notes {
-            let start = seconds_to_grid(note.start_seconds, origin)?;
-            let end = seconds_to_grid(note.end_seconds, origin)?.max(start.saturating_add(1));
-            spans.push((start, end));
-        }
-        spans.sort_by_key(|(start, end)| (*start, *end));
+    let mut supported = BTreeMap::<u8, Vec<(u64, u64, char, bool)>>::new();
+    for note in notes {
+        let (key, ctrl) = notation_key_for_pitch(note.pitch, range_mode)
+            .ok_or(MidiImportError::NoPlayableNotes)?;
+        let start = seconds_to_units(note.start_seconds, origin, units_per_second)?;
+        let end = seconds_to_units(note.end_seconds, origin, units_per_second)?
+            .max(start.saturating_add(1));
+        supported.entry(note.pitch).or_default().push((start, end, key, ctrl));
+    }
 
-        // Merge same-pitch notes with an identical onset, then truncate an
-        // earlier hold when the same physical keyboard key is played again.
-        let mut merged: Vec<(u64, u64)> = Vec::with_capacity(spans.len());
-        for (start, end) in spans {
+    let mut output = Vec::new();
+    for (pitch, mut spans) in supported {
+        spans.sort_by_key(|(start, end, _, _)| (*start, *end));
+        let mut merged: Vec<(u64, u64, char, bool)> = Vec::with_capacity(spans.len());
+        for (start, end, key, ctrl) in spans {
             if let Some(last) = merged.last_mut() {
                 if last.0 == start {
                     last.1 = last.1.max(end);
                     continue;
                 }
             }
-            merged.push((start, end));
+            merged.push((start, end, key, ctrl));
         }
 
         for index in 0..merged.len() {
-            let (start, mut end) = merged[index];
-            if let Some((next_start, _)) = merged.get(index + 1) {
+            let (start, mut end, key, ctrl) = merged[index];
+            if let Some((next_start, _, _, _)) = merged.get(index + 1) {
                 end = end.min(*next_start);
             }
-            end = end.max(start.saturating_add(1));
             output.push(GridNote {
                 start,
-                end,
+                end: end.max(start.saturating_add(1)),
                 pitch,
                 key,
                 ctrl,
             });
         }
     }
-
     output.sort_by_key(|note| (note.start, note.end, note.pitch));
     if output.is_empty() {
         return Err(MidiImportError::NoPlayableNotes);
     }
-    Ok((output, skipped))
+    Ok(output)
 }
 
-fn render_timed_notation(notes: &[GridNote]) -> String {
-    // Group notes only when both onset and release match. This produces proper
-    // bracketed chords without causing the timed parser to synthesize a
-    // different release for notes with different durations.
+fn render_timed_notation(notes: &[GridNote], unit: &str) -> String {
     let mut groups = BTreeMap::<(u64, u64, bool), Vec<(u8, char)>>::new();
     for note in notes {
         groups
@@ -404,13 +523,13 @@ fn render_timed_notation(notes: &[GridNote]) -> String {
                 grid: start,
                 priority: 1,
                 pitch: keys[0].0,
-                token: format!("[{chord}] {{{start}g press}}"),
+                token: format!("[{chord}] {{{start}{unit} press}}"),
             });
             events.push(RenderEvent {
                 grid: end,
                 priority: 0,
                 pitch: keys[0].0,
-                token: format!("[{chord}] {{{end}g release}}"),
+                token: format!("[{chord}] {{{end}{unit} release}}"),
             });
         } else {
             for (pitch, key) in keys {
@@ -419,19 +538,18 @@ fn render_timed_notation(notes: &[GridNote]) -> String {
                     grid: start,
                     priority: 1,
                     pitch,
-                    token: format!("{prefix}{key} {{{start}g press}}"),
+                    token: format!("{prefix}{key} {{{start}{unit} press}}"),
                 });
                 events.push(RenderEvent {
                     grid: end,
                     priority: 0,
                     pitch,
-                    token: format!("{prefix}{key} {{{end}g release}}"),
+                    token: format!("{prefix}{key} {{{end}{unit} release}}"),
                 });
             }
         }
     }
 
-    // Note-off events sort before note-on events at the same timestamp.
     events.sort_by_key(|event| (event.grid, event.priority, event.pitch));
     let tokens = events
         .into_iter()
@@ -441,19 +559,202 @@ fn render_timed_notation(notes: &[GridNote]) -> String {
     format!("{TIMED_MARKER}{tokens}")
 }
 
+fn best_phase(times: &[f64], step: f64) -> f64 {
+    if times.is_empty() {
+        return 0.0;
+    }
+    let mut best_error = f64::INFINITY;
+    let mut best_phase = 0.0;
+    for sample in 0..96 {
+        let phase = step * sample as f64 / 96.0;
+        let error = times.iter().map(|time| {
+            let remainder = (*time - phase).rem_euclid(step);
+            remainder.min(step - remainder)
+        }).sum::<f64>();
+        if error < best_error {
+            best_error = error;
+            best_phase = phase;
+        }
+    }
+    best_phase
+}
+
+fn trim_chord(
+    items: &BTreeMap<u8, (u8, f64)>,
+    limit: usize,
+) -> Vec<u8> {
+    let pitches: Vec<u8> = items.keys().copied().collect();
+    if limit == 0 || pitches.len() <= limit {
+        return pitches;
+    }
+
+    let mut keep = vec![*pitches.last().expect("non-empty chord")];
+    if limit >= 2 {
+        keep.push(pitches[0]);
+    }
+    let mut remaining: Vec<u8> = pitches.into_iter().filter(|pitch| !keep.contains(pitch)).collect();
+    remaining.sort_by(|left, right| {
+        let left_item = items.get(left).copied().unwrap_or_default();
+        let right_item = items.get(right).copied().unwrap_or_default();
+        let left_weight = f64::from(left_item.0) * (0.25 + left_item.1.min(1.0));
+        let right_weight = f64::from(right_item.0) * (0.25 + right_item.1.min(1.0));
+        right_weight.total_cmp(&left_weight).then_with(|| left.cmp(right))
+    });
+    for pitch in remaining {
+        if keep.len() >= limit {
+            break;
+        }
+        keep.push(pitch);
+    }
+    keep.sort_unstable();
+    keep
+}
+
+fn wrap_tokens(tokens: &[String], wrap: u16) -> String {
+    let width = usize::from(wrap);
+    if width == 0 {
+        return tokens.join(" ");
+    }
+    tokens
+        .chunks(width)
+        .map(|chunk| chunk.join(" "))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn render_grid_notation(
+    notes: &[Note],
+    options: MidiConversionOptions,
+) -> Result<(String, usize), MidiImportError> {
+    let step = 60.0 / (options.bpm * f64::from(options.subdivisions));
+    if !step.is_finite() || step <= 0.0 {
+        return Err(MidiImportError::InvalidOptions("BPM grid step is invalid.".to_owned()));
+    }
+    let window = (options.chord_window_ms / 1000.0).min(step / 2.0);
+    let mut ordered = notes.to_vec();
+    ordered.sort_by(|left, right| left.start_seconds.total_cmp(&right.start_seconds));
+
+    let mut clusters: Vec<(f64, Vec<Note>)> = Vec::new();
+    let mut index = 0;
+    while index < ordered.len() {
+        let first_time = ordered[index].start_seconds;
+        let mut next_index = index + 1;
+        while next_index < ordered.len()
+            && ordered[next_index].start_seconds - first_time <= window
+        {
+            next_index += 1;
+        }
+        let group = ordered[index..next_index].to_vec();
+        let center = group.iter().map(|note| note.start_seconds).sum::<f64>() / group.len() as f64;
+        clusters.push((center, group));
+        index = next_index;
+    }
+
+    let centers: Vec<f64> = clusters.iter().map(|(center, _)| *center).collect();
+    let phase = best_phase(&centers, step);
+    let mut slots = BTreeMap::<i64, BTreeMap<u8, (u8, f64)>>::new();
+    for (center, group) in clusters {
+        let slot_index = ((center - phase) / step).round() as i64;
+        let slot = slots.entry(slot_index).or_default();
+        for note in group {
+            let duration = (note.end_seconds - note.start_seconds).max(0.0);
+            let previous = slot.get(&note.pitch).copied();
+            slot.insert(note.pitch, match previous {
+                Some((velocity, previous_duration)) => (
+                    velocity.max(note.velocity),
+                    previous_duration.max(duration),
+                ),
+                None => (note.velocity, duration),
+            });
+        }
+    }
+
+    let mut tokens = Vec::<String>::new();
+    let mut previous_slot: Option<i64> = None;
+    let mut chords = 0usize;
+    for (slot_index, items) in slots {
+        if options.rests {
+            if let Some(previous) = previous_slot {
+                if slot_index - previous > 1 {
+                    let rests = (slot_index - previous - 1).min(16) as usize;
+                    tokens.extend(std::iter::repeat("|".to_owned()).take(rests));
+                }
+            }
+        }
+        previous_slot = Some(slot_index);
+
+        let selected = trim_chord(&items, usize::from(options.max_chord));
+        let mut keys = String::new();
+        for pitch in &selected {
+            let (key, ctrl) = notation_key_for_pitch(*pitch, options.range_mode)
+                .ok_or(MidiImportError::NoPlayableNotes)?;
+            if ctrl {
+                keys.push('~');
+            }
+            keys.push(key);
+        }
+        if selected.len() > 1 {
+            chords += 1;
+            keys = format!("[{keys}]");
+        }
+        tokens.push(keys);
+    }
+    Ok((wrap_tokens(&tokens, options.wrap), chords))
+}
+
+fn convert_notes(
+    notes: &[Note],
+    options: MidiConversionOptions,
+) -> Result<MidiImportResult, MidiImportError> {
+    options.validate()?;
+    let (prepared, skipped_pitch_count, filtered_note_count) = prepare_notes(notes, options)?;
+
+    let (notation, chord_count) = match options.timing_mode {
+        MidiTimingMode::Grid => render_grid_notation(&prepared, options)?,
+        MidiTimingMode::PedalGrid => {
+            let timed = prepare_timed_notes(&prepared, options.range_mode, 10_000.0)?;
+            (render_timed_notation(&timed, "g"), count_timed_chords(&timed))
+        }
+        MidiTimingMode::Exact => {
+            let timed = prepare_timed_notes(&prepared, options.range_mode, 1_000.0)?;
+            (render_timed_notation(&timed, "ms"), count_timed_chords(&timed))
+        }
+    };
+
+    Ok(MidiImportResult {
+        notation,
+        note_count: prepared.len(),
+        skipped_pitch_count,
+        filtered_note_count,
+        chord_count,
+    })
+}
+
+fn count_timed_chords(notes: &[GridNote]) -> usize {
+    let mut groups = BTreeMap::<(u64, u64), usize>::new();
+    for note in notes.iter().filter(|note| !note.ctrl) {
+        *groups.entry((note.start, note.end)).or_default() += 1;
+    }
+    groups.values().filter(|count| **count > 1).count()
+}
+
 /// Convert a Standard MIDI File byte buffer with the legacy-compatible defaults.
 pub fn import_midi_bytes(bytes: &[u8]) -> Result<MidiImportResult, MidiImportError> {
     import_midi_bytes_with_options(bytes, MidiImportOptions::default())
 }
 
-/// Convert MIDI/KAR bytes into portable AstraKeys timed notation.
-///
-/// Events are kept on a 0.1 ms integer grid, preserving tempo maps and exact
-/// note-on/note-off spacing. Drums are ignored and sustain CC64 is ignored by
-/// default; both behaviors can be enabled explicitly through `options`.
+/// Convert MIDI/KAR bytes into timed or BPM-grid AstraKeys notation.
 pub fn import_midi_bytes_with_options(
     bytes: &[u8],
     options: MidiImportOptions,
+) -> Result<MidiImportResult, MidiImportError> {
+    import_midi_bytes_with_conversion_options(bytes, options, MidiConversionOptions::default())
+}
+
+pub fn import_midi_bytes_with_conversion_options(
+    bytes: &[u8],
+    import_options: MidiImportOptions,
+    conversion_options: MidiConversionOptions,
 ) -> Result<MidiImportResult, MidiImportError> {
     if bytes.len() as u64 > MAX_MIDI_FILE_BYTES {
         return Err(MidiImportError::FileTooLarge);
@@ -466,19 +767,11 @@ pub fn import_midi_bytes_with_options(
     if end_time > MAX_MIDI_SECONDS {
         return Err(MidiImportError::InvalidDuration);
     }
-    let notes = collect_notes(&events, end_time, options);
+    let notes = collect_notes(&events, end_time, import_options);
     if notes.is_empty() {
         return Err(MidiImportError::NoPlayableNotes);
     }
-    let (grid_notes, skipped_pitch_count) = prepare_grid_notes(&notes)?;
-    let note_count = grid_notes.len();
-    let notation = render_timed_notation(&grid_notes);
-
-    Ok(MidiImportResult {
-        notation,
-        note_count,
-        skipped_pitch_count,
-    })
+    convert_notes(&notes, conversion_options)
 }
 
 pub fn import_midi_file(path: &Path) -> Result<MidiImportResult, MidiImportError> {
@@ -488,6 +781,14 @@ pub fn import_midi_file(path: &Path) -> Result<MidiImportResult, MidiImportError
 pub fn import_midi_file_with_options(
     path: &Path,
     options: MidiImportOptions,
+) -> Result<MidiImportResult, MidiImportError> {
+    import_midi_file_with_conversion_options(path, options, MidiConversionOptions::default())
+}
+
+pub fn import_midi_file_with_conversion_options(
+    path: &Path,
+    import_options: MidiImportOptions,
+    conversion_options: MidiConversionOptions,
 ) -> Result<MidiImportResult, MidiImportError> {
     let extension = path
         .extension()
@@ -507,7 +808,7 @@ pub fn import_midi_file_with_options(
     }
     let bytes = std::fs::read(path)
         .map_err(|error| MidiImportError::FileRead(error.to_string()))?;
-    import_midi_bytes_with_options(&bytes, options)
+    import_midi_bytes_with_conversion_options(&bytes, import_options, conversion_options)
 }
 
 #[cfg(test)]
