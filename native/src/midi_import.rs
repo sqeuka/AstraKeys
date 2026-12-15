@@ -442,6 +442,20 @@ fn prepare_notes(
     Ok((prepared, skipped_pitch_count, filtered_note_count))
 }
 
+fn round_ties_even(value: f64) -> f64 {
+    let lower = value.floor();
+    let fraction = value - lower;
+    if fraction < 0.5 {
+        lower
+    } else if fraction > 0.5 {
+        lower + 1.0
+    } else if lower % 2.0 == 0.0 {
+        lower
+    } else {
+        lower + 1.0
+    }
+}
+
 fn seconds_to_units(
     seconds: f64,
     origin: f64,
@@ -451,7 +465,7 @@ fn seconds_to_units(
     if !relative.is_finite() || relative > MAX_MIDI_SECONDS {
         return Err(MidiImportError::InvalidDuration);
     }
-    Ok((relative * units_per_second).round() as u64)
+    Ok(round_ties_even(relative * units_per_second) as u64)
 }
 
 fn prepare_timed_notes(
@@ -659,7 +673,7 @@ fn render_grid_notation(
     let phase = best_phase(&centers, step);
     let mut slots = BTreeMap::<i64, BTreeMap<u8, (u8, f64)>>::new();
     for (center, group) in clusters {
-        let slot_index = ((center - phase) / step).round() as i64;
+        let slot_index = round_ties_even((center - phase) / step) as i64;
         let slot = slots.entry(slot_index).or_default();
         for note in group {
             let duration = (note.end_seconds - note.start_seconds).max(0.0);
@@ -1201,6 +1215,15 @@ mod tests {
         let default = import_midi_bytes(&bytes).unwrap();
         assert!(default.notation.contains("0g press"));
         assert!(default.notation.contains("2500g release"));
+    }
+
+    #[test]
+    fn half_grid_values_use_python_compatible_ties_to_even_rounding() {
+        assert_eq!(round_ties_even(2.5), 2.0);
+        assert_eq!(round_ties_even(3.5), 4.0);
+        assert_eq!(round_ties_even(-1.5), -2.0);
+        assert_eq!(round_ties_even(-2.5), -2.0);
+        assert_eq!(seconds_to_units(0.00025, 0.0, 10_000.0).unwrap(), 2);
     }
 
     #[test]
