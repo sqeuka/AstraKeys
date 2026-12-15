@@ -17,7 +17,10 @@ use astrakeys_native_spike::global_keyboard::{
 };
 use astrakeys_native_spike::keyboard_output::NativeKeyboardOutput;
 use astrakeys_native_spike::midi_export::export_song_to_midi_bytes;
-use astrakeys_native_spike::midi_import::{import_midi_file_with_options, MidiImportOptions};
+use astrakeys_native_spike::midi_import::{
+    import_midi_file_with_conversion_options, MidiConversionOptions, MidiImportOptions,
+    MidiRangeMode, MidiTimingMode,
+};
 use astrakeys_native_spike::playback::{
     build_song_audio_schedule, build_song_pedal_schedule, build_song_playback_schedule,
     run_pedal_schedule, run_timed_schedule, PedalInputBuffer, PlaybackRunResult,
@@ -1600,9 +1603,53 @@ fn main() -> Result<(), slint::PlatformError> {
             include_drums: ui.get_midi_import_include_drums(),
             respect_sustain: ui.get_midi_import_respect_sustain(),
         };
-        let imported = match import_midi_file_with_options(
+        let parse_f64 = |value: String, label: &str| -> Result<f64, String> {
+            value.trim().parse::<f64>()
+                .map_err(|_| format!("{label} must be a valid number."))
+        };
+        let parse_u8 = |value: String, label: &str| -> Result<u8, String> {
+            value.trim().parse::<u8>()
+                .map_err(|_| format!("{label} must be an integer from 0 to 255."))
+        };
+        let parse_u16 = |value: String, label: &str| -> Result<u16, String> {
+            value.trim().parse::<u16>()
+                .map_err(|_| format!("{label} must be a non-negative integer."))
+        };
+        let conversion_options = (|| -> Result<MidiConversionOptions, String> {
+            let range_mode = match ui.get_midi_import_range_mode().to_string().as_str() {
+                "ctrl" => MidiRangeMode::Ctrl,
+                "fold" => MidiRangeMode::Fold,
+                "drop" => MidiRangeMode::Drop,
+                _ => return Err("Unknown keyboard range mode.".to_owned()),
+            };
+            Ok(MidiConversionOptions {
+                bpm: parse_f64(ui.get_midi_import_bpm().to_string(), "BPM")?,
+                subdivisions: parse_u8(ui.get_midi_import_subdivisions().to_string(), "Subdivisions")?,
+                chord_window_ms: parse_f64(ui.get_midi_import_chord_window().to_string(), "Chord window")?,
+                max_chord: parse_u8(ui.get_midi_import_max_chord().to_string(), "Maximum chord size")?,
+                range_mode,
+                wrap: parse_u16(ui.get_midi_import_wrap().to_string(), "Line wrapping")?,
+                rests: ui.get_midi_import_rests(),
+                timing_mode: if ui.get_midi_import_quantize() {
+                    MidiTimingMode::Grid
+                } else {
+                    MidiTimingMode::PedalGrid
+                },
+                min_velocity: parse_u8(ui.get_midi_import_min_velocity().to_string(), "Minimum velocity")?,
+                min_duration_ms: parse_f64(ui.get_midi_import_min_duration().to_string(), "Minimum duration")?,
+            })
+        })();
+        let conversion_options = match conversion_options {
+            Ok(options) => options,
+            Err(error) => {
+                ui.set_status(format!("Invalid converter setting: {error}").into());
+                return;
+            }
+        };
+        let imported = match import_midi_file_with_conversion_options(
             std::path::Path::new(&source),
             import_options,
+            conversion_options,
         ) {
             Ok(imported) => imported,
             Err(error) => {
@@ -1625,14 +1672,17 @@ fn main() -> Result<(), slint::PlatformError> {
         match selected {
             Ok(index) => {
                 let state = import_state.borrow();
+                let filtered_notes = imported.filtered_note_count;
+                let chords = imported.chord_count;
                 refresh_playlist_ui(
                     &ui,
                     &state,
                     Some(index),
                     &format!(
-                        "MIDI imported: {imported_notes} notes added, {skipped_pitches} pitches skipped. Drums: {}; sustain CC64: {}.",
+                        "MIDI imported: {imported_notes} notes added, {filtered_notes} filtered, {skipped_pitches} pitches skipped, {chords} chords. Drums: {}; sustain CC64: {}; timing: {}.",
                         if import_options.include_drums { "included" } else { "ignored" },
                         if import_options.respect_sustain { "respected" } else { "ignored" },
+                        if conversion_options.timing_mode == MidiTimingMode::Grid { "BPM grid" } else if conversion_options.timing_mode == MidiTimingMode::Exact { "exact ms" } else { "0.1 ms" },
                     ),
                 );
             }
