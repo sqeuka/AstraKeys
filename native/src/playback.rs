@@ -140,7 +140,7 @@ pub fn build_timed_playback_schedule(
             return Err(PlaybackScheduleError::InvalidEventTime);
         }
         if let Some(target) = event.transpose_target {
-            if target.abs() > MAX_TRANSPOSE_STEPS {
+            if target.unsigned_abs() > MAX_TRANSPOSE_STEPS as u32 {
                 return Err(PlaybackScheduleError::UnsupportedTranspose);
             }
         } else if event.key.trim().is_empty() {
@@ -345,7 +345,6 @@ fn build_plain_note_events(
                         key: String::new(),
                         action: TimedAction::Press,
                         ctrl: false,
-                        transpose_target: None,
                         transpose_target: Some(target),
                     });
                 }
