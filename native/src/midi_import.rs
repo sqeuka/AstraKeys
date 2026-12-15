@@ -607,4 +607,153 @@ mod tests {
         assert_eq!(import_midi_bytes(&[]), Err(MidiImportError::Parser(-21)));
         assert_eq!(import_midi_bytes(b"not midi data"), Err(MidiImportError::Parser(-21)));
     }
+    fn midi_event(time_seconds: f64, event_type: u8, channel: u8, data1: u8, data2: u8) -> MidiFileEvent {
+        MidiFileEvent {
+            time_seconds,
+            event_type,
+            channel,
+            data1,
+            data2,
+        }
+    }
+
+    #[test]
+    fn sustain_cc64_is_ignored_by_default_and_respected_when_enabled() {
+        let events = [
+            midi_event(0.0, 3, 0, 64, 127),
+            midi_event(0.0, 1, 0, 60, 100),
+            midi_event(0.25, 2, 0, 60, 0),
+            midi_event(0.5, 3, 0, 64, 0),
+        ];
+
+        let legacy = collect_notes(&events, 0.75, MidiImportOptions::default());
+        let sustained = collect_notes(
+            &events,
+            0.75,
+            MidiImportOptions {
+                include_drums: false,
+                respect_sustain: true,
+            },
+        );
+
+        assert_eq!(legacy.len(), 1);
+        assert!((legacy[0].start_seconds - 0.0).abs() < 0.000001);
+        assert!((legacy[0].end_seconds - 0.25).abs() < 0.000001);
+        assert_eq!(sustained.len(), 1);
+        assert!((sustained[0].end_seconds - 0.5).abs() < 0.000001);
+    }
+
+    #[test]
+    fn sustain_state_and_released_notes_are_independent_per_channel() {
+        let events = [
+            midi_event(0.0, 3, 0, 64, 127),
+            midi_event(0.0, 1, 0, 60, 100),
+            midi_event(0.0, 1, 1, 64, 100),
+            midi_event(0.25, 2, 0, 60, 0),
+            midi_event(0.25, 2, 1, 64, 0),
+            midi_event(0.5, 3, 0, 64, 0),
+        ];
+        let notes = collect_notes(
+            &events,
+            0.75,
+            MidiImportOptions {
+                include_drums: false,
+                respect_sustain: true,
+            },
+        );
+
+        let by_pitch: HashMap<u8, f64> = notes
+            .iter()
+            .map(|note| (note.pitch, note.end_seconds))
+            .collect();
+        assert_eq!(by_pitch.len(), 2);
+        assert!((by_pitch[&60] - 0.5).abs() < 0.000001);
+        assert!((by_pitch[&64] - 0.25).abs() < 0.000001);
+    }
+
+    #[test]
+    fn all_notes_off_obeys_sustain_but_all_sound_off_closes_immediately() {
+        let all_notes_off = [
+            midi_event(0.0, 3, 0, 64, 127),
+            midi_event(0.0, 1, 0, 60, 100),
+            midi_event(0.25, 3, 0, 123, 0),
+            midi_event(0.5, 3, 0, 64, 0),
+        ];
+        let held = collect_notes(
+            &all_notes_off,
+            0.75,
+            MidiImportOptions { include_drums: false, respect_sustain: true },
+        );
+        assert_eq!(held.len(), 1);
+        assert!((held[0].end_seconds - 0.5).abs() < 0.000001);
+
+        let all_sound_off = [
+            midi_event(0.0, 3, 0, 64, 127),
+            midi_event(0.0, 1, 0, 60, 100),
+            midi_event(0.25, 2, 0, 60, 0),
+            midi_event(0.5, 3, 0, 120, 0),
+            midi_event(0.75, 3, 0, 64, 0),
+        ];
+        let stopped = collect_notes(
+            &all_sound_off,
+            1.0,
+            MidiImportOptions { include_drums: false, respect_sustain: true },
+        );
+        assert_eq!(stopped.len(), 1);
+        assert!((stopped[0].end_seconds - 0.5).abs() < 0.000001);
+    }
+
+    #[test]
+    fn reset_all_controllers_releases_sustain_held_notes() {
+        let events = [
+            midi_event(0.0, 3, 0, 64, 127),
+            midi_event(0.0, 1, 0, 60, 100),
+            midi_event(0.25, 2, 0, 60, 0),
+            midi_event(0.5, 3, 0, 121, 0),
+            midi_event(0.75, 3, 0, 64, 0),
+        ];
+        let notes = collect_notes(
+            &events,
+            1.0,
+            MidiImportOptions { include_drums: false, respect_sustain: true },
+        );
+        assert_eq!(notes.len(), 1);
+        assert!((notes[0].end_seconds - 0.5).abs() < 0.000001);
+    }
+
+    #[test]
+    fn notes_held_by_sustain_at_file_end_close_at_file_end() {
+        let events = [
+            midi_event(0.0, 3, 0, 64, 127),
+            midi_event(0.0, 1, 0, 60, 100),
+            midi_event(0.25, 2, 0, 60, 0),
+        ];
+        let notes = collect_notes(
+            &events,
+            0.6,
+            MidiImportOptions { include_drums: false, respect_sustain: true },
+        );
+        assert_eq!(notes.len(), 1);
+        assert!((notes[0].end_seconds - 0.6).abs() < 0.000001);
+    }
+
+    #[test]
+    fn drum_channel_is_excluded_by_default_and_can_be_included() {
+        let events = [
+            midi_event(0.0, 1, 9, 36, 100),
+            midi_event(0.25, 2, 9, 36, 0),
+        ];
+        assert!(collect_notes(&events, 0.5, MidiImportOptions::default()).is_empty());
+
+        let included = collect_notes(
+            &events,
+            0.5,
+            MidiImportOptions { include_drums: true, respect_sustain: false },
+        );
+        assert_eq!(included.len(), 1);
+        assert_eq!(included[0].pitch, 36);
+        assert!((included[0].end_seconds - 0.25).abs() < 0.000001);
+    }
+
+
 }
