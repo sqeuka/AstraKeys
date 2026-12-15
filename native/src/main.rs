@@ -977,6 +977,9 @@ fn main() -> Result<(), slint::PlatformError> {
             );
             overlay_window.set_upcoming(ui.get_trainer_next_notes());
             overlay_window.set_progress(ui.get_trainer_progress());
+            overlay_window.set_feedback(ui.get_trainer_feedback());
+            overlay_window.set_flash_active(ui.get_trainer_flash_active());
+            overlay_window.set_flash_color(ui.get_trainer_flash_color());
 
             if !overlay_visible.get() {
                 overlay_window.window().show();
