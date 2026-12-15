@@ -56,9 +56,11 @@ impl std::error::Error for MidiImportError {}
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MidiImportResult {
     pub notation: String,
+    pub input_note_count: usize,
     pub note_count: usize,
     pub skipped_pitch_count: usize,
     pub filtered_note_count: usize,
+    pub trimmed_note_count: usize,
     pub chord_count: usize,
 }
 
@@ -644,7 +646,7 @@ fn wrap_tokens(tokens: &[String], wrap: u16) -> String {
 fn render_grid_notation(
     notes: &[Note],
     options: MidiConversionOptions,
-) -> Result<(String, usize), MidiImportError> {
+) -> Result<(String, usize, usize), MidiImportError> {
     let step = 60.0 / (options.bpm * f64::from(options.subdivisions));
     if !step.is_finite() || step <= 0.0 {
         return Err(MidiImportError::InvalidOptions("BPM grid step is invalid.".to_owned()));
@@ -691,6 +693,7 @@ fn render_grid_notation(
     let mut tokens = Vec::<String>::new();
     let mut previous_slot: Option<i64> = None;
     let mut chords = 0usize;
+    let mut trimmed_notes = 0usize;
     for (slot_index, items) in slots {
         if options.rests {
             if let Some(previous) = previous_slot {
@@ -703,6 +706,7 @@ fn render_grid_notation(
         previous_slot = Some(slot_index);
 
         let selected = trim_chord(&items, usize::from(options.max_chord));
+        trimmed_notes += items.len().saturating_sub(selected.len());
         let mut keys = String::new();
         for pitch in &selected {
             let (key, ctrl) = notation_key_for_pitch(*pitch, options.range_mode)
@@ -718,7 +722,7 @@ fn render_grid_notation(
         }
         tokens.push(keys);
     }
-    Ok((wrap_tokens(&tokens, options.wrap), chords))
+    Ok((wrap_tokens(&tokens, options.wrap), chords, trimmed_notes))
 }
 
 fn convert_notes(
@@ -728,23 +732,25 @@ fn convert_notes(
     options.validate()?;
     let (prepared, skipped_pitch_count, filtered_note_count) = prepare_notes(notes, options)?;
 
-    let (notation, chord_count) = match options.timing_mode {
+    let (notation, chord_count, trimmed_note_count) = match options.timing_mode {
         MidiTimingMode::Grid => render_grid_notation(&prepared, options)?,
         MidiTimingMode::PedalGrid => {
             let timed = prepare_timed_notes(&prepared, options.range_mode, 10_000.0)?;
-            (render_timed_notation(&timed, "g", options.wrap), count_timed_chords(&timed))
+            (render_timed_notation(&timed, "g", options.wrap), count_timed_chords(&timed), 0)
         }
         MidiTimingMode::Exact => {
             let timed = prepare_timed_notes(&prepared, options.range_mode, 1_000.0)?;
-            (render_timed_notation(&timed, "ms", options.wrap), count_timed_chords(&timed))
+            (render_timed_notation(&timed, "ms", options.wrap), count_timed_chords(&timed), 0)
         }
     };
 
     Ok(MidiImportResult {
         notation,
+        input_note_count: notes.len(),
         note_count: prepared.len(),
         skipped_pitch_count,
         filtered_note_count,
+        trimmed_note_count,
         chord_count,
     })
 }
@@ -1195,7 +1201,9 @@ mod tests {
             },
         ).unwrap();
 
+        assert_eq!(imported.input_note_count, 3);
         assert_eq!(imported.note_count, 3);
+        assert_eq!(imported.trimmed_note_count, 1);
         assert_eq!(imported.chord_count, 1);
         assert!(imported.notation.contains("[to]"));
         assert!(!imported.notation.contains('u'));
