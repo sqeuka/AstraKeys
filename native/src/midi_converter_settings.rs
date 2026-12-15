@@ -11,7 +11,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::midi_import::{
-    MidiConversionOptions, MidiImportError, MidiImportOptions, MidiRangeMode, MidiTimingMode,
+    MidiConversionOptions, MidiImportOptions, MidiRangeMode, MidiTimingMode,
 };
 
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
