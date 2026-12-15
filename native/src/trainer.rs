@@ -307,6 +307,18 @@ struct HeldKey {
     expected_duration_seconds: Option<f64>,
 }
 
+/// A released key from an incomplete chord is held for scoring until that
+/// logical note succeeds. A later wrong key can then invalidate the attempt.
+#[derive(Debug, Clone)]
+struct PendingHoldScore {
+    note_index: usize,
+    error_ms: f64,
+    score: i32,
+    result: HoldDurationResult,
+    expected: String,
+    actual: String,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HoldDurationResult {
     Released,
@@ -385,6 +397,7 @@ pub struct TrainerSession {
     wrong: usize,
     pending: HashSet<char>,
     held_keys: HashMap<char, HeldKey>,
+    pending_hold_scores: Vec<PendingHoldScore>,
     group_index: usize,
     pending_started_at: Option<f64>,
     first_actual_time: Option<f64>,
@@ -410,6 +423,7 @@ impl TrainerSession {
             wrong: 0,
             pending: HashSet::new(),
             held_keys: HashMap::new(),
+            pending_hold_scores: Vec::new(),
             group_index: 0,
             pending_started_at: None,
             first_actual_time: None,
@@ -434,6 +448,7 @@ impl TrainerSession {
         self.wrong = 0;
         self.pending.clear();
         self.held_keys.clear();
+        self.pending_hold_scores.clear();
         self.group_index = 0;
         self.pending_started_at = None;
         self.first_actual_time = None;
@@ -653,6 +668,8 @@ impl TrainerSession {
             }
             self.pending.clear();
             self.pending_started_at = None;
+            self.pending_hold_scores
+                .retain(|score| score.note_index != self.index);
             self.last_result = PracticeResult::Wrong;
             return self.last_result;
         }
@@ -722,6 +739,7 @@ impl TrainerSession {
                 }
             }
 
+            self.commit_pending_hold_scores(self.index);
             self.correct += 1;
             self.index += 1;
             self.pending.clear();
@@ -745,6 +763,8 @@ impl TrainerSession {
     pub fn cancel_active_input(&mut self) {
         self.pending.clear();
         self.held_keys.clear();
+        self.pending_hold_scores
+            .retain(|score| score.note_index != self.index);
         self.group_index = 0;
         self.pending_started_at = None;
         // A window-focus pause is not a timing error. Rebase relative rhythm
@@ -775,31 +795,66 @@ impl TrainerSession {
         let actual = timestamp - held.pressed_at;
         let error_ms = (actual - expected) * 1000.0;
         let relative_error = (actual - expected).abs() / expected;
-        let score = (100.0 * (1.0 - relative_error)).clamp(0.0, 100.0);
-        self.duration_errors_ms.push(error_ms);
-        self.duration_scores.push(round_ties_even(score));
-        self.last_duration_error_ms = Some(error_ms);
-
-        if actual < expected * (1.0 - HOLD_DURATION_TOLERANCE_RATIO) {
-            self.mistakes.push(TrainerMistake {
-                note_number: self.notes[held.note_index].source_index + 1,
-                kind: TrainerMistakeKind::HoldTooShort,
-                expected: format!("{} · {:.0} ms hold", held.key, expected * 1000.0),
-                actual: format!("{} · {:.0} ms hold", held.key, actual * 1000.0),
-                error_ms: Some(error_ms),
-            });
+        let score = round_ties_even((100.0 * (1.0 - relative_error)).clamp(0.0, 100.0));
+        let result = if actual < expected * (1.0 - HOLD_DURATION_TOLERANCE_RATIO) {
             HoldDurationResult::TooShort
         } else if actual > expected * (1.0 + HOLD_DURATION_TOLERANCE_RATIO) {
-            self.mistakes.push(TrainerMistake {
-                note_number: self.notes[held.note_index].source_index + 1,
-                kind: TrainerMistakeKind::HoldTooLong,
-                expected: format!("{} · {:.0} ms hold", held.key, expected * 1000.0),
-                actual: format!("{} · {:.0} ms hold", held.key, actual * 1000.0),
-                error_ms: Some(error_ms),
-            });
             HoldDurationResult::TooLong
         } else {
             HoldDurationResult::WithinTolerance
+        };
+        let pending_score = PendingHoldScore {
+            note_index: held.note_index,
+            error_ms,
+            score,
+            result,
+            expected: format!("{} · {:.0} ms hold", held.key, expected * 1000.0),
+            actual: format!("{} · {:.0} ms hold", held.key, actual * 1000.0),
+        };
+
+        // Do not publish a duration score while a chord is still incomplete.
+        // If a later key invalidates this attempt, the earlier release must
+        // not survive as a false hold-duration mistake.
+        if held.note_index == self.index && !self.completed() {
+            self.pending_hold_scores.push(pending_score);
+            return HoldDurationResult::Released;
+        }
+
+        self.record_hold_score(pending_score);
+        result
+    }
+
+    fn commit_pending_hold_scores(&mut self, note_index: usize) {
+        let pending = std::mem::take(&mut self.pending_hold_scores);
+        for score in pending {
+            if score.note_index == note_index {
+                self.record_hold_score(score);
+            } else {
+                self.pending_hold_scores.push(score);
+            }
+        }
+    }
+
+    fn record_hold_score(&mut self, score: PendingHoldScore) {
+        self.duration_errors_ms.push(score.error_ms);
+        self.duration_scores.push(score.score);
+        self.last_duration_error_ms = Some(score.error_ms);
+
+        let kind = match score.result {
+            HoldDurationResult::TooShort => Some(TrainerMistakeKind::HoldTooShort),
+            HoldDurationResult::TooLong => Some(TrainerMistakeKind::HoldTooLong),
+            HoldDurationResult::WithinTolerance
+            | HoldDurationResult::Released
+            | HoldDurationResult::Ignored => None,
+        };
+        if let Some(kind) = kind {
+            self.mistakes.push(TrainerMistake {
+                note_number: self.notes[score.note_index].source_index + 1,
+                kind,
+                expected: score.expected,
+                actual: score.actual,
+                error_ms: Some(score.error_ms),
+            });
         }
     }
 }
@@ -1053,6 +1108,59 @@ mod tests {
             session.press('w', 2.05, TrainerInputModifiers::InferFromKey),
             PracticeResult::Completed
         );
+    }
+
+    #[test]
+    fn released_key_from_incomplete_chord_is_not_scored_if_attempt_fails() {
+        let song = format!("{TIMED_MARKER}[qw] {{0ms press}} [qw] {{300ms release}}");
+        let mut session = TrainerSession::new(extract_practice_notes(&song, 0, None), 160.0);
+
+        assert_eq!(
+            session.press('q', 1.0, TrainerInputModifiers::InferFromKey),
+            PracticeResult::Partial
+        );
+        assert_eq!(session.release('q', 1.095), HoldDurationResult::Released);
+        assert_eq!(session.duration_scored(), 0);
+        assert!(session.mistakes().is_empty());
+
+        assert_eq!(
+            session.press('x', 1.1, TrainerInputModifiers::InferFromKey),
+            PracticeResult::Wrong
+        );
+        assert_eq!(session.duration_scored(), 0);
+        assert_eq!(session.mistakes().len(), 1);
+        assert_eq!(session.mistakes()[0].kind, TrainerMistakeKind::WrongKey);
+
+        assert_eq!(
+            session.press('q', 2.0, TrainerInputModifiers::InferFromKey),
+            PracticeResult::Partial
+        );
+        assert_eq!(
+            session.press('w', 2.05, TrainerInputModifiers::InferFromKey),
+            PracticeResult::Completed
+        );
+        assert_eq!(session.duration_scored(), 0);
+    }
+
+    #[test]
+    fn released_key_from_successful_chord_is_scored_when_chord_completes() {
+        let song = format!("{TIMED_MARKER}[qw] {{0ms press}} [qw] {{300ms release}}");
+        let mut session = TrainerSession::new(extract_practice_notes(&song, 0, None), 160.0);
+
+        assert_eq!(
+            session.press('q', 1.0, TrainerInputModifiers::InferFromKey),
+            PracticeResult::Partial
+        );
+        assert_eq!(session.release('q', 1.3), HoldDurationResult::Released);
+        assert_eq!(session.duration_scored(), 0);
+
+        assert_eq!(
+            session.press('w', 1.31, TrainerInputModifiers::InferFromKey),
+            PracticeResult::Completed
+        );
+        assert_eq!(session.duration_scored(), 1);
+        assert_eq!(session.duration_accuracy(), Some(100));
+        assert!(session.mistakes().is_empty());
     }
 
     #[test]
