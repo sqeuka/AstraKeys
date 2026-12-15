@@ -717,7 +717,7 @@ impl TrainerSession {
                     let expected_offset = expected_time - first_expected;
                     let actual_offset = actual_onset - first_actual;
                     let error_ms = (actual_offset - expected_offset) * 1000.0;
-                    if error_ms.abs() > self.timing_tolerance_ms {
+                    if error_ms.abs() >= self.timing_tolerance_ms {
                         self.mistakes.push(TrainerMistake {
                             note_number: self.notes[self.index].source_index + 1,
                             kind: if error_ms < 0.0 {
@@ -1693,6 +1693,40 @@ mod tests {
         assert_eq!(mistake.expected, "q · 120 ms hold");
         assert_eq!(mistake.actual, "q · 95 ms hold");
         assert!((mistake.error_ms.unwrap() + 25.0).abs() < 0.001);
+    }
+
+    #[test]
+    fn rhythm_error_at_the_tolerance_boundary_is_recorded() {
+        let notes = vec![
+            PracticeNote {
+                keys: vec!['q'],
+                source_index: 0,
+                time_seconds: Some(0.0),
+                duration_seconds: None,
+                key_modifiers: vec![ModifierMask::default()],
+            },
+            PracticeNote {
+                keys: vec!['w'],
+                source_index: 1,
+                time_seconds: Some(0.5),
+                duration_seconds: None,
+                key_modifiers: vec![ModifierMask::default()],
+            },
+        ];
+        let mut session = TrainerSession::new(notes, 156.25);
+
+        assert_eq!(
+            session.press('q', 10.0, TrainerInputModifiers::InferFromKey),
+            PracticeResult::Correct
+        );
+        assert_eq!(
+            session.press('w', 10.65625, TrainerInputModifiers::InferFromKey),
+            PracticeResult::Completed
+        );
+        assert_eq!(session.timing_accuracy(), Some(0));
+        assert_eq!(session.mistakes().len(), 1);
+        assert_eq!(session.mistakes()[0].kind, TrainerMistakeKind::RhythmLate);
+        assert_eq!(session.mistakes()[0].error_ms, Some(156.25));
     }
 
     #[test]
