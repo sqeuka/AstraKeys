@@ -31,7 +31,7 @@ use astrakeys_native_spike::settings::{
 };
 use astrakeys_native_spike::trainer::{
     extract_practice_notes, HoldDurationResult, ModifierMask, PracticeResult,
-    TrainerInputModifiers, TrainerSession,
+    TrainerInputModifiers, TrainerMistakeKind, TrainerSession,
 };
 use astrakeys_native_spike::notation::{
     get_keyboard_parts, is_valid_key, sanitize_note_text, TIMED_MARKER,
@@ -341,6 +341,23 @@ fn trainer_feedback(session: &TrainerSession) -> &'static str {
     }
 }
 
+fn trainer_mistake_feedback(kind: TrainerMistakeKind) -> &'static str {
+    match kind {
+        TrainerMistakeKind::WrongKey => "Wrong key. Try the current note again.",
+        TrainerMistakeKind::WrongModifier => {
+            "Wrong modifier. Use the required Ctrl, Shift or Alt combination."
+        }
+        TrainerMistakeKind::HoldTooShort => {
+            "Key released too soon. Aim for at least 85% of the target duration."
+        }
+        TrainerMistakeKind::HoldTooLong => {
+            "Key held too long. Release closer to the target duration."
+        }
+        TrainerMistakeKind::RhythmEarly => "Played too early. Follow the expected rhythm.",
+        TrainerMistakeKind::RhythmLate => "Played too late. Follow the expected rhythm.",
+    }
+}
+
 fn trainer_hint(session: &TrainerSession) -> String {
     let group = session.current_group();
     if group.keys.is_empty() {
@@ -481,7 +498,7 @@ fn apply_global_trainer_input(
                 modifiers = modifiers.with(ModifierMask::SHIFT);
             }
 
-            let (result, mistake_added) = {
+            let (result, new_mistakes) = {
                 let mut trainer = trainer_state.borrow_mut();
                 let Some(session) = trainer.as_mut() else {
                     return;
@@ -492,18 +509,24 @@ fn apply_global_trainer_input(
                     input.timestamp,
                     TrainerInputModifiers::Explicit(modifiers),
                 );
-                (result, session.mistakes().len() > previous_mistakes)
+                let new_mistakes = session.mistakes()[previous_mistakes..]
+                    .iter()
+                    .map(|mistake| mistake.kind)
+                    .collect::<Vec<_>>();
+                (result, new_mistakes)
             };
             if result == PracticeResult::Ignored {
                 return;
             }
-            if mistake_added && ui.get_trainer_feedback_mode() == TRAINER_FEEDBACK_FLASH {
+            if !new_mistakes.is_empty()
+                && ui.get_trainer_feedback_mode() == TRAINER_FEEDBACK_FLASH
+            {
                 trigger_trainer_flash(ui, flash_timer);
             }
             let feedback = if result == PracticeResult::Duplicate {
                 Some("Already counted — release the key before pressing it again.")
             } else {
-                None
+                new_mistakes.last().copied().map(trainer_mistake_feedback)
             };
             let trainer = trainer_state.borrow();
             refresh_trainer_ui(ui, trainer.as_ref(), &song_name, feedback);
@@ -1865,7 +1888,7 @@ fn main() -> Result<(), slint::PlatformError> {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .elapsed()
             .as_secs_f64();
-        let (result, mistake_added) = {
+        let (result, new_mistakes) = {
             let mut trainer = key_trainer.borrow_mut();
             let Some(session) = trainer.as_mut() else {
                 return;
@@ -1876,7 +1899,11 @@ fn main() -> Result<(), slint::PlatformError> {
                 timestamp,
                 TrainerInputModifiers::Explicit(modifiers),
             );
-            (result, session.mistakes().len() > previous_mistakes)
+            let new_mistakes = session.mistakes()[previous_mistakes..]
+                .iter()
+                .map(|mistake| mistake.kind)
+                .collect::<Vec<_>>();
+            (result, new_mistakes)
         };
 
         if let Some(ui) = weak.upgrade() {
@@ -1887,14 +1914,16 @@ fn main() -> Result<(), slint::PlatformError> {
             if result == PracticeResult::Ignored {
                 return;
             }
-            if mistake_added && ui.get_trainer_feedback_mode() == TRAINER_FEEDBACK_FLASH {
+            if !new_mistakes.is_empty()
+                && ui.get_trainer_feedback_mode() == TRAINER_FEEDBACK_FLASH
+            {
                 trigger_trainer_flash(&ui, &key_flash_timer);
             }
             let trainer = key_trainer.borrow();
             let feedback = if result == PracticeResult::Duplicate {
                 Some("Already counted — release the key before pressing it again.")
             } else {
-                None
+                new_mistakes.last().copied().map(trainer_mistake_feedback)
             };
             refresh_trainer_ui(&ui, trainer.as_ref(), &song_name, feedback);
         }
@@ -2034,6 +2063,14 @@ mod tests {
         assert!(parse_trainer_range("5", "4").is_err());
         assert!(parse_trainer_range("1", "last").is_err());
         assert!(parse_trainer_range("9223372036854775808", "").is_err());
+    }
+
+    #[test]
+    fn trainer_feedback_names_hold_and_rhythm_errors() {
+        assert!(trainer_mistake_feedback(TrainerMistakeKind::HoldTooShort).contains("too soon"));
+        assert!(trainer_mistake_feedback(TrainerMistakeKind::HoldTooLong).contains("too long"));
+        assert!(trainer_mistake_feedback(TrainerMistakeKind::RhythmEarly).contains("too early"));
+        assert!(trainer_mistake_feedback(TrainerMistakeKind::RhythmLate).contains("too late"));
     }
 
     #[test]
