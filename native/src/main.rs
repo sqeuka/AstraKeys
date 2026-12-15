@@ -322,6 +322,9 @@ fn refresh_playlist_ui(
 }
 
 fn trainer_feedback(session: &TrainerSession) -> &'static str {
+    if session.is_paused() {
+        return "Practice paused. Resume when ready.";
+    }
     match session.last_result() {
         PracticeResult::Ready => "Ready — click the input area and play the notes.",
         PracticeResult::Ignored => "Waiting for input.",
@@ -412,6 +415,7 @@ fn apply_global_trainer_input(
 ) {
     if !ui.get_trainer_global_input_enabled()
         || ui.get_active_section().as_str() != "trainer"
+        || ui.get_trainer_paused()
         || ui.get_playback_active()
     {
         return;
@@ -613,7 +617,14 @@ fn refresh_trainer_ui(
         "—".to_owned()
     };
     ui.set_trainer_wrong(wrong_count.into());
-    ui.set_trainer_hint(trainer_hint(session).into());
+    ui.set_trainer_hint(
+        if session.is_paused() {
+            "Paused — resume when ready.".to_owned()
+        } else {
+            trainer_hint(session)
+        }
+        .into(),
+    );
 
     let summary = session.summary();
     let percent = |value: Option<i32>| {
@@ -901,6 +912,7 @@ fn main() -> Result<(), slint::PlatformError> {
             let notes = extract_practice_notes(&song.content, start, count);
             let note_count = notes.len();
             *range_trainer.borrow_mut() = Some(TrainerSession::new(notes, 160.0));
+            ui.set_trainer_paused(false);
             *range_epoch.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) =
                 Instant::now();
             ui.set_trainer_range_summary(trainer_range_label(start, count).into());
@@ -927,6 +939,7 @@ fn main() -> Result<(), slint::PlatformError> {
     ui.on_section_selected(move |section| {
         if let Some(ui) = weak.upgrade() {
             if section.as_str() != "trainer" {
+                ui.set_trainer_paused(false);
                 section_global_enabled.store(false, Ordering::Release);
                 ui.set_trainer_global_input_enabled(false);
                 let mut trainer = section_trainer.borrow_mut();
@@ -955,6 +968,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 });
                 match song {
                     Some(song) => {
+                        ui.set_trainer_paused(false);
                         let (applied_start, applied_end) = section_applied_range.borrow().clone();
                         ui.set_trainer_range_start(applied_start.clone().into());
                         ui.set_trainer_range_end(applied_end.clone().into());
@@ -991,6 +1005,7 @@ fn main() -> Result<(), slint::PlatformError> {
                         );
                     }
                     None => {
+                        ui.set_trainer_paused(false);
                         *section_trainer.borrow_mut() = None;
                         refresh_trainer_ui(&ui, None, "No song selected", None);
                         ui.set_status("Open the Editor and select a song before starting the Trainer.".into());
@@ -1528,6 +1543,43 @@ fn main() -> Result<(), slint::PlatformError> {
     });
 
     let weak = ui.as_weak();
+    let pause_trainer = trainer_state.clone();
+    let pause_state = state.clone();
+    ui.on_trainer_pause_toggled(move |requested_paused| {
+        if let Some(ui) = weak.upgrade() {
+            let (paused, completed) = {
+                let mut trainer = pause_trainer.borrow_mut();
+                let Some(session) = trainer.as_mut() else {
+                    ui.set_trainer_paused(false);
+                    ui.set_status("Select a song in the Editor before pausing the Trainer.".into());
+                    return;
+                };
+                if requested_paused {
+                    session.pause();
+                } else {
+                    session.resume();
+                }
+                (session.is_paused(), session.completed())
+            };
+            ui.set_trainer_paused(paused);
+            let song_name = usize::try_from(ui.get_selected_song())
+                .ok()
+                .and_then(|index| pause_state.borrow().songs.get(index).map(|song| song.name.clone()))
+                .unwrap_or_else(|| "Selected song".to_owned());
+            let trainer = pause_trainer.borrow();
+            refresh_trainer_ui(&ui, trainer.as_ref(), &song_name, None);
+            let status = if paused {
+                "Trainer paused. Progress is preserved; active chord/key input was reset."
+            } else if completed {
+                "Practice is already complete. Restart to train again."
+            } else {
+                "Trainer resumed from the current note."
+            };
+            ui.set_status(status.into());
+        }
+    });
+
+    let weak = ui.as_weak();
     let restart_state = state.clone();
     let restart_trainer = trainer_state.clone();
     let restart_applied_range = trainer_applied_range.clone();
@@ -1551,6 +1603,7 @@ fn main() -> Result<(), slint::PlatformError> {
                         };
                     let notes = extract_practice_notes(&song.content, range_start, range_count);
                     *restart_trainer.borrow_mut() = Some(TrainerSession::new(notes, 160.0));
+                    ui.set_trainer_paused(false);
                     ui.set_trainer_range_summary(
                         trainer_range_label(range_start, range_count).into(),
                     );
@@ -1562,6 +1615,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 }
                 None => {
                     *restart_trainer.borrow_mut() = None;
+                    ui.set_trainer_paused(false);
                     refresh_trainer_ui(&ui, None, "No song selected", None);
                     ui.set_status("Select a song in the Editor first.".into());
                 }
@@ -1575,6 +1629,9 @@ fn main() -> Result<(), slint::PlatformError> {
     let key_state = state.clone();
     let key_flash_timer = trainer_flash_timer.clone();
     ui.on_trainer_key_pressed(move |key, control, shift, alt, repeat| {
+        if weak.upgrade().map(|ui| ui.get_trainer_paused()).unwrap_or(true) {
+            return;
+        }
         if repeat || key.chars().count() != 1 {
             return;
         }
@@ -1644,6 +1701,9 @@ fn main() -> Result<(), slint::PlatformError> {
     let release_state = state.clone();
     let release_flash_timer = trainer_flash_timer.clone();
     ui.on_trainer_key_released(move |key| {
+        if weak.upgrade().map(|ui| ui.get_trainer_paused()).unwrap_or(true) {
+            return;
+        }
         if key.chars().count() != 1 {
             return;
         }
