@@ -161,6 +161,7 @@ export component MainWindow inherits Window {
     in-out property <color> trainer-flash-color: #d9b45f;
     in-out property <string> trainer-flash-color-hex: "#D9B45F";
     in-out property <bool> trainer-global-input-enabled: false;
+    in-out property <bool> trainer-paused: false;
     in-out property <string> trainer-range-start: "1";
     in-out property <string> trainer-range-end: "";
     in-out property <string> trainer-range-summary: "All notes";
@@ -181,6 +182,7 @@ export component MainWindow inherits Window {
     callback trainer-key-released(string);
     callback trainer-input-focus-lost();
     callback trainer-restart-requested();
+    callback trainer-pause-toggled(bool);
     callback trainer-feedback-mode-changed(int);
     callback trainer-feedback-color-changed(string);
     callback trainer-global-input-toggled(bool);
@@ -668,7 +670,7 @@ export component MainWindow inherits Window {
                                     focus-on-click: true;
                                     key-pressed(event) => {
                                         if (root.active-section == "trainer") {
-                                            if (!root.trainer-global-input-enabled && !event.repeat) {
+                                            if (!root.trainer-paused && !root.trainer-global-input-enabled && !event.repeat) {
                                                 root.trainer-key-pressed(
                                                     event.text,
                                                     event.modifiers.control,
@@ -684,7 +686,7 @@ export component MainWindow inherits Window {
                                     }
                                     key-released(event) => {
                                         if (root.active-section == "trainer") {
-                                            if (!root.trainer-global-input-enabled) {
+                                            if (!root.trainer-paused && !root.trainer-global-input-enabled) {
                                                 root.trainer-key-released(event.text);
                                             }
                                             accept
@@ -708,9 +710,11 @@ export component MainWindow inherits Window {
                                             horizontal-alignment: center;
                                         }
                                         Text {
-                                            text: root.trainer-global-input-enabled
-                                                ? "Global input is on. Play in your piano/game window; key events pass through."
-                                                : "Click here to focus, then play the notes with your keyboard.";
+                                            text: root.trainer-paused
+                                                ? "Practice is paused. Press Resume when you are ready."
+                                                : root.trainer-global-input-enabled
+                                                    ? "Global input is on. Play in your piano/game window; key events pass through."
+                                                    : "Click here to focus, then play the notes with your keyboard.";
                                             color: #a4b1c0;
                                             font-size: 12px;
                                             horizontal-alignment: center;
@@ -776,6 +780,12 @@ export component MainWindow inherits Window {
                                     font-size: 10px;
                                 }
                                 Rectangle { horizontal-stretch: 1; }
+                                ActionButton {
+                                    width: 86px;
+                                    caption: root.trainer-paused ? "Resume" : "Pause";
+                                    primary: root.trainer-paused;
+                                    clicked => { root.trainer-pause-toggled(!root.trainer-paused); }
+                                }
                                 ActionButton {
                                     caption: "↻  Restart";
                                     primary: true;
