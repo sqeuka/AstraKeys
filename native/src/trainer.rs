@@ -37,6 +37,8 @@ pub struct ModifierGroup {
 #[derive(Debug, Clone, PartialEq)]
 pub struct PracticeNote {
     pub keys: Vec<char>,
+    /// Zero-based position in the full extracted song, before start/count slicing.
+    pub source_index: usize,
     pub time_seconds: Option<f64>,
     /// Expected key-down to key-up duration for timed notation.
     pub duration_seconds: Option<f64>,
@@ -149,6 +151,7 @@ fn practice_note_from_token(
 
     Some(PracticeNote {
         keys: entries.iter().map(|(key, _)| *key).collect(),
+        source_index: 0,
         time_seconds,
         duration_seconds: None,
         key_modifiers: entries.iter().map(|(_, modifiers)| *modifiers).collect(),
@@ -260,6 +263,10 @@ pub fn extract_practice_notes(
                 notes.push(note);
             }
         }
+    }
+
+    for (source_index, note) in notes.iter_mut().enumerate() {
+        note.source_index = source_index;
     }
 
     let offset = usize::try_from(start.max(0)).unwrap_or(usize::MAX);
@@ -597,7 +604,7 @@ impl TrainerSession {
                 TrainerMistakeKind::WrongKey
             };
             self.mistakes.push(TrainerMistake {
-                note_number: self.index + 1,
+                note_number: self.notes[self.index].source_index + 1,
                 kind,
                 expected: modifier_group_label(&group),
                 actual: format_input_label(key, actual_modifiers),
@@ -660,7 +667,7 @@ impl TrainerSession {
                     let error_ms = (actual_offset - expected_offset) * 1000.0;
                     if error_ms.abs() > self.timing_tolerance_ms {
                         self.mistakes.push(TrainerMistake {
-                            note_number: self.index + 1,
+                            note_number: self.notes[self.index].source_index + 1,
                             kind: if error_ms < 0.0 {
                                 TrainerMistakeKind::RhythmEarly
                             } else {
@@ -737,7 +744,7 @@ impl TrainerSession {
 
         if actual < expected * (1.0 - HOLD_DURATION_TOLERANCE_RATIO) {
             self.mistakes.push(TrainerMistake {
-                note_number: held.note_index + 1,
+                note_number: self.notes[held.note_index].source_index + 1,
                 kind: TrainerMistakeKind::HoldTooShort,
                 expected: format!("{} · {:.0} ms hold", held.key, expected * 1000.0),
                 actual: format!("{} · {:.0} ms hold", held.key, actual * 1000.0),
@@ -746,7 +753,7 @@ impl TrainerSession {
             HoldDurationResult::TooShort
         } else if actual > expected * (1.0 + HOLD_DURATION_TOLERANCE_RATIO) {
             self.mistakes.push(TrainerMistake {
-                note_number: held.note_index + 1,
+                note_number: self.notes[held.note_index].source_index + 1,
                 kind: TrainerMistakeKind::HoldTooLong,
                 expected: format!("{} · {:.0} ms hold", held.key, expected * 1000.0),
                 actual: format!("{} · {:.0} ms hold", held.key, actual * 1000.0),
@@ -860,6 +867,37 @@ mod tests {
     fn plain_characters_are_separate_notes_unless_bracketed() {
         assert_eq!(extract_practice_notes("qwe", 0, None).len(), 3);
         assert_eq!(extract_practice_notes("[qwe]", 0, None).len(), 1);
+    }
+
+    #[test]
+    fn selected_fragments_preserve_original_source_positions_in_wrong_key_reports() {
+        let notes = extract_practice_notes("q w e r", 2, Some(2));
+        assert_eq!(notes.iter().map(|note| note.source_index).collect::<Vec<_>>(), vec![2, 3]);
+
+        let mut session = TrainerSession::new(notes, 160.0);
+        assert_eq!(
+            session.press('x', 1.0, TrainerInputModifiers::InferFromKey),
+            PracticeResult::Wrong
+        );
+        assert_eq!(session.mistakes()[0].note_number, 3);
+        assert_eq!(session.mistakes()[0].expected, "e");
+    }
+
+    #[test]
+    fn selected_timed_fragments_preserve_original_source_positions_in_hold_reports() {
+        let song = format!(
+            "{TIMED_MARKER}q {{0ms press}} q {{100ms release}} w {{200ms press}} w {{300ms release}} e {{400ms press}} e {{520ms release}}"
+        );
+        let notes = extract_practice_notes(&song, 2, Some(1));
+        assert_eq!(notes[0].source_index, 2);
+
+        let mut session = TrainerSession::new(notes, 160.0);
+        assert_eq!(
+            session.press('e', 1.0, TrainerInputModifiers::InferFromKey),
+            PracticeResult::Completed
+        );
+        assert_eq!(session.release('e', 1.095), HoldDurationResult::TooShort);
+        assert_eq!(session.mistakes()[0].note_number, 3);
     }
 
     #[test]
