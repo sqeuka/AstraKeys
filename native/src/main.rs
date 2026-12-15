@@ -1,5 +1,6 @@
 use slint::{ComponentHandle, SharedString, VecModel};
 use std::cell::{Cell, RefCell};
+use std::collections::BTreeSet;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, TryRecvError};
@@ -23,6 +24,9 @@ use astrakeys_native_spike::playback::{
 };
 use astrakeys_native_spike::playlist::{
     default_playlist_paths, load_or_import_preview_playlist, save_playlist, SongRecord,
+};
+use astrakeys_native_spike::settings::{
+    load_or_import_pedal_keys, normalize_pedal_keys, save_pedal_keys, DEFAULT_PEDAL_KEYS,
 };
 use astrakeys_native_spike::trainer::{
     extract_practice_notes, HoldDurationResult, ModifierMask, PracticeResult,
@@ -363,7 +367,27 @@ fn trainer_hint(session: &TrainerSession) -> String {
 const TRAINER_FEEDBACK_TEXT: i32 = 0;
 const TRAINER_FEEDBACK_FLASH: i32 = 1;
 const TRAINER_FEEDBACK_SILENT: i32 = 2;
-const DEFAULT_PEDAL_KEYS: &[char] = &['-', '=', '[', ']'];
+
+fn format_pedal_keys(keys: &[char]) -> String {
+    keys.iter().map(char::to_string).collect::<Vec<_>>().join(" ")
+}
+
+/// Parse a whitespace-separated one-character key list, such as "- = [ ]".
+fn parse_pedal_keys_text(value: &str) -> Result<Vec<char>, String> {
+    let mut keys = BTreeSet::new();
+    for token in value.split_whitespace() {
+        let mut chars = token.chars();
+        let Some(key) = chars.next() else { continue };
+        if chars.next().is_some() {
+            return Err("Use one key per item, separated by spaces (example: - = [ ]).".into());
+        }
+        if !is_valid_key(key) {
+            return Err(format!("Unsupported Virtual Piano key: {key:?}."));
+        }
+        keys.insert(key);
+    }
+    normalize_pedal_keys(&keys.into_iter().collect::<Vec<_>>())
+}
 
 /// Parse a one-based inclusive practice range. A blank end means "through the
 /// final note". The returned start is zero-based for extract_practice_notes.
@@ -412,15 +436,16 @@ fn apply_global_trainer_input(
     trainer_state: &Rc<RefCell<Option<TrainerSession>>>,
     state: &Rc<RefCell<AppState>>,
     pedal_input: &PedalInputBuffer,
+    pedal_keys: &Rc<RefCell<Vec<char>>>,
     input: GlobalKeyboardInput,
     flash_timer: &slint::Timer,
 ) {
     if ui.get_active_section().as_str() == "player"
         && ui.get_playback_active()
         && ui.get_playback_with_pedal()
-        && DEFAULT_PEDAL_KEYS.contains(&input.key)
+        && pedal_keys.borrow().contains(&input.key)
     {
-        pedal_input.set_down(input.action == GlobalKeyboardAction::Press);
+        pedal_input.set_key_down(input.key, input.action == GlobalKeyboardAction::Press);
         return;
     }
 
@@ -686,6 +711,18 @@ fn refresh_trainer_ui(
 
 fn main() -> Result<(), slint::PlatformError> {
     let (production_path, preview_path) = default_playlist_paths();
+    let preview_pedal_settings_path = preview_path
+        .parent()
+        .map(|parent| parent.join("pedal_settings.json"))
+        .unwrap_or_else(|| "pedal_settings.json".into());
+    let legacy_pedal_settings_path = production_path
+        .parent()
+        .map(|parent| parent.join("pedal_settings.json"))
+        .unwrap_or_else(|| "pedal_settings.json".into());
+    let initial_pedal_keys = load_or_import_pedal_keys(
+        &preview_pedal_settings_path,
+        &legacy_pedal_settings_path,
+    );
     let (songs, writes_enabled, initial_status) =
         match load_or_import_preview_playlist(&production_path, &preview_path) {
             Ok(songs) => {
@@ -716,6 +753,7 @@ fn main() -> Result<(), slint::PlatformError> {
         mpsc::channel::<GlobalKeyboardMessage>();
     let global_keyboard_enabled = Arc::new(AtomicBool::new(false));
     let pedal_input = Arc::new(PedalInputBuffer::default());
+    let pedal_keys = Rc::new(RefCell::new(initial_pedal_keys));
     let global_listener_started = Rc::new(Cell::new(false));
     let global_keyboard_receiver = Rc::new(RefCell::new(global_keyboard_receiver));
     let global_keyboard_timer = Rc::new(slint::Timer::default());
@@ -724,6 +762,7 @@ fn main() -> Result<(), slint::PlatformError> {
     let playback_bpm = Rc::new(Cell::new(120));
     let ui = MainWindow::new()?;
     ui.set_playback_bpm_label("120 BPM".into());
+    ui.set_playback_pedal_keys_text(format_pedal_keys(&pedal_keys.borrow()).into());
     ui.set_trainer_flash_color(slint::Color::from_argb_u8(104, 217, 180, 95));
 
     {
@@ -837,6 +876,7 @@ fn main() -> Result<(), slint::PlatformError> {
     let global_event_state = state.clone();
     let global_event_flash = trainer_flash_timer.clone();
     let global_event_pedal_input = pedal_input.clone();
+    let global_event_pedal_keys = pedal_keys.clone();
     let global_event_playback_cancel = playback_cancel.clone();
     global_keyboard_timer.start(
         slint::TimerMode::Repeated,
@@ -855,6 +895,7 @@ fn main() -> Result<(), slint::PlatformError> {
                                 &global_event_trainer,
                                 &global_event_state,
                                 &global_event_pedal_input,
+                                &global_event_pedal_keys,
                                 input,
                                 &global_event_flash,
                             );
@@ -1194,6 +1235,7 @@ fn main() -> Result<(), slint::PlatformError> {
     });
 
     let weak = ui.as_weak();
+    let mode_pedal_keys = pedal_keys.clone();
     ui.on_playback_mode_changed(move |with_pedal| {
         if let Some(ui) = weak.upgrade() {
             if ui.get_playback_active() {
@@ -1201,11 +1243,67 @@ fn main() -> Result<(), slint::PlatformError> {
                 return;
             }
             ui.set_playback_with_pedal(with_pedal);
+            let keys = format_pedal_keys(&mode_pedal_keys.borrow());
             ui.set_status(if with_pedal {
-                "Pedal mode selected. Default pedal keys: - = [ ]. Song timestamps and BPM are ignored.".into()
+                format!("Pedal mode selected. Keys: {keys}. Press starts notes; release ends them. Timestamps and BPM are ignored.").into()
             } else {
                 "No-pedal mode selected. Playback follows the BPM tempo control.".into()
             });
+        }
+    });
+
+    let weak = ui.as_weak();
+    let save_pedal_keys_state = pedal_keys.clone();
+    let save_pedal_settings_path = preview_pedal_settings_path.clone();
+    ui.on_playback_pedal_keys_save_requested(move |value| {
+        if let Some(ui) = weak.upgrade() {
+            if ui.get_playback_active() {
+                ui.set_playback_pedal_keys_text(format_pedal_keys(&save_pedal_keys_state.borrow()).into());
+                ui.set_status("Stop playback before changing pedal keys.".into());
+                return;
+            }
+            match parse_pedal_keys_text(value.as_str()) {
+                Ok(keys) => match save_pedal_keys(&save_pedal_settings_path, &keys) {
+                    Ok(()) => {
+                        *save_pedal_keys_state.borrow_mut() = keys.clone();
+                        let label = format_pedal_keys(&keys);
+                        ui.set_playback_pedal_keys_text(label.clone().into());
+                        ui.set_status(format!("Pedal keys saved to the native preview settings: {label}.").into());
+                    }
+                    Err(error) => {
+                        ui.set_playback_pedal_keys_text(format_pedal_keys(&save_pedal_keys_state.borrow()).into());
+                        ui.set_status(format!("Could not save pedal keys: {error}").into());
+                    }
+                },
+                Err(error) => {
+                    ui.set_playback_pedal_keys_text(format_pedal_keys(&save_pedal_keys_state.borrow()).into());
+                    ui.set_status(error.into());
+                }
+            }
+        }
+    });
+
+    let weak = ui.as_weak();
+    let reset_pedal_keys_state = pedal_keys.clone();
+    let reset_pedal_settings_path = preview_pedal_settings_path.clone();
+    ui.on_playback_pedal_keys_reset_requested(move || {
+        if let Some(ui) = weak.upgrade() {
+            if ui.get_playback_active() {
+                ui.set_status("Stop playback before resetting pedal keys.".into());
+                return;
+            }
+            let defaults = DEFAULT_PEDAL_KEYS.to_vec();
+            match save_pedal_keys(&reset_pedal_settings_path, &defaults) {
+                Ok(()) => {
+                    *reset_pedal_keys_state.borrow_mut() = defaults;
+                    ui.set_playback_pedal_keys_text(format_pedal_keys(&reset_pedal_keys_state.borrow()).into());
+                    ui.set_status("Pedal keys reset to the legacy defaults (- = [ ]).".into());
+                }
+                Err(error) => {
+                    ui.set_playback_pedal_keys_text(format_pedal_keys(&reset_pedal_keys_state.borrow()).into());
+                    ui.set_status(format!("Could not reset pedal keys: {error}").into());
+                }
+            }
         }
     });
 
@@ -1421,6 +1519,7 @@ fn main() -> Result<(), slint::PlatformError> {
     let play_cancel = playback_cancel.clone();
     let play_worker = playback_worker.clone();
     let play_pedal_input = pedal_input.clone();
+    let play_pedal_keys = pedal_keys.clone();
     let play_global_enabled = global_keyboard_enabled.clone();
     let play_global_started = global_listener_started.clone();
     let play_global_sender = global_keyboard_sender.clone();
@@ -1491,6 +1590,7 @@ fn main() -> Result<(), slint::PlatformError> {
         play_cancel.store(false, Ordering::Release);
         ui.set_audio_playback_active(false);
         play_pedal_input.reset();
+        let pedal_keys_label = format_pedal_keys(&play_pedal_keys.borrow());
         if with_pedal {
             if !play_global_started.get() {
                 if let Err(error) = start_global_keyboard_listener(
@@ -1509,7 +1609,7 @@ fn main() -> Result<(), slint::PlatformError> {
         }
         ui.set_playback_active(true);
         ui.set_status(if with_pedal {
-            "Preparing pedal playback. Press/release one of the default pedal keys (- = [ ]) to advance notes; recorded timing and BPM are ignored."
+            format!("Preparing pedal playback. Press/release one of ({pedal_keys_label}) to advance notes; recorded timing and BPM are ignored.")
                 .into()
         } else {
             format!("Preparing keyboard output at {bpm} BPM. Playback starts after a 3-second countdown.")
@@ -1520,6 +1620,7 @@ fn main() -> Result<(), slint::PlatformError> {
         let cancel = play_cancel.clone();
         let pedal_input_for_worker = play_pedal_input.clone();
         let global_enabled_for_worker = play_global_enabled.clone();
+        let pedal_keys_label_for_worker = pedal_keys_label.clone();
         let handle = thread::Builder::new()
             .name("astrakeys-native-playback".to_owned())
             .spawn(move || {
@@ -1588,7 +1689,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 post_playback_progress(
                     worker_weak.clone(),
                     if with_pedal {
-                        "Pedal mode is active. Use - = [ ]: press to start notes, release to end notes.".to_owned()
+                        format!("Pedal mode is active. Use {pedal_keys_label_for_worker}: press to start notes, release to end notes.")
                     } else {
                         format!("Playing the selected song in no-pedal mode at {bpm} BPM…")
                     },
@@ -1936,6 +2037,19 @@ mod tests {
     #[test]
     fn player_default_pedal_keys_match_the_legacy_pedal_key_set() {
         assert_eq!(DEFAULT_PEDAL_KEYS, &['-', '=', '[', ']']);
+    }
+
+    #[test]
+    fn pedal_key_text_parser_accepts_supported_unique_keys() {
+        assert_eq!(parse_pedal_keys_text("- = [ ] q q").unwrap(), vec!['-', '=', '[', ']', 'q']);
+        assert_eq!(parse_pedal_keys_text("! @ #").unwrap(), vec!['!', '@', '#']);
+    }
+
+    #[test]
+    fn pedal_key_text_parser_rejects_empty_unsupported_or_multi_character_items() {
+        assert!(parse_pedal_keys_text("").is_err());
+        assert!(parse_pedal_keys_text("é").is_err());
+        assert!(parse_pedal_keys_text("qq").is_err());
     }
 
     #[test]

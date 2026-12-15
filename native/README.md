@@ -68,8 +68,9 @@ Official references:
   triggers note presses and pedal-up triggers note releases. Recorded timestamps,
   speed and BPM are ignored in this mode, and the BPM controls are hidden. The
   default pedal keys are - = [ ]; custom pedal-key editing is not migrated yet.
-  A queued edge buffer preserves quick pedal taps, and stop/error cleanup releases
-  all active output keys.
+  A queued edge buffer preserves quick pedal taps and waits until all configured
+  physical pedal keys are released before raising the pedal. Stop/error cleanup
+  releases all active output keys.
 - Imports Standard MIDI/KAR files into timed notation on a 0.1 ms grid, preserving
   tempo-map timing, simultaneous notes and the extended Ctrl keyboard range.
   Percussion is ignored by default; sustain-pedal CC64 is not interpreted.

@@ -6,7 +6,7 @@ use crate::notation::{
     parse_timed_note_text_preserving_source_order, sanitize_note_text, TimedAction, TimedEvent,
     TIMED_MARKER, TRANSPOSE_END, TRANSPOSE_START,
 };
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::hint::spin_loop;
 use std::sync::Mutex;
 use std::thread;
@@ -25,6 +25,7 @@ pub struct ScheduledPlaybackEvent {
 #[derive(Default)]
 struct PedalInputState {
     is_down: bool,
+    held_keys: HashSet<char>,
     transitions: VecDeque<bool>,
 }
 
@@ -54,6 +55,26 @@ impl PedalInputBuffer {
             .is_down
     }
 
+    /// Track one physical pedal key. A pedal-up edge is emitted only after the
+    /// last configured key has been released, matching the legacy any-held rule.
+    pub fn set_key_down(&self, key: char, is_down: bool) {
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let was_down = !state.held_keys.is_empty();
+        if is_down {
+            state.held_keys.insert(key);
+        } else {
+            state.held_keys.remove(&key);
+        }
+        let now_down = !state.held_keys.is_empty();
+        if was_down != now_down {
+            state.is_down = now_down;
+            state.transitions.push_back(now_down);
+        }
+    }
+
     /// Reset after stop/completion; no held state leaks into the next run.
     pub fn reset(&self) {
         let mut state = self
@@ -61,6 +82,7 @@ impl PedalInputBuffer {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         state.is_down = false;
+        state.held_keys.clear();
         state.transitions.clear();
     }
 
@@ -906,6 +928,23 @@ mod tests {
                 (0.0, "w", TimedAction::Release),
             ]
         );
+    }
+
+    #[test]
+    fn pedal_up_waits_until_all_configured_physical_keys_are_released() {
+        let pedal = PedalInputBuffer::default();
+        pedal.set_key_down('-', true);
+        pedal.set_key_down('=', true);
+        pedal.set_key_down('-', false);
+
+        assert!(pedal.is_down());
+        assert_eq!(pedal.take_transition(), Some(true));
+        assert_eq!(pedal.take_transition(), None);
+
+        pedal.set_key_down('=', false);
+        assert!(!pedal.is_down());
+        assert_eq!(pedal.take_transition(), Some(false));
+        assert_eq!(pedal.take_transition(), None);
     }
 
     #[test]
