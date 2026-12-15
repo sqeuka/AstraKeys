@@ -5,7 +5,9 @@ use crate::notation::{
     is_valid_key, parse_playback_chord, parse_timed_note_text, sanitize_note_text, TimedAction,
     TimedEvent, TIMED_MARKER, TRANSPOSE_END, TRANSPOSE_START,
 };
+use std::collections::VecDeque;
 use std::hint::spin_loop;
+use std::sync::Mutex;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -17,6 +19,57 @@ pub struct ScheduledPlaybackEvent {
     pub key: String,
     pub action: TimedAction,
     pub ctrl: bool,
+}
+
+#[derive(Default)]
+struct PedalInputState {
+    is_down: bool,
+    transitions: VecDeque<bool>,
+}
+
+/// Thread-safe pedal edge buffer shared by the UI hook and playback worker.
+/// Transitions are queued so a quick down/up tap cannot disappear between polls.
+#[derive(Default)]
+pub struct PedalInputBuffer {
+    state: Mutex<PedalInputState>,
+}
+
+impl PedalInputBuffer {
+    pub fn set_down(&self, is_down: bool) {
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if state.is_down != is_down {
+            state.is_down = is_down;
+            state.transitions.push_back(is_down);
+        }
+    }
+
+    pub fn is_down(&self) -> bool {
+        self.state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .is_down
+    }
+
+    /// Reset after stop/completion; no held state leaks into the next run.
+    pub fn reset(&self) {
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        state.is_down = false;
+        state.transitions.clear();
+    }
+
+    fn take_transition(&self) -> Option<bool> {
+        self.state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .transitions
+            .pop_front()
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -126,6 +179,51 @@ pub fn build_song_playback_schedule(
     };
 
     let schedule = build_timed_playback_schedule(&events, speed, 0, 0.0)?;
+    if schedule.is_empty() {
+        Err(PlaybackScheduleError::EmptySong)
+    } else {
+        Ok(schedule)
+    }
+}
+
+/// Build a pedal-driven event stream in source order.
+///
+/// Pedal mode follows note edges, not elapsed time: BPM, speed, recorded event
+/// timestamps and playback limits do not participate. A press waits for pedal
+/// down; a release waits for pedal up.
+pub fn build_song_pedal_schedule(song: &str) -> Result<Vec<ScheduledPlaybackEvent>, PlaybackScheduleError> {
+    let normalized = sanitize_note_text(song);
+    if normalized.is_empty() {
+        return Err(PlaybackScheduleError::EmptySong);
+    }
+    if normalized.contains(TRANSPOSE_START) || normalized.contains(TRANSPOSE_END) {
+        return Err(PlaybackScheduleError::UnsupportedTranspose);
+    }
+
+    // Defaults are needed only to parse ordinary notation into paired edges.
+    // The resulting event deadlines are deliberately discarded.
+    let (interval_seconds, tap_seconds) = no_pedal_timing(120, 1.0);
+    let events = if normalized.starts_with(TIMED_MARKER) {
+        parse_timed_note_text(
+            &normalized,
+            interval_seconds * 1000.0,
+            tap_seconds * 1000.0,
+        )
+        .map_err(|_| PlaybackScheduleError::InvalidEventTime)?
+        .ok_or(PlaybackScheduleError::EmptySong)?
+    } else {
+        build_plain_note_events(&normalized, interval_seconds, tap_seconds)
+    };
+
+    let schedule: Vec<_> = events
+        .into_iter()
+        .map(|event| ScheduledPlaybackEvent {
+            deadline_seconds: 0.0,
+            key: event.key,
+            action: event.action,
+            ctrl: event.ctrl,
+        })
+        .collect();
     if schedule.is_empty() {
         Err(PlaybackScheduleError::EmptySong)
     } else {
@@ -358,6 +456,56 @@ where
 
         let deadline = start + Duration::from_secs_f64(event.deadline_seconds);
         if !wait_until(deadline, &should_cancel) {
+            output.release_all()?;
+            return Ok(PlaybackRunResult::Cancelled);
+        }
+
+        let dispatched = match event.action {
+            TimedAction::Press => output.press_chord(&event.key, event.ctrl),
+            TimedAction::Release => output.release_chord(&event.key),
+        };
+        if let Err(error) = dispatched {
+            return Err(release_after_failure(
+                output,
+                PlaybackRunError(error.to_string()),
+            ));
+        }
+    }
+
+    output.release_all()?;
+    Ok(PlaybackRunResult::Completed)
+}
+
+/// Execute a pedal-driven schedule, consuming pedal transitions in their
+/// original order. Press edges wait for pedal-down; release edges wait for
+/// pedal-up. Cancellation always releases every active key and modifier.
+pub fn run_pedal_schedule<E, C>(
+    schedule: &[ScheduledPlaybackEvent],
+    output: &mut KeyboardOutput<E>,
+    pedal_input: &PedalInputBuffer,
+    should_cancel: C,
+) -> Result<PlaybackRunResult, PlaybackRunError>
+where
+    E: KeyEmitter,
+    C: Fn() -> bool,
+{
+    let mut pedal_down = pedal_input.is_down();
+
+    for event in schedule {
+        let target_pedal_down = event.action == TimedAction::Press;
+        while pedal_down != target_pedal_down {
+            if should_cancel() {
+                output.release_all()?;
+                return Ok(PlaybackRunResult::Cancelled);
+            }
+            if let Some(next_state) = pedal_input.take_transition() {
+                pedal_down = next_state;
+            } else {
+                thread::sleep(Duration::from_millis(5));
+            }
+        }
+
+        if should_cancel() {
             output.release_all()?;
             return Ok(PlaybackRunResult::Cancelled);
         }
@@ -736,6 +884,90 @@ mod tests {
         assert_eq!(
             build_timed_playback_schedule(&empty_key, 1.0, 0, 0.0),
             Err(PlaybackScheduleError::EmptyEventKey)
+        );
+    }
+
+    #[test]
+    fn pedal_song_schedule_preserves_event_order_and_ignores_recorded_times() {
+        let song = format!(
+            "{TIMED_MARKER}q {{100ms press}} q {{200ms release}} w {{9000ms press}} w {{9100ms release}}"
+        );
+        let schedule = build_song_pedal_schedule(&song).unwrap();
+        assert_eq!(
+            schedule
+                .iter()
+                .map(|event| (event.deadline_seconds, event.key.as_str(), event.action))
+                .collect::<Vec<_>>(),
+            vec![
+                (0.0, "q", TimedAction::Press),
+                (0.0, "q", TimedAction::Release),
+                (0.0, "w", TimedAction::Press),
+                (0.0, "w", TimedAction::Release),
+            ]
+        );
+    }
+
+    #[test]
+    fn pedal_runner_consumes_fast_down_up_edges_without_losing_taps() {
+        use crate::keyboard_output::{KeyDirection, KeyboardOutput, OutputKey};
+
+        let schedule = vec![
+            ScheduledPlaybackEvent { deadline_seconds: 0.0, key: "q".into(), action: TimedAction::Press, ctrl: false },
+            ScheduledPlaybackEvent { deadline_seconds: 0.0, key: "q".into(), action: TimedAction::Release, ctrl: false },
+            ScheduledPlaybackEvent { deadline_seconds: 0.0, key: "w".into(), action: TimedAction::Press, ctrl: false },
+            ScheduledPlaybackEvent { deadline_seconds: 0.0, key: "w".into(), action: TimedAction::Release, ctrl: false },
+        ];
+        let pedal = PedalInputBuffer::default();
+        pedal.set_down(true);
+        pedal.set_down(false);
+        pedal.set_down(true);
+        pedal.set_down(false);
+        let mut output = KeyboardOutput::new(RecordingEmitter::default());
+
+        assert_eq!(
+            run_pedal_schedule(&schedule, &mut output, &pedal, || false).unwrap(),
+            PlaybackRunResult::Completed
+        );
+        assert_eq!(
+            output.emitter().events,
+            vec![
+                (OutputKey::Character('q'), KeyDirection::Press),
+                (OutputKey::Character('q'), KeyDirection::Release),
+                (OutputKey::Character('w'), KeyDirection::Press),
+                (OutputKey::Character('w'), KeyDirection::Release),
+            ]
+        );
+        assert_eq!(output.held_key_count(), 0);
+    }
+
+    #[test]
+    fn pedal_runner_cancels_waiting_for_pedal_and_releases_active_keys() {
+        use crate::keyboard_output::{KeyDirection, KeyboardOutput, OutputKey};
+
+        let schedule = vec![
+            ScheduledPlaybackEvent { deadline_seconds: 0.0, key: "q".into(), action: TimedAction::Press, ctrl: false },
+            ScheduledPlaybackEvent { deadline_seconds: 0.0, key: "q".into(), action: TimedAction::Release, ctrl: false },
+        ];
+        let pedal = PedalInputBuffer::default();
+        pedal.set_down(true);
+        let mut output = KeyboardOutput::new(RecordingEmitter::default());
+
+        // The first press is immediately allowed while the pedal is down; then
+        // cancellation while waiting for pedal-up must release the held note.
+        let checks = std::cell::Cell::new(0);
+        let result = run_pedal_schedule(&schedule, &mut output, &pedal, || {
+            let current = checks.get();
+            checks.set(current + 1);
+            current >= 1
+        }).unwrap();
+        assert_eq!(result, PlaybackRunResult::Cancelled);
+        assert_eq!(output.held_key_count(), 0);
+        assert_eq!(
+            output.emitter().events,
+            vec![
+                (OutputKey::Character('q'), KeyDirection::Press),
+                (OutputKey::Character('q'), KeyDirection::Release),
+            ]
         );
     }
 
