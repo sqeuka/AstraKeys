@@ -118,11 +118,13 @@ pub fn parse_playback_chord(
                 .collect();
             let was_pending = ctrl_pending;
             ctrl_pending = false;
+            let mut seen = std::collections::HashSet::new();
             if was_pending {
-                with_ctrl.extend(
-                    raw.into_iter()
-                        .filter(|value| *value != '~' && is_valid_key(*value)),
-                );
+                for value in raw {
+                    if value != '~' && is_valid_key(value) && seen.insert(value) {
+                        with_ctrl.push(value);
+                    }
+                }
             } else {
                 let mut pending = false;
                 for value in raw {
@@ -131,6 +133,12 @@ pub fn parse_playback_chord(
                         continue;
                     }
                     if !is_valid_key(value) {
+                        continue;
+                    }
+                    if !seen.insert(value) {
+                        // A duplicate valid key still consumes the pending
+                        // one-key Ctrl marker, matching Trainer extraction.
+                        pending = false;
                         continue;
                     }
                     if pending {
@@ -808,6 +816,23 @@ mod tests {
         assert_eq!(parsed.with_ctrl, vec!['w']);
         assert_eq!(parsed.next_index, 6);
         assert!(!parsed.ctrl_pending);
+    }
+
+    #[test]
+    fn ctrl_marker_is_consumed_by_duplicate_chord_key() {
+        let parsed = parse_playback_chord("[q~qw]", 0, false);
+        assert_eq!(parsed.chord, vec!['q', 'w']);
+        assert_eq!(parsed.no_ctrl, vec!['q', 'w']);
+        assert!(parsed.with_ctrl.is_empty());
+        assert_eq!(parsed.next_index, 6);
+    }
+
+    #[test]
+    fn duplicate_keys_are_deduplicated_when_ctrl_applies_to_whole_chord() {
+        let parsed = parse_playback_chord("[qqw]", 0, true);
+        assert_eq!(parsed.chord, vec!['q', 'w']);
+        assert!(parsed.no_ctrl.is_empty());
+        assert_eq!(parsed.with_ctrl, vec!['q', 'w']);
     }
 
     #[test]
