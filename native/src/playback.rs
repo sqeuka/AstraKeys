@@ -1064,14 +1064,21 @@ mod tests {
     }
 
     #[test]
-    fn plain_song_schedule_preserves_ctrl_chord_groups() {
+    fn plain_song_schedule_sequences_ctrl_group_before_unmodified_keys() {
         let schedule = build_song_playback_schedule("[q~we]", 120, 1.0).unwrap();
-        let presses: Vec<_> = schedule
+        let events: Vec<_> = schedule
             .iter()
-            .filter(|event| event.action == TimedAction::Press)
-            .map(|event| (event.deadline_seconds, event.key.as_str(), event.ctrl))
+            .map(|event| (event.deadline_seconds, event.key.as_str(), event.action, event.ctrl))
             .collect();
-        assert_eq!(presses, vec![(0.0, "qe", false), (0.0, "w", true)]);
+        assert_eq!(
+            events,
+            vec![
+                (0.0, "w", TimedAction::Press, true),
+                (0.035, "w", TimedAction::Release, true),
+                (0.035, "qe", TimedAction::Press, false),
+                (0.07, "qe", TimedAction::Release, false),
+            ]
+        );
     }
 
     #[test]
