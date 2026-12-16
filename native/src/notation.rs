@@ -694,6 +694,32 @@ fn parse_timed_note_text_with_sort(
         }
     }
 
+    // Pair overlapping same-chord presses with explicit releases in FIFO
+    // order. A later press of the same pitch is a new note instance, not a
+    // reason to invent an early release for the earlier instance.
+    let mut explicit_release_for_press = vec![false; count];
+    if sort_by_time {
+        let mut active_presses = std::collections::HashMap::<
+            String,
+            std::collections::VecDeque<usize>,
+        >::new();
+        for (index, token) in tokens.iter().enumerate() {
+            let mut signature_chars: Vec<char> = token.keys.chars().collect();
+            signature_chars.sort_unstable();
+            let signature: String = signature_chars.into_iter().collect();
+            if token.action == Some(TimedAction::Release) {
+                if let Some(press_index) = active_presses
+                    .get_mut(&signature)
+                    .and_then(std::collections::VecDeque::pop_front)
+                {
+                    explicit_release_for_press[press_index] = true;
+                }
+            } else {
+                active_presses.entry(signature).or_default().push_back(index);
+            }
+        }
+    }
+
     let mut events = Vec::new();
     for index in 0..count {
         let time_ms = times[index].clamp(0.0, MAX_TIMED_EVENT_MS);
@@ -717,19 +743,26 @@ fn parse_timed_note_text_with_sort(
             transpose_target: None,
         });
 
-        let mut has_explicit_release = false;
-        for next in tokens.iter().skip(index + 1) {
-            if !same_note_keys(&token.keys, &next.keys) {
-                continue;
+        let has_explicit_release = if sort_by_time {
+            explicit_release_for_press[index]
+        } else {
+            // Pedal mode intentionally preserves legacy source-edge order.
+            // Keep its local auto-release behavior instead of time-pairing.
+            let mut matched = false;
+            for next in tokens.iter().skip(index + 1) {
+                if !same_note_keys(&token.keys, &next.keys) {
+                    continue;
+                }
+                if next.action == Some(TimedAction::Release) {
+                    matched = true;
+                    break;
+                }
+                if next.action.is_none() || next.action == Some(TimedAction::Press) {
+                    break;
+                }
             }
-            if next.action == Some(TimedAction::Release) {
-                has_explicit_release = true;
-                break;
-            }
-            if next.action.is_none() || next.action == Some(TimedAction::Press) {
-                break;
-            }
-        }
+            matched
+        };
 
         if !has_explicit_release {
             events.push(TimedEvent {
@@ -876,6 +909,54 @@ mod tests {
                 ("q", TimedAction::Release),
                 ("w", TimedAction::Press),
                 ("w", TimedAction::Release),
+            ]
+        );
+    }
+
+    #[test]
+    fn timed_parser_pairs_overlapping_same_key_presses_with_releases_fifo() {
+        let events = parse_timed_note_text(
+            "q {0ms press} q {100ms press} q {200ms release} q {300ms release}",
+            150.0,
+            120.0,
+        )
+        .unwrap()
+        .unwrap();
+
+        assert_eq!(
+            events
+                .iter()
+                .map(|event| (event.time_seconds, event.key.as_str(), event.action))
+                .collect::<Vec<_>>(),
+            vec![
+                (0.0, "q", TimedAction::Press),
+                (0.1, "q", TimedAction::Press),
+                (0.2, "q", TimedAction::Release),
+                (0.3, "q", TimedAction::Release),
+            ]
+        );
+    }
+
+    #[test]
+    fn timed_parser_synthesizes_release_only_for_unmatched_overlapping_press() {
+        let events = parse_timed_note_text(
+            "q {0ms press} q {100ms press} q {200ms release}",
+            150.0,
+            120.0,
+        )
+        .unwrap()
+        .unwrap();
+
+        assert_eq!(
+            events
+                .iter()
+                .map(|event| (event.time_seconds, event.key.as_str(), event.action))
+                .collect::<Vec<_>>(),
+            vec![
+                (0.0, "q", TimedAction::Press),
+                (0.1, "q", TimedAction::Press),
+                (0.2, "q", TimedAction::Release),
+                (0.22, "q", TimedAction::Release),
             ]
         );
     }
