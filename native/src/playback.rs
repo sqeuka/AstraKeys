@@ -299,7 +299,7 @@ pub fn build_song_audio_schedule(
         .map_err(|_| PlaybackScheduleError::InvalidEventTime)?
         .ok_or(PlaybackScheduleError::EmptySong)?
     } else {
-        build_plain_note_events(&normalized, interval_seconds, audio_gate)
+        build_plain_audio_note_events(&normalized, interval_seconds, audio_gate)
     };
 
     let schedule = build_timed_playback_schedule(&events, speed, 0, 0.0)?;
@@ -314,6 +314,26 @@ fn build_plain_note_events(
     song: &str,
     interval_seconds: f64,
     tap_seconds: f64,
+) -> Vec<TimedEvent> {
+    build_plain_note_events_with_modifier_policy(song, interval_seconds, tap_seconds, true)
+}
+
+/// The built-in synth represents musical pitches, so all modifier groups in
+/// one notation chord sound together even when keyboard output must sequence
+/// them to avoid conflicting physical modifier states.
+fn build_plain_audio_note_events(
+    song: &str,
+    interval_seconds: f64,
+    tap_seconds: f64,
+) -> Vec<TimedEvent> {
+    build_plain_note_events_with_modifier_policy(song, interval_seconds, tap_seconds, false)
+}
+
+fn build_plain_note_events_with_modifier_policy(
+    song: &str,
+    interval_seconds: f64,
+    tap_seconds: f64,
+    sequence_modifier_groups: bool,
 ) -> Vec<TimedEvent> {
     let chars: Vec<char> = song.chars().collect();
     let mut events = Vec::new();
@@ -385,29 +405,51 @@ fn build_plain_note_events(
         modifier_groups.sort_by_key(|(mask, _)| (*mask == 0, *mask));
 
         if !modifier_groups.is_empty() {
-            let mut group_time = time_seconds;
-            for (modifier_mask, keys) in modifier_groups {
-                let ctrl = modifier_mask & 1 != 0;
-                events.push(TimedEvent {
-                    time_seconds: group_time,
-                    key: keys.clone(),
-                    action: TimedAction::Press,
-                    ctrl,
-                    transpose_target: None,
-                });
-                group_time += tap_seconds;
-                events.push(TimedEvent {
-                    time_seconds: group_time,
-                    key: keys,
-                    action: TimedAction::Release,
-                    ctrl,
-                    transpose_target: None,
-                });
+            if sequence_modifier_groups {
+                let mut group_time = time_seconds;
+                for (modifier_mask, keys) in &modifier_groups {
+                    let ctrl = modifier_mask & 1 != 0;
+                    events.push(TimedEvent {
+                        time_seconds: group_time,
+                        key: keys.clone(),
+                        action: TimedAction::Press,
+                        ctrl,
+                        transpose_target: None,
+                    });
+                    group_time += tap_seconds;
+                    events.push(TimedEvent {
+                        time_seconds: group_time,
+                        key: keys.clone(),
+                        action: TimedAction::Release,
+                        ctrl,
+                        transpose_target: None,
+                    });
+                }
+                // Preserve the requested tempo whenever the note fits in one beat.
+                // If modifier conflicts require more phases than the beat allows,
+                // extend this note so no physical key/modifier groups overlap.
+                time_seconds = (time_seconds + interval_seconds).max(group_time);
+            } else {
+                // Synth preview plays musical pitches, not physical key states:
+                // modifier groups from one source chord remain simultaneous.
+                for (modifier_mask, keys) in &modifier_groups {
+                    events.push(TimedEvent {
+                        time_seconds,
+                        key: keys.clone(),
+                        action: TimedAction::Press,
+                        ctrl: modifier_mask & 1 != 0,
+                        transpose_target: None,
+                    });
+                    events.push(TimedEvent {
+                        time_seconds: time_seconds + tap_seconds,
+                        key: keys.clone(),
+                        action: TimedAction::Release,
+                        ctrl: modifier_mask & 1 != 0,
+                        transpose_target: None,
+                    });
+                }
+                time_seconds += interval_seconds;
             }
-            // Preserve the requested tempo whenever the note fits in one beat.
-            // If modifier conflicts require more phases than the beat allows,
-            // extend this note so no physical key/modifier groups overlap.
-            time_seconds = (time_seconds + interval_seconds).max(group_time);
         }
         index = parsed.next_index;
     }
@@ -727,6 +769,30 @@ mod tests {
             ctrl: false,
             transpose_target: None,
         }
+    }
+
+    #[test]
+    fn audio_preview_keeps_modifier_groups_in_one_chord_simultaneous() {
+        let schedule = build_song_audio_schedule("[d~sJG]", 120, 1.0).unwrap();
+        let presses: Vec<_> = schedule
+            .iter()
+            .filter(|event| event.action == TimedAction::Press)
+            .map(|event| (event.deadline_seconds, event.key.as_str(), event.ctrl))
+            .collect();
+        let releases: Vec<_> = schedule
+            .iter()
+            .filter(|event| event.action == TimedAction::Release)
+            .map(|event| (event.deadline_seconds, event.key.as_str(), event.ctrl))
+            .collect();
+
+        assert_eq!(
+            presses,
+            vec![(0.0, "s", true), (0.0, "JG", false), (0.0, "d", false)]
+        );
+        assert_eq!(
+            releases,
+            vec![(0.45, "s", true), (0.45, "JG", false), (0.45, "d", false)]
+        );
     }
 
     #[test]
