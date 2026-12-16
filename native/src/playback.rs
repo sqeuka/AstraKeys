@@ -838,6 +838,53 @@ mod tests {
     }
 
     #[test]
+    fn overlapping_timed_same_key_notes_remain_held_until_both_releases() {
+        use crate::keyboard_output::{KeyDirection, KeyboardOutput, OutputKey};
+
+        let song = format!(
+            "{TIMED_MARKER}q {{0ms press}} q {{10ms press}} q {{150ms release}}"
+        );
+        let schedule = build_song_playback_schedule(&song, 120, 1.0).unwrap();
+
+        assert_eq!(
+            schedule
+                .iter()
+                .map(|event| (event.key.as_str(), event.action))
+                .collect::<Vec<_>>(),
+            vec![
+                ("q", TimedAction::Press),
+                ("q", TimedAction::Press),
+                ("q", TimedAction::Release),
+                ("q", TimedAction::Release),
+            ]
+        );
+        assert_eq!(
+            schedule
+                .iter()
+                .map(|event| event.deadline_seconds)
+                .collect::<Vec<_>>(),
+            vec![0.0, 0.01, 0.035, 0.15]
+        );
+
+        let mut output = KeyboardOutput::new(RecordingEmitter::default());
+        for event in &schedule {
+            match event.action {
+                TimedAction::Press => output.press_chord(&event.key, event.ctrl).unwrap(),
+                TimedAction::Release => output.release_chord(&event.key).unwrap(),
+            }
+        }
+
+        assert_eq!(
+            output.emitter().events,
+            vec![
+                (OutputKey::Character('q'), KeyDirection::Press),
+                (OutputKey::Character('q'), KeyDirection::Release),
+            ]
+        );
+        assert_eq!(output.held_key_count(), 0);
+    }
+
+    #[test]
     fn timed_runner_dispatches_press_and_release_without_sleeping_for_zero_deadlines() {
         use crate::keyboard_output::{KeyDirection, KeyboardOutput, OutputKey};
 
