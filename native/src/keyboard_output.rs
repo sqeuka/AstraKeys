@@ -110,6 +110,8 @@ struct ModifierState {
 #[derive(Debug, Clone)]
 struct HeldKey {
     modifiers: Vec<Modifier>,
+    /// Number of overlapping note instances that still own this physical key.
+    press_count: usize,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -212,12 +214,8 @@ impl<E: KeyEmitter> KeyboardOutput<E> {
             return Err(KeyboardOutputError("Chord contains no keys.".to_owned()));
         }
 
-        let mut newly_pressed = Vec::new();
+        let mut acquired_keys = Vec::new();
         for key in prepared {
-            if self.held.contains_key(&key.base) {
-                continue;
-            }
-
             let mut required = Vec::with_capacity(2);
             if ctrl {
                 required.push(Modifier::Control);
@@ -226,11 +224,32 @@ impl<E: KeyEmitter> KeyboardOutput<E> {
                 required.push(Modifier::Shift);
             }
 
+            if let Some(existing) = self.held.get(&key.base) {
+                if existing.modifiers != required {
+                    self.rollback_press_refs(&acquired_keys);
+                    return Err(KeyboardOutputError(format!(
+                        "Cannot overlap physical key {:?} with different modifier states",
+                        key.base
+                    )));
+                }
+                let Some(next_count) = existing.press_count.checked_add(1) else {
+                    self.rollback_press_refs(&acquired_keys);
+                    return Err(KeyboardOutputError(
+                        "Too many overlapping presses for one physical key.".to_owned()
+                    ));
+                };
+                if let Some(held) = self.held.get_mut(&key.base) {
+                    held.press_count = next_count;
+                }
+                acquired_keys.push(key.base);
+                continue;
+            }
+
             let mut acquired = Vec::new();
             for modifier in required.iter().copied() {
                 if let Err(error) = self.acquire_modifier(modifier) {
                     self.rollback_modifiers(&acquired);
-                    self.rollback_keys(&newly_pressed);
+                    self.rollback_press_refs(&acquired_keys);
                     return Err(error);
                 }
                 acquired.push(modifier);
@@ -241,7 +260,7 @@ impl<E: KeyEmitter> KeyboardOutput<E> {
                 KeyDirection::Press,
             ) {
                 self.rollback_modifiers(&acquired);
-                self.rollback_keys(&newly_pressed);
+                self.rollback_press_refs(&acquired_keys);
                 return Err(KeyboardOutputError(error));
             }
 
@@ -249,9 +268,10 @@ impl<E: KeyEmitter> KeyboardOutput<E> {
                 key.base,
                 HeldKey {
                     modifiers: acquired,
+                    press_count: 1,
                 },
             );
-            newly_pressed.push(key.base);
+            acquired_keys.push(key.base);
         }
 
         Ok(())
@@ -381,6 +401,12 @@ impl<E: KeyEmitter> KeyboardOutput<E> {
         let Some(held) = self.held.get(&key).cloned() else {
             return Ok(());
         };
+        if held.press_count > 1 {
+            if let Some(current) = self.held.get_mut(&key) {
+                current.press_count -= 1;
+            }
+            return Ok(());
+        }
 
         self.emitter
             .emit(OutputKey::Character(key), KeyDirection::Release)
@@ -405,9 +431,19 @@ impl<E: KeyEmitter> KeyboardOutput<E> {
         }
     }
 
-    fn rollback_keys(&mut self, keys: &[char]) {
+    fn rollback_press_refs(&mut self, keys: &[char]) {
         for key in keys.iter().copied().rev() {
-            let _ = self.release_physical_key(key);
+            let should_release = match self.held.get_mut(&key) {
+                Some(held) if held.press_count > 1 => {
+                    held.press_count -= 1;
+                    false
+                }
+                Some(_) => true,
+                None => false,
+            };
+            if should_release {
+                let _ = self.release_physical_key(key);
+            }
         }
     }
 }
@@ -501,7 +537,7 @@ mod tests {
     }
 
     #[test]
-    fn duplicate_physical_keys_are_not_pressed_twice() {
+    fn overlapping_same_key_instances_release_only_after_the_last_note_ends() {
         let mut output = KeyboardOutput::new(FakeEmitter::default());
         output.press_chord("qq", false).unwrap();
         output.press_chord("q", false).unwrap();
@@ -510,7 +546,56 @@ mod tests {
             vec![(OutputKey::Character('q'), KeyDirection::Press)]
         );
         output.release_chord("q").unwrap();
+        assert_eq!(output.held_key_count(), 1);
+        assert_eq!(output.emitter().events.len(), 1);
+
+        output.release_chord("q").unwrap();
         assert_eq!(output.held_key_count(), 0);
+        assert_eq!(
+            output.emitter().events,
+            vec![
+                (OutputKey::Character('q'), KeyDirection::Press),
+                (OutputKey::Character('q'), KeyDirection::Release),
+            ]
+        );
+    }
+
+    #[test]
+    fn overlapping_same_key_with_different_modifiers_is_rejected_safely() {
+        let mut output = KeyboardOutput::new(FakeEmitter::default());
+        output.press_chord("q", false).unwrap();
+        assert!(output.press_chord("q", true).is_err());
+        assert_eq!(output.held_key_count(), 1);
+        output.release_chord("q").unwrap();
+        assert_eq!(
+            output.emitter().events,
+            vec![
+                (OutputKey::Character('q'), KeyDirection::Press),
+                (OutputKey::Character('q'), KeyDirection::Release),
+            ]
+        );
+    }
+
+    #[test]
+    fn failed_chord_rolls_back_duplicate_key_reference_without_releasing_original_note() {
+        let emitter = FakeEmitter {
+            fail_on_attempt: Some(2),
+            ..FakeEmitter::default()
+        };
+        let mut output = KeyboardOutput::new(emitter);
+        output.press_chord("q", false).unwrap();
+
+        assert!(output.press_chord("qw", false).is_err());
+        assert_eq!(output.held_key_count(), 1);
+        output.release_chord("q").unwrap();
+        assert_eq!(output.held_key_count(), 0);
+        assert_eq!(
+            output.emitter().events,
+            vec![
+                (OutputKey::Character('q'), KeyDirection::Press),
+                (OutputKey::Character('q'), KeyDirection::Release),
+            ]
+        );
     }
 
     #[test]
