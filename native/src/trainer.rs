@@ -817,10 +817,16 @@ impl TrainerSession {
         let error_ms = (actual - expected) * 1000.0;
         let relative_error = (actual - expected).abs() / expected;
         let score = round_ties_even((100.0 * (1.0 - relative_error)).clamp(0.0, 100.0));
-        let result = if actual < expected * (1.0 - HOLD_DURATION_TOLERANCE_RATIO) {
-            HoldDurationResult::TooShort
-        } else if actual > expected * (1.0 + HOLD_DURATION_TOLERANCE_RATIO) {
-            HoldDurationResult::TooLong
+        // A mathematically exact 85% or 115% boundary can land a few ULPs
+        // outside the interval after subtracting monotonic timestamps. Keep
+        // the documented inclusive boundary stable across platforms.
+        const BOUNDARY_EPSILON: f64 = 1e-9;
+        let result = if relative_error > HOLD_DURATION_TOLERANCE_RATIO + BOUNDARY_EPSILON {
+            if actual < expected {
+                HoldDurationResult::TooShort
+            } else {
+                HoldDurationResult::TooLong
+            }
         } else {
             HoldDurationResult::WithinTolerance
         };
@@ -1938,6 +1944,46 @@ mod tests {
                 modifiers: ModifierMask::CTRL,
                 keys: vec!['q', 'w', 'e'],
             }]
+        );
+    }
+
+
+    #[test]
+    fn exact_eighty_five_and_one_hundred_fifteen_percent_hold_boundaries_are_accepted() {
+        let song = format!("{TIMED_MARKER}q {{0ms press}} q {{120ms release}}");
+
+        let mut lower = TrainerSession::new(extract_practice_notes(&song, 0, None), 160.0);
+        assert_eq!(
+            lower.press('q', 0.0, TrainerInputModifiers::InferFromKey),
+            PracticeResult::Completed
+        );
+        assert_eq!(
+            lower.release('q', 0.102),
+            HoldDurationResult::WithinTolerance
+        );
+
+        let mut upper = TrainerSession::new(extract_practice_notes(&song, 0, None), 160.0);
+        assert_eq!(
+            upper.press('q', 0.0, TrainerInputModifiers::InferFromKey),
+            PracticeResult::Completed
+        );
+        assert_eq!(
+            upper.release('q', 0.138),
+            HoldDurationResult::WithinTolerance
+        );
+    }
+
+    #[test]
+    fn hold_just_below_eighty_five_percent_is_still_too_short() {
+        let song = format!("{TIMED_MARKER}q {{0ms press}} q {{120ms release}}");
+        let mut session = TrainerSession::new(extract_practice_notes(&song, 0, None), 160.0);
+        assert_eq!(
+            session.press('q', 0.0, TrainerInputModifiers::InferFromKey),
+            PracticeResult::Completed
+        );
+        assert_eq!(
+            session.release('q', 0.1019),
+            HoldDurationResult::TooShort
         );
     }
 
