@@ -181,8 +181,10 @@ impl<E: KeyEmitter> KeyboardOutput<E> {
     /// Press a notation chord. Ctrl applies to every key; Shift is inferred
     /// from uppercase letters and shifted symbols in the existing key map.
     ///
-    /// Repeated physical keys are ignored. If any OS event fails, keys pressed
-    /// by this call are rolled back before the error is returned.
+    /// Overlapping instances of the same physical key are reference-counted;
+    /// the OS key-up is sent only after the final matching release. Conflicting
+    /// modifier states for an already-held physical key are rejected. If any OS
+    /// event fails, references acquired by this call are rolled back.
     pub fn press_chord(
         &mut self,
         keys: &str,
@@ -556,6 +558,41 @@ mod tests {
             vec![
                 (OutputKey::Character('q'), KeyDirection::Press),
                 (OutputKey::Character('q'), KeyDirection::Release),
+            ]
+        );
+    }
+
+
+    #[test]
+    fn overlapping_shifted_key_keeps_ctrl_and_shift_until_the_final_release() {
+        let mut output = KeyboardOutput::new(FakeEmitter::default());
+        output.press_chord("Q", true).unwrap();
+        output.press_chord("Q", true).unwrap();
+
+        assert_eq!(
+            output.emitter().events,
+            vec![
+                (OutputKey::Control, KeyDirection::Press),
+                (OutputKey::Shift, KeyDirection::Press),
+                (OutputKey::Character('q'), KeyDirection::Press),
+            ]
+        );
+
+        output.release_chord("Q").unwrap();
+        assert_eq!(output.held_key_count(), 1);
+        assert_eq!(output.emitter().events.len(), 3);
+
+        output.release_chord("Q").unwrap();
+        assert_eq!(output.held_key_count(), 0);
+        assert_eq!(
+            output.emitter().events,
+            vec![
+                (OutputKey::Control, KeyDirection::Press),
+                (OutputKey::Shift, KeyDirection::Press),
+                (OutputKey::Character('q'), KeyDirection::Press),
+                (OutputKey::Character('q'), KeyDirection::Release),
+                (OutputKey::Shift, KeyDirection::Release),
+                (OutputKey::Control, KeyDirection::Release),
             ]
         );
     }
