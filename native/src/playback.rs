@@ -2,7 +2,7 @@
 
 use crate::keyboard_output::{KeyEmitter, KeyboardOutput, KeyboardOutputError, OutputKey};
 use crate::notation::{
-    is_valid_key, parse_playback_chord, parse_timed_note_text,
+    get_keyboard_parts, is_valid_key, parse_playback_chord, parse_timed_note_text,
     parse_timed_note_text_preserving_source_order, sanitize_note_text, TimedAction, TimedEvent,
     TIMED_MARKER, TRANSPOSE_END, TRANSPOSE_START,
 };
@@ -366,55 +366,48 @@ fn build_plain_note_events(
         }
         ctrl_pending = parsed.ctrl_pending;
 
-        let no_ctrl: String = parsed
-            .no_ctrl
-            .into_iter()
-            .filter(|key| is_valid_key(*key))
-            .collect();
-        let with_ctrl: String = parsed
-            .with_ctrl
-            .into_iter()
-            .filter(|key| is_valid_key(*key))
-            .collect();
-
-        let mut has_note = false;
-        if !no_ctrl.is_empty() {
-            events.push(TimedEvent {
-                time_seconds,
-                key: no_ctrl.clone(),
-                action: TimedAction::Press,
-                ctrl: false,
-                transpose_target: None,
-            });
-            events.push(TimedEvent {
-                time_seconds: time_seconds + tap_seconds,
-                key: no_ctrl,
-                action: TimedAction::Release,
-                ctrl: false,
-                transpose_target: None,
-            });
-            has_note = true;
-        }
-        if !with_ctrl.is_empty() {
-            events.push(TimedEvent {
-                time_seconds,
-                key: with_ctrl.clone(),
-                action: TimedAction::Press,
-                ctrl: true,
-                transpose_target: None,
-            });
-            events.push(TimedEvent {
-                time_seconds: time_seconds + tap_seconds,
-                key: with_ctrl,
-                action: TimedAction::Release,
-                ctrl: true,
-                transpose_target: None,
-            });
-            has_note = true;
+        // Split a textual chord by its actual physical modifier state, not
+        // only by the Ctrl marker. Holding an unshifted key while Shift is
+        // acquired for another key can change how the target interprets the
+        // first key. Play modifier groups first and release each one before
+        // moving to the next group, matching the Trainer's practice order.
+        let mut modifier_groups: std::collections::BTreeMap<u8, String> =
+            std::collections::BTreeMap::new();
+        for (keys, ctrl) in [(&parsed.no_ctrl, false), (&parsed.with_ctrl, true)] {
+            for key in keys.iter().copied().filter(|key| is_valid_key(*key)) {
+                let (_, shifted) = get_keyboard_parts(key);
+                let modifier_mask = u8::from(ctrl) | (u8::from(shifted) << 1);
+                modifier_groups.entry(modifier_mask).or_default().push(key);
+            }
         }
 
-        if has_note {
-            time_seconds += interval_seconds;
+        let mut modifier_groups: Vec<(u8, String)> = modifier_groups.into_iter().collect();
+        modifier_groups.sort_by_key(|(mask, _)| (*mask == 0, *mask));
+
+        if !modifier_groups.is_empty() {
+            let mut group_time = time_seconds;
+            for (modifier_mask, keys) in modifier_groups {
+                let ctrl = modifier_mask & 1 != 0;
+                events.push(TimedEvent {
+                    time_seconds: group_time,
+                    key: keys.clone(),
+                    action: TimedAction::Press,
+                    ctrl,
+                    transpose_target: None,
+                });
+                group_time += tap_seconds;
+                events.push(TimedEvent {
+                    time_seconds: group_time,
+                    key: keys,
+                    action: TimedAction::Release,
+                    ctrl,
+                    transpose_target: None,
+                });
+            }
+            // Preserve the requested tempo whenever the note fits in one beat.
+            // If modifier conflicts require more phases than the beat allows,
+            // extend this note so no physical key/modifier groups overlap.
+            time_seconds = (time_seconds + interval_seconds).max(group_time);
         }
         index = parsed.next_index;
     }
@@ -734,6 +727,83 @@ mod tests {
             ctrl: false,
             transpose_target: None,
         }
+    }
+
+    #[test]
+    fn plain_chords_play_modifier_groups_first_and_release_between_groups() {
+        let events = build_plain_note_events("[d~sJG]", 0.5, 0.035);
+        assert_eq!(
+            events
+                .iter()
+                .map(|event| (
+                    event.time_seconds,
+                    event.key.as_str(),
+                    event.action,
+                    event.ctrl,
+                ))
+                .collect::<Vec<_>>(),
+            vec![
+                (0.0, "s", TimedAction::Press, true),
+                (0.035, "s", TimedAction::Release, true),
+                (0.035, "JG", TimedAction::Press, false),
+                (0.07, "JG", TimedAction::Release, false),
+                (0.07, "d", TimedAction::Press, false),
+                (0.105, "d", TimedAction::Release, false),
+            ]
+        );
+    }
+
+    #[test]
+    fn plain_chord_expands_beat_when_modifier_phases_would_overlap_next_note() {
+        let events = build_plain_note_events("[d~sJG] q", 0.05, 0.035);
+        assert_eq!(
+            events
+                .iter()
+                .map(|event| (event.time_seconds, event.key.as_str(), event.action))
+                .collect::<Vec<_>>(),
+            vec![
+                (0.0, "s", TimedAction::Press),
+                (0.035, "s", TimedAction::Release),
+                (0.035, "JG", TimedAction::Press),
+                (0.07, "JG", TimedAction::Release),
+                (0.07, "d", TimedAction::Press),
+                (0.105, "d", TimedAction::Release),
+                (0.105, "q", TimedAction::Press),
+                (0.14, "q", TimedAction::Release),
+            ]
+        );
+    }
+
+    #[test]
+    fn plain_chord_modifier_groups_do_not_overlap_at_keyboard_output() {
+        use crate::keyboard_output::{KeyDirection, KeyboardOutput, OutputKey};
+
+        let schedule = build_song_playback_schedule("[d~sJG]", 120, 1.0).unwrap();
+        let mut output = KeyboardOutput::new(RecordingEmitter::default());
+        for event in &schedule {
+            match event.action {
+                TimedAction::Press => output.press_chord(&event.key, event.ctrl).unwrap(),
+                TimedAction::Release => output.release_chord(&event.key).unwrap(),
+            }
+        }
+
+        assert_eq!(
+            output.emitter().events,
+            vec![
+                (OutputKey::Control, KeyDirection::Press),
+                (OutputKey::Character('s'), KeyDirection::Press),
+                (OutputKey::Character('s'), KeyDirection::Release),
+                (OutputKey::Control, KeyDirection::Release),
+                (OutputKey::Shift, KeyDirection::Press),
+                (OutputKey::Character('j'), KeyDirection::Press),
+                (OutputKey::Character('g'), KeyDirection::Press),
+                (OutputKey::Character('j'), KeyDirection::Release),
+                (OutputKey::Character('g'), KeyDirection::Release),
+                (OutputKey::Shift, KeyDirection::Release),
+                (OutputKey::Character('d'), KeyDirection::Press),
+                (OutputKey::Character('d'), KeyDirection::Release),
+            ]
+        );
     }
 
     #[test]
