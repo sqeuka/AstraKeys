@@ -40,8 +40,11 @@ pub struct PracticeNote {
     /// Zero-based position in the full extracted song, before start/count slicing.
     pub source_index: usize,
     pub time_seconds: Option<f64>,
-    /// Expected key-down to key-up duration for timed notation.
+    /// Common expected hold duration when every key shares the same duration.
+    /// Kept as a convenient summary for single notes and uniform chords.
     pub duration_seconds: Option<f64>,
+    /// Expected hold duration for each key, aligned with `keys`.
+    pub key_duration_seconds: Vec<Option<f64>>,
     pub key_modifiers: Vec<ModifierMask>,
 }
 
@@ -170,6 +173,7 @@ fn practice_note_from_token(
         source_index: 0,
         time_seconds,
         duration_seconds: None,
+        key_duration_seconds: vec![None; entries.len()],
         key_modifiers: entries.iter().map(|(_, modifiers)| *modifiers).collect(),
     })
 }
@@ -185,15 +189,13 @@ pub fn extract_practice_notes(
 
     if song.starts_with(TIMED_MARKER) {
         if let Ok(Some(events)) = parse_timed_note_text(source, 150.0, 120.0) {
-            // Pair repeated chords in FIFO order. Timed notation can repeat the
-            // same chord before an earlier instance is released.
-            let mut active: HashMap<String, VecDeque<(usize, f64)>> = HashMap::new();
+            // Track each physical key independently. Timed chords can have
+            // partial releases and different hold durations per member; FIFO
+            // queues also preserve overlapping repeated notes of one pitch.
+            let mut active: HashMap<char, VecDeque<(usize, f64)>> = HashMap::new();
 
             for event in events {
-                let mut signature_chars: Vec<char> = event.key.chars().collect();
-                signature_chars.sort_unstable();
-                let signature: String = signature_chars.into_iter().collect();
-
+                let mut seen = HashSet::new();
                 match event.action {
                     TimedAction::Press => {
                         if let Some(note) = practice_note_from_token(
@@ -202,21 +204,49 @@ pub fn extract_practice_notes(
                             event.ctrl,
                         ) {
                             let index = notes.len();
+                            let keys = note.keys.clone();
                             notes.push(note);
-                            active
-                                .entry(signature)
-                                .or_default()
-                                .push_back((index, event.time_seconds));
+                            for key in keys {
+                                if seen.insert(key) {
+                                    active.entry(key).or_default().push_back((
+                                        index,
+                                        event.time_seconds,
+                                    ));
+                                }
+                            }
                         }
                     }
                     TimedAction::Release => {
-                        if let Some((index, pressed_at)) = active
-                            .get_mut(&signature)
-                            .and_then(VecDeque::pop_front)
-                        {
-                            let duration = (event.time_seconds - pressed_at).max(0.0);
-                            notes[index].duration_seconds = Some(duration);
+                        for key in event.key.chars().filter(|key| seen.insert(*key)) {
+                            if let Some((index, pressed_at)) = active
+                                .get_mut(&key)
+                                .and_then(VecDeque::pop_front)
+                            {
+                                let duration = (event.time_seconds - pressed_at).max(0.0);
+                                if let Some(key_index) =
+                                    notes[index].keys.iter().position(|candidate| *candidate == key)
+                                {
+                                    notes[index].key_duration_seconds[key_index] = Some(duration);
+                                }
+                            }
                         }
+                    }
+                }
+            }
+
+            // Preserve the note-level duration only when it is unambiguous:
+            // every member of the chord has the same hold time.
+            for note in &mut notes {
+                let mut durations = note.key_duration_seconds.iter().flatten().copied();
+                if let Some(first) = durations.next() {
+                    if note.key_duration_seconds.iter().all(Option::is_some)
+                        && note
+                            .key_duration_seconds
+                            .iter()
+                            .flatten()
+                            .all(|duration| (duration - first).abs() <= 1e-9)
+                    {
+                        note.duration_seconds = Some(first);
                     }
                 }
             }
@@ -698,9 +728,12 @@ impl TrainerSession {
         if self.pending.is_empty() && self.pending_started_at.is_none() {
             self.pending_started_at = Some(timestamp);
         }
-        let expected_duration_seconds = self
-            .current()
-            .and_then(|note| note.duration_seconds);
+        let expected_duration_seconds = self.current().and_then(|note| {
+            let key_index = note.keys.iter().position(|expected| *expected == key);
+            key_index
+                .and_then(|index| note.key_duration_seconds.get(index).copied().flatten())
+                .or(note.duration_seconds)
+        });
         self.held_keys.insert(
             physical_key,
             HeldKey {
@@ -1328,6 +1361,41 @@ mod tests {
     }
 
     #[test]
+    fn timed_chord_extraction_keeps_per_key_hold_durations_for_partial_releases() {
+        let song = format!(
+            "{TIMED_MARKER}[qwe] {{0ms press}} e {{200ms release}} [qw] {{300ms release}}"
+        );
+        let notes = extract_practice_notes(&song, 0, None);
+        assert_eq!(notes.len(), 1);
+        assert_eq!(notes[0].keys, vec!['q', 'w', 'e']);
+        assert_eq!(
+            notes[0].key_duration_seconds,
+            vec![Some(0.3), Some(0.3), Some(0.2)]
+        );
+        assert_eq!(notes[0].duration_seconds, None);
+
+        let mut session = TrainerSession::new(notes, 160.0);
+        assert_eq!(
+            session.press('q', 1.0, TrainerInputModifiers::InferFromKey),
+            PracticeResult::Partial
+        );
+        assert_eq!(
+            session.press('w', 1.0, TrainerInputModifiers::InferFromKey),
+            PracticeResult::Partial
+        );
+        assert_eq!(
+            session.press('e', 1.0, TrainerInputModifiers::InferFromKey),
+            PracticeResult::Completed
+        );
+        assert_eq!(session.release('e', 1.2), HoldDurationResult::WithinTolerance);
+        assert_eq!(session.release('q', 1.3), HoldDurationResult::WithinTolerance);
+        assert_eq!(session.release('w', 1.3), HoldDurationResult::WithinTolerance);
+        assert_eq!(session.duration_scored(), 3);
+        assert_eq!(session.duration_accuracy(), Some(100));
+        assert!(session.mistakes().is_empty());
+    }
+
+    #[test]
     fn timed_hold_pairing_keeps_modifier_on_press_without_requiring_it_on_release() {
         let song = format!(
             "{TIMED_MARKER}~q {{0ms press}} q {{120ms release}}"
@@ -1460,6 +1528,7 @@ mod tests {
                 source_index: 0,
                 time_seconds: Some(0.0),
                 duration_seconds: None,
+                key_duration_seconds: Vec::new(),
                 key_modifiers: vec![ModifierMask::default()],
             },
             PracticeNote {
@@ -1467,6 +1536,7 @@ mod tests {
                 source_index: 1,
                 time_seconds: Some(1.0),
                 duration_seconds: None,
+                key_duration_seconds: Vec::new(),
                 key_modifiers: vec![ModifierMask::CTRL, ModifierMask::default()],
             },
         ];
@@ -1730,6 +1800,7 @@ mod tests {
                 source_index: 0,
                 time_seconds: Some(0.0),
                 duration_seconds: None,
+                key_duration_seconds: Vec::new(),
                 key_modifiers: vec![ModifierMask::default()],
             },
             PracticeNote {
@@ -1737,6 +1808,7 @@ mod tests {
                 source_index: 1,
                 time_seconds: Some(0.5),
                 duration_seconds: None,
+                key_duration_seconds: Vec::new(),
                 key_modifiers: vec![ModifierMask::default()],
             },
         ];
@@ -1879,6 +1951,7 @@ mod tests {
                 source_index: 0,
                 time_seconds: Some(0.0),
                 duration_seconds: None,
+                key_duration_seconds: Vec::new(),
                 key_modifiers: vec![ModifierMask::CTRL, ModifierMask::SHIFT],
             },
             PracticeNote {
@@ -1886,6 +1959,7 @@ mod tests {
                 source_index: 1,
                 time_seconds: Some(0.5),
                 duration_seconds: None,
+                key_duration_seconds: Vec::new(),
                 key_modifiers: vec![ModifierMask::default()],
             },
         ];
