@@ -121,8 +121,12 @@ fn practice_note_from_token(
         if character == '[' || character == ']' {
             continue;
         }
-        if character == '~' && !ctrl_all {
-            ctrl_pending = true;
+        if character == '~' {
+            if !ctrl_all {
+                ctrl_pending = true;
+            }
+            // Tilde is notation syntax even when an outer marker applies
+            // Ctrl to the entire chord; it must never become a piano key.
             continue;
         }
         if !is_valid_key(character) {
@@ -1918,6 +1922,21 @@ mod tests {
             vec![ModifierGroup {
                 modifiers: ModifierMask::default(),
                 keys: vec!['q', 'w'],
+            }]
+        );
+    }
+
+
+    #[test]
+    fn outer_ctrl_marker_applies_to_chord_without_treating_inner_marker_as_a_key() {
+        let notes = extract_practice_notes("~[q~we]", 0, None);
+        assert_eq!(notes.len(), 1);
+        assert_eq!(notes[0].keys, vec!['q', 'w', 'e']);
+        assert_eq!(
+            notes[0].modifier_groups(),
+            vec![ModifierGroup {
+                modifiers: ModifierMask::CTRL,
+                keys: vec!['q', 'w', 'e'],
             }]
         );
     }
