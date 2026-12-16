@@ -1,0 +1,1390 @@
+import { HorizontalBox, VerticalBox, TextEdit, ScrollView } from "std-widgets.slint";
+
+export struct SongItem {
+    title: string,
+    detail: string,
+}
+
+component NavItem inherits Rectangle {
+    in property <string> caption;
+    in property <bool> selected: false;
+    callback chosen();
+
+    height: 42px;
+    border-radius: 9px;
+    background: selected ? #2a2418 : #151b23;
+
+    HorizontalBox {
+        padding-left: 12px;
+        padding-right: 12px;
+        spacing: 11px;
+        alignment: center;
+
+        Rectangle {
+            width: 4px;
+            height: 18px;
+            border-radius: 2px;
+            background: selected ? #e2b95c : #151b23;
+        }
+
+        Text {
+            text: caption;
+            color: selected ? #f3d58c : #9aa8b8;
+            font-size: 13px;
+            font-weight: selected ? 650 : 450;
+            vertical-alignment: center;
+        }
+    }
+
+    TouchArea {
+        clicked => { root.chosen(); }
+    }
+}
+
+component ActionButton inherits Rectangle {
+    in property <string> caption;
+    in property <bool> primary: false;
+    callback clicked();
+
+    height: 40px;
+    border-radius: 9px;
+    background: primary ? #d9b45f : #202a36;
+    border-width: primary ? 0px : 1px;
+    border-color: #344252;
+
+    Text {
+        text: caption;
+        color: primary ? #17140e : #e6edf5;
+        font-size: 13px;
+        font-weight: 650;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+
+    TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
+component OptionToggle inherits Rectangle {
+    in property <string> caption;
+    in-out property <bool> checked: false;
+
+    height: 32px;
+    border-radius: 8px;
+    background: #141c25;
+    border-width: 1px;
+    border-color: checked ? #806632 : #2c3948;
+
+    HorizontalBox {
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 9px;
+        alignment: center;
+
+        Rectangle {
+            width: 15px;
+            height: 15px;
+            border-radius: 4px;
+            border-width: 1px;
+            border-color: checked ? #d9b45f : #657487;
+            background: checked ? #d9b45f : #0e141b;
+
+            Text {
+                text: checked ? "✓" : "";
+                color: #17140e;
+                font-size: 11px;
+                font-weight: 800;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+
+        Text {
+            text: caption;
+            color: #c5ced8;
+            font-size: 10px;
+            vertical-alignment: center;
+        }
+
+        Rectangle { horizontal-stretch: 1; }
+    }
+
+    TouchArea {
+        clicked => { root.checked = !root.checked; }
+    }
+}
+
+component SongRow inherits Rectangle {
+    in property <string> song-title;
+    in property <string> detail;
+    in property <bool> active: false;
+    callback chosen();
+
+    height: 56px;
+    border-radius: 8px;
+    background: active ? #292419 : #171e27;
+    border-width: active ? 1px : 0px;
+    border-color: #66532d;
+
+    HorizontalBox {
+        padding-left: 12px;
+        padding-right: 12px;
+        spacing: 10px;
+        alignment: center;
+
+        Rectangle {
+            width: 3px;
+            height: 28px;
+            border-radius: 2px;
+            background: active ? #e0b85d : #354353;
+        }
+
+        VerticalBox {
+            spacing: 3px;
+            Text {
+                text: song-title;
+                color: #e9edf3;
+                font-size: 13px;
+                font-weight: 600;
+            }
+            Text {
+                text: detail;
+                color: #8493a4;
+                font-size: 10px;
+            }
+        }
+
+        Rectangle { horizontal-stretch: 1; }
+
+        Text {
+            text: active ? "SELECTED" : "···";
+            color: active ? #e2bd69 : #6f7d8c;
+            font-size: 9px;
+            font-weight: 700;
+        }
+    }
+
+    TouchArea {
+        clicked => { root.chosen(); }
+    }
+}
+
+export component MainWindow inherits Window {
+    title: "AstraKeys · Native Preview";
+    preferred-width: 1180px;
+    preferred-height: 760px;
+    min-width: 940px;
+    min-height: 640px;
+    background: #0b0f14;
+
+    in-out property <string> active-section: "player";
+    in-out property <string> status: "Loading local playlist…";
+    in-out property <bool> playback-active: false;
+    in-out property <bool> audio-playback-active: false;
+    in-out property <string> playback-bpm-label: "120 BPM";
+    in-out property <bool> playback-with-pedal: false;
+    in-out property <string> playback-pedal-keys-text: "- = [ ]";
+    in-out property <string> midi-import-path: "";
+    in-out property <bool> midi-import-include-drums: false;
+    in-out property <bool> midi-import-respect-sustain: true;
+    in-out property <string> midi-import-bpm: "120";
+    in-out property <string> midi-import-subdivisions: "4";
+    in-out property <string> midi-import-chord-window: "30";
+    in-out property <string> midi-import-max-chord: "0";
+    in-out property <string> midi-import-min-velocity: "0";
+    in-out property <string> midi-import-min-duration: "0";
+    in-out property <string> midi-import-wrap: "0";
+    in-out property <string> midi-import-range-mode: "ctrl";
+    in-out property <string> midi-import-timing-mode: "pedal_grid";
+    in-out property <bool> midi-import-advanced-open: false;
+    in-out property <bool> midi-import-rests: false;
+    in property <[SongItem]> songs: [];
+    in property <string> song-count: "0 SONGS";
+    in property <string> content-count: "0 chars";
+    in property <bool> has-songs: false;
+    in-out property <int> selected-song: -1;
+    in-out property <string> edit-title: "";
+    in-out property <string> edit-content: "";
+    in property <bool> save-enabled: true;
+    in-out property <string> trainer-song: "No song selected";
+    in-out property <string> trainer-current-note: "—";
+    in-out property <string> trainer-next-notes: "Choose a song in the Editor first.";
+    in-out property <string> trainer-progress: "0%";
+    in-out property <string> trainer-accuracy: "—";
+    in-out property <string> trainer-rhythm: "—";
+    in-out property <string> trainer-duration: "—";
+    in-out property <string> trainer-correct: "0";
+    in-out property <string> trainer-wrong: "0";
+    in-out property <string> trainer-hint: "No song selected.";
+    in-out property <string> trainer-result-summary: "No session yet.";
+    in-out property <string> trainer-error-history: "No mistakes recorded.";
+    in-out property <string> trainer-feedback: "Choose a song with notes to begin.";
+    in-out property <int> trainer-feedback-mode: 0;
+    in-out property <bool> trainer-flash-active: false;
+    in-out property <color> trainer-flash-color: #d9b45f;
+    in-out property <string> trainer-flash-color-hex: "#D9B45F";
+    in-out property <bool> trainer-global-input-enabled: false;
+    in-out property <bool> trainer-paused: false;
+    in-out property <string> trainer-range-start: "1";
+    in-out property <string> trainer-range-end: "";
+    in-out property <string> trainer-range-summary: "All notes";
+
+    callback section-selected(string);
+    callback play-requested();
+    callback playback-stop-requested();
+    callback audio-preview-requested();
+    callback audio-stop-requested();
+    callback playback-bpm-adjust(int);
+    callback playback-mode-changed(bool);
+    callback playback-pedal-keys-save-requested(string);
+    callback playback-pedal-keys-reset-requested();
+    callback midi-export-requested();
+    callback midi-import-requested();
+    callback add-song-requested();
+    callback save-song-requested();
+    callback remove-song-requested();
+    callback song-selected(int);
+    callback trainer-key-pressed(string, bool, bool, bool, bool);
+    callback trainer-key-released(string);
+    callback trainer-input-focus-lost();
+    callback trainer-restart-requested();
+    callback trainer-pause-toggled(bool);
+    callback trainer-feedback-mode-changed(int);
+    callback trainer-feedback-color-changed(string);
+    callback trainer-global-input-toggled(bool);
+    callback trainer-range-changed(string, string);
+    callback about-requested();
+
+    VerticalBox {
+        spacing: 0px;
+
+        Rectangle {
+            height: 66px;
+            background: #111820;
+
+            HorizontalBox {
+                padding-left: 24px;
+                padding-right: 22px;
+                spacing: 14px;
+                alignment: center;
+
+                Rectangle {
+                    width: 32px;
+                    height: 32px;
+                    border-radius: 9px;
+                    background: #d9b45f;
+                    Text {
+                        text: "A";
+                        color: #17140e;
+                        font-size: 19px;
+                        font-weight: 800;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+
+                VerticalBox {
+                    spacing: 1px;
+                    Text {
+                        text: "AstraKeys";
+                        color: #f0f3f6;
+                        font-size: 16px;
+                        font-weight: 700;
+                    }
+                    Text {
+                        text: "NATIVE PREVIEW";
+                        color: #8795a5;
+                        font-size: 9px;
+                        letter-spacing: 1.1px;
+                    }
+                }
+
+                Rectangle { horizontal-stretch: 1; }
+
+                Text {
+                    text: "RUST  ·  SLINT";
+                    color: #b7a16d;
+                    font-size: 10px;
+                    font-weight: 650;
+                }
+
+                ActionButton {
+                    caption: "About";
+                    clicked => { root.about-requested(); }
+                }
+            }
+        }
+
+        HorizontalBox {
+            spacing: 0px;
+
+            Rectangle {
+                width: 210px;
+                background: #10161e;
+
+                VerticalBox {
+                    padding: 18px;
+                    spacing: 9px;
+
+                    Text {
+                        text: "WORKSPACES";
+                        color: #6f8092;
+                        font-size: 10px;
+                        font-weight: 700;
+                        letter-spacing: 1.2px;
+                    }
+
+                    NavItem {
+                        caption: "Player";
+                        selected: root.active-section == "player";
+                        chosen => {
+                            root.active-section = "player";
+                            root.section-selected("player");
+                        }
+                    }
+                    NavItem {
+                        caption: "Trainer";
+                        selected: root.active-section == "trainer";
+                        chosen => {
+                            root.active-section = "trainer";
+                            root.section-selected("trainer");
+                        }
+                    }
+                    NavItem {
+                        caption: "Editor";
+                        selected: root.active-section == "editor";
+                        chosen => {
+                            root.active-section = "editor";
+                            root.section-selected("editor");
+                        }
+                    }
+                    NavItem {
+                        caption: "Converter";
+                        selected: root.active-section == "converter";
+                        chosen => {
+                            root.active-section = "converter";
+                            root.section-selected("converter");
+                        }
+                    }
+
+                    Rectangle {
+                        height: 1px;
+                        background: #27323f;
+                    }
+
+                    Rectangle {
+                        background: #17212b;
+                        border-radius: 8px;
+                        VerticalBox {
+                            padding: 11px;
+                            spacing: 5px;
+                            Text {
+                                text: "SAFE PREVIEW";
+                                color: #e4c57f;
+                                font-size: 11px;
+                                font-weight: 700;
+                            }
+                            Text {
+                                text: "Your desktop playlist is copied once. Native edits stay in a separate folder.";
+                                color: #8d9bab;
+                                font-size: 10px;
+                                wrap: word-wrap;
+                            }
+                        }
+                    }
+
+                    Rectangle { vertical-stretch: 1; }
+
+                    Text {
+                        text: "AstraKeys · experimental";
+                        color: #657487;
+                        font-size: 10px;
+                    }
+                }
+            }
+
+            Rectangle {
+                horizontal-stretch: 1;
+                background: #0b1016;
+
+                VerticalBox {
+                    padding: 24px;
+                    spacing: 16px;
+
+                    HorizontalBox {
+                        spacing: 10px;
+                        alignment: center;
+
+                        VerticalBox {
+                            spacing: 4px;
+                            Text {
+                                text: root.active-section == "player" ? "Your playlist" : root.active-section == "trainer" ? "Trainer preview" : root.active-section == "editor" ? "Composition editor" : "MIDI converter";
+                                color: #edf1f5;
+                                font-size: 23px;
+                                font-weight: 700;
+                            }
+                            Text {
+                                text: root.active-section == "trainer"
+                                    ? "Practice the selected song. Rhythm scoring is available for timed notation."
+                                    : root.active-section == "converter"
+                                        ? "Export the selected composition as a Standard MIDI file."
+                                        : "Edit songs locally. The original AstraKeys playlist remains untouched.";
+                                color: #8492a2;
+                                font-size: 11px;
+                            }
+                        }
+
+                        Rectangle { horizontal-stretch: 1; }
+
+                        if root.active-section != "trainer" && root.active-section != "converter": ActionButton {
+                            caption: "＋  Add song";
+                            primary: true;
+                            clicked => { root.add-song-requested(); }
+                        }
+                    }
+
+                    if root.active-section == "trainer": Rectangle {
+                        horizontal-stretch: 1;
+                        background: #121a23;
+                        border-radius: 14px;
+                        border-width: 1px;
+                        border-color: #293746;
+
+                        VerticalBox {
+                            padding: 22px;
+                            spacing: 16px;
+
+                            HorizontalBox {
+                                alignment: center;
+                                Text {
+                                    text: "PRACTICE SESSION";
+                                    color: #d9b45f;
+                                    font-size: 10px;
+                                    font-weight: 750;
+                                    letter-spacing: 1.2px;
+                                }
+                                Rectangle { horizontal-stretch: 1; }
+                                Text {
+                                    text: root.trainer-song;
+                                    color: #a4b1c0;
+                                    font-size: 10px;
+                                }
+                            }
+
+                            Rectangle {
+                                height: 1px;
+                                background: #2a3745;
+                            }
+
+                            HorizontalBox {
+                                spacing: 14px;
+
+                                Rectangle {
+                                    horizontal-stretch: 1;
+                                    background: #0d131a;
+                                    border-radius: 12px;
+                                    border-width: 1px;
+                                    border-color: #344252;
+
+                                    VerticalBox {
+                                        padding: 18px;
+                                        spacing: 6px;
+                                        Text {
+                                            text: "CURRENT NOTE";
+                                            color: #d9b45f;
+                                            font-size: 10px;
+                                            font-weight: 700;
+                                            letter-spacing: 1px;
+                                        }
+                                        Text {
+                                            text: root.trainer-current-note;
+                                            color: #f3d58c;
+                                            font-size: 42px;
+                                            font-weight: 800;
+                                            horizontal-alignment: center;
+                                            vertical-alignment: center;
+                                        }
+                                        Text {
+                                            text: root.trainer-hint;
+                                            color: #aab6c4;
+                                            font-size: 12px;
+                                            horizontal-alignment: center;
+                                            wrap: word-wrap;
+                                        }
+                                    }
+                                }
+
+                                Rectangle {
+                                    width: 210px;
+                                    background: #0d131a;
+                                    border-radius: 12px;
+                                    border-width: 1px;
+                                    border-color: #344252;
+
+                                    VerticalBox {
+                                        padding: 16px;
+                                        spacing: 12px;
+                                        Text {
+                                            text: "SESSION";
+                                            color: #d9b45f;
+                                            font-size: 10px;
+                                            font-weight: 700;
+                                            letter-spacing: 1px;
+                                        }
+                                        HorizontalBox {
+                                            alignment: center;
+                                            Text { text: "Progress"; color: #98a7b7; font-size: 11px; }
+                                            Rectangle { horizontal-stretch: 1; }
+                                            Text { text: root.trainer-progress; color: #edf1f5; font-size: 14px; font-weight: 700; }
+                                        }
+                                        HorizontalBox {
+                                            alignment: center;
+                                            Text { text: "Accuracy"; color: #98a7b7; font-size: 11px; }
+                                            Rectangle { horizontal-stretch: 1; }
+                                            Text { text: root.trainer-accuracy; color: #edf1f5; font-size: 14px; font-weight: 700; }
+                                        }
+                                        HorizontalBox {
+                                            alignment: center;
+                                            Text { text: "Rhythm"; color: #98a7b7; font-size: 11px; }
+                                            Rectangle { horizontal-stretch: 1; }
+                                            Text { text: root.trainer-rhythm; color: #edf1f5; font-size: 14px; font-weight: 700; }
+                                        }
+                                        HorizontalBox {
+                                            alignment: center;
+                                            Text { text: "Hold"; color: #98a7b7; font-size: 11px; }
+                                            Rectangle { horizontal-stretch: 1; }
+                                            Text { text: root.trainer-duration; color: #edf1f5; font-size: 14px; font-weight: 700; }
+                                        }
+                                        Rectangle { height: 1px; background: #2a3745; }
+                                        HorizontalBox {
+                                            alignment: center;
+                                            Text { text: "Correct"; color: #98a7b7; font-size: 11px; }
+                                            Rectangle { horizontal-stretch: 1; }
+                                            Text { text: root.trainer-correct; color: #d9c18a; font-size: 12px; font-weight: 700; }
+                                        }
+                                        HorizontalBox {
+                                            alignment: center;
+                                            Text { text: "Wrong"; color: #98a7b7; font-size: 11px; }
+                                            Rectangle { horizontal-stretch: 1; }
+                                            Text { text: root.trainer-wrong; color: #d9a09a; font-size: 12px; font-weight: 700; }
+                                        }
+                                    }
+                                }
+                            }
+
+                            Rectangle {
+                                background: #0d131a;
+                                border-radius: 10px;
+                                border-width: 1px;
+                                border-color: #2b3948;
+                                VerticalBox {
+                                    padding: 14px;
+                                    spacing: 7px;
+                                    Text {
+                                        text: "UP NEXT";
+                                        color: #d9b45f;
+                                        font-size: 9px;
+                                        font-weight: 750;
+                                        letter-spacing: 1px;
+                                    }
+                                    Text {
+                                        text: root.trainer-next-notes;
+                                        color: #c3ceda;
+                                        font-size: 14px;
+                                        wrap: word-wrap;
+                                    }
+                                }
+                            }
+
+                            HorizontalBox {
+                                spacing: 6px;
+                                alignment: center;
+                                Text {
+                                    text: "PRACTICE NOTES";
+                                    color: #a4b1c0;
+                                    font-size: 9px;
+                                    font-weight: 700;
+                                }
+                                Text { text: "From"; color: #8795a5; font-size: 10px; }
+                                Rectangle {
+                                    width: 58px;
+                                    height: 32px;
+                                    background: #0d131a;
+                                    border-radius: 7px;
+                                    border-width: 1px;
+                                    border-color: #354252;
+                                    TextInput {
+                                        enabled: !root.trainer-global-input-enabled;
+                                        text <=> root.trainer-range-start;
+                                        color: #edf1f5;
+                                        font-size: 11px;
+                                        horizontal-alignment: center;
+                                        vertical-alignment: center;
+                                        accepted => {
+                                            root.trainer-range-changed(root.trainer-range-start, root.trainer-range-end);
+                                        }
+                                    }
+                                }
+                                Text { text: "To"; color: #8795a5; font-size: 10px; }
+                                Rectangle {
+                                    width: 58px;
+                                    height: 32px;
+                                    background: #0d131a;
+                                    border-radius: 7px;
+                                    border-width: 1px;
+                                    border-color: #354252;
+                                    TextInput {
+                                        enabled: !root.trainer-global-input-enabled;
+                                        text <=> root.trainer-range-end;
+                                        color: #edf1f5;
+                                        font-size: 11px;
+                                        horizontal-alignment: center;
+                                        vertical-alignment: center;
+                                        accepted => {
+                                            root.trainer-range-changed(root.trainer-range-start, root.trainer-range-end);
+                                        }
+                                    }
+                                }
+                                ActionButton {
+                                    width: 88px;
+                                    caption: "Apply range";
+                                    primary: true;
+                                    clicked => {
+                                        root.trainer-range-changed(root.trainer-range-start, root.trainer-range-end);
+                                    }
+                                }
+                                Rectangle { horizontal-stretch: 1; }
+                                Text {
+                                    text: root.trainer-range-summary;
+                                    color: #c3ceda;
+                                    font-size: 10px;
+                                }
+                            }
+
+                            HorizontalBox {
+                                spacing: 6px;
+                                alignment: center;
+                                Text {
+                                    text: "ERROR FEEDBACK";
+                                    color: #a4b1c0;
+                                    font-size: 9px;
+                                    font-weight: 700;
+                                }
+                                ActionButton {
+                                    width: 54px;
+                                    caption: "Text";
+                                    primary: root.trainer-feedback-mode == 0;
+                                    clicked => { root.trainer-feedback-mode-changed(0); }
+                                }
+                                ActionButton {
+                                    width: 58px;
+                                    caption: "Flash";
+                                    primary: root.trainer-feedback-mode == 1;
+                                    clicked => { root.trainer-feedback-mode-changed(1); }
+                                }
+                                ActionButton {
+                                    width: 50px;
+                                    caption: "Off";
+                                    primary: root.trainer-feedback-mode == 2;
+                                    clicked => { root.trainer-feedback-mode-changed(2); }
+                                }
+                                ActionButton {
+                                    width: 108px;
+                                    caption: root.trainer-global-input-enabled ? "Global input: On" : "Global input: Off";
+                                    primary: root.trainer-global-input-enabled;
+                                    clicked => {
+                                        root.trainer-global-input-toggled(!root.trainer-global-input-enabled);
+                                    }
+                                }
+                                Rectangle { horizontal-stretch: 1; }
+                                Text {
+                                    text: "HEX";
+                                    color: #8795a5;
+                                    font-size: 9px;
+                                }
+                                Rectangle {
+                                    width: 86px;
+                                    height: 34px;
+                                    background: #0d131a;
+                                    border-radius: 7px;
+                                    border-width: 1px;
+                                    border-color: #354252;
+                                    TextInput {
+                                        enabled: !root.trainer-global-input-enabled;
+                                        text <=> root.trainer-flash-color-hex;
+                                        color: #edf1f5;
+                                        font-size: 11px;
+                                        vertical-alignment: center;
+                                        horizontal-alignment: center;
+                                        accepted => {
+                                            root.trainer-feedback-color-changed(root.trainer-flash-color-hex);
+                                        }
+                                    }
+                                }
+                            }
+
+                            Rectangle {
+                                height: 120px;
+                                background: root.trainer-flash-active ? root.trainer-flash-color : #161f29;
+                                border-radius: 11px;
+                                border-width: 1px;
+                                border-color: #3a4653;
+
+                                FocusScope {
+                                    width: 100%;
+                                    height: 100%;
+                                    focus-on-click: true;
+                                    key-pressed(event) => {
+                                        if (root.active-section == "trainer") {
+                                            if (!root.trainer-paused && !root.trainer-global-input-enabled && !event.repeat) {
+                                                root.trainer-key-pressed(
+                                                    event.text,
+                                                    event.modifiers.control,
+                                                    event.modifiers.shift,
+                                                    event.modifiers.alt,
+                                                    event.repeat
+                                                );
+                                            }
+                                            accept
+                                        } else {
+                                            reject
+                                        }
+                                    }
+                                    key-released(event) => {
+                                        if (root.active-section == "trainer") {
+                                            if (!root.trainer-paused && !root.trainer-global-input-enabled) {
+                                                root.trainer-key-released(event.text);
+                                            }
+                                            accept
+                                        } else {
+                                            reject
+                                        }
+                                    }
+                                    focus-lost(reason) => {
+                                        root.trainer-input-focus-lost();
+                                    }
+
+                                    VerticalBox {
+                                        padding: 14px;
+                                        spacing: 6px;
+                                        Text {
+                                            text: "KEYBOARD INPUT AREA";
+                                            color: #e2bd69;
+                                            font-size: 10px;
+                                            font-weight: 750;
+                                            letter-spacing: 1px;
+                                            horizontal-alignment: center;
+                                        }
+                                        Text {
+                                            text: root.trainer-paused
+                                                ? "Practice is paused. Press Resume when you are ready."
+                                                : root.trainer-global-input-enabled
+                                                    ? "Global input is on. Play in your piano/game window; key events pass through."
+                                                    : "Click here to focus, then play the notes with your keyboard.";
+                                            color: #a4b1c0;
+                                            font-size: 12px;
+                                            horizontal-alignment: center;
+                                            vertical-alignment: center;
+                                            wrap: word-wrap;
+                                        }
+                                        Text {
+                                            text: root.trainer-feedback;
+                                            color: #e3e9ef;
+                                            font-size: 11px;
+                                            horizontal-alignment: center;
+                                            wrap: word-wrap;
+                                        }
+                                    }
+                                }
+                            }
+
+                            Rectangle {
+                                background: #0d131a;
+                                border-radius: 10px;
+                                border-width: 1px;
+                                border-color: #2b3948;
+                                VerticalBox {
+                                    padding: 12px;
+                                    spacing: 6px;
+                                    Text {
+                                        text: "SESSION RESULT";
+                                        color: #d9b45f;
+                                        font-size: 9px;
+                                        font-weight: 750;
+                                        letter-spacing: 1px;
+                                    }
+                                    Text {
+                                        text: root.trainer-result-summary;
+                                        color: #edf1f5;
+                                        font-size: 12px;
+                                        font-weight: 650;
+                                        wrap: word-wrap;
+                                    }
+                                    ScrollView {
+                                        height: 76px;
+                                        content-width: self.width;
+                                        horizontal-scrollbar-policy: always-off;
+                                        VerticalBox {
+                                            Text {
+                                                text: root.trainer-error-history;
+                                                color: #aebac7;
+                                                font-size: 10px;
+                                                wrap: word-wrap;
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            HorizontalBox {
+                                alignment: center;
+                                Text {
+                                    text: root.trainer-global-input-enabled
+                                        ? "Global capture is enabled for this Trainer session."
+                                        : "Local keyboard input requires focus in the practice area.";
+                                    color: #758597;
+                                    font-size: 10px;
+                                }
+                                Rectangle { horizontal-stretch: 1; }
+                                ActionButton {
+                                    width: 86px;
+                                    caption: root.trainer-paused ? "Resume" : "Pause";
+                                    primary: root.trainer-paused;
+                                    clicked => { root.trainer-pause-toggled(!root.trainer-paused); }
+                                }
+                                ActionButton {
+                                    caption: "↻  Restart";
+                                    primary: true;
+                                    clicked => { root.trainer-restart-requested(); }
+                                }
+                            }
+                        }
+                    }
+
+                    if root.active-section != "trainer": HorizontalBox {
+                        spacing: 14px;
+                        vertical-stretch: 1;
+
+                        Rectangle {
+                            horizontal-stretch: 6;
+                            background: #121a23;
+                            border-radius: 13px;
+                            border-width: 1px;
+                            border-color: #25313f;
+
+                            VerticalBox {
+                                padding: 18px;
+                                spacing: 10px;
+
+                                Text {
+                                    text: "SONG TITLE";
+                                    color: #d8b45e;
+                                    font-size: 10px;
+                                    font-weight: 750;
+                                    letter-spacing: 1.1px;
+                                }
+
+                                Rectangle {
+                                    height: 44px;
+                                    background: #0d131a;
+                                    border-radius: 8px;
+                                    border-width: 1px;
+                                    border-color: #2b3948;
+                                    HorizontalBox {
+                                        padding-left: 10px;
+                                        padding-right: 10px;
+                                        alignment: center;
+                                        TextInput {
+                                            text <=> root.edit-title;
+                                            color: #edf1f5;
+                                            font-size: 14px;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+                                }
+
+                                HorizontalBox {
+                                    alignment: center;
+                                    Text {
+                                        text: "NOTATION";
+                                        color: #d8b45e;
+                                        font-size: 10px;
+                                        font-weight: 750;
+                                        letter-spacing: 1.1px;
+                                    }
+                                    Rectangle { horizontal-stretch: 1; }
+                                    Text {
+                                        text: root.content-count;
+                                        color: #718094;
+                                        font-size: 9px;
+                                    }
+                                }
+
+                                TextEdit {
+                                    text <=> root.edit-content;
+                                    font-size: 13px;
+                                    vertical-stretch: 1;
+                                    min-height: 220px;
+                                }
+
+                                if root.active-section != "converter": HorizontalBox {
+                                    spacing: 9px;
+                                    alignment: center;
+                                    ActionButton {
+                                        caption: "Save changes";
+                                        primary: true;
+                                        clicked => { root.save-song-requested(); }
+                                    }
+                                    ActionButton {
+                                        caption: "Remove";
+                                        clicked => { root.remove-song-requested(); }
+                                    }
+                                }
+                                if root.active-section == "converter": VerticalBox {
+                                    spacing: 8px;
+                                    Text {
+                                        text: "MIDI / KAR file path";
+                                        color: #d9b45f;
+                                        font-size: 10px;
+                                        font-weight: 700;
+                                    }
+                                    TextInput {
+                                        text <=> root.midi-import-path;
+                                        color: #edf1f5;
+                                        font-size: 11px;
+                                    }
+                                    ActionButton {
+                                        caption: root.midi-import-advanced-open ? "Hide conversion options" : "Show conversion options";
+                                        clicked => {
+                                            root.midi-import-advanced-open = !root.midi-import-advanced-open;
+                                        }
+                                    }
+                                    if root.midi-import-advanced-open: ScrollView {
+                                        height: 190px;
+                                        content-width: self.width;
+                                        horizontal-scrollbar-policy: always-off;
+                                        VerticalBox {
+                                            spacing: 8px;
+                                            OptionToggle {
+                                                caption: "Include drums (MIDI channel 10)";
+                                                checked <=> root.midi-import-include-drums;
+                                            }
+                                            OptionToggle {
+                                                caption: "Respect sustain pedal (CC64)";
+                                                checked <=> root.midi-import-respect-sustain;
+                                            }
+                                            HorizontalBox {
+                                                spacing: 6px;
+                                                VerticalBox {
+                                                    spacing: 2px;
+                                                    Text { text: "BPM"; color: #8492a1; font-size: 9px; }
+                                                    TextInput { width: 58px; height: 25px; text <=> root.midi-import-bpm; color: #edf1f5; font-size: 10px; }
+                                                }
+                                                VerticalBox {
+                                                    spacing: 2px;
+                                                    Text { text: "Divisions"; color: #8492a1; font-size: 9px; }
+                                                    TextInput { width: 58px; height: 25px; text <=> root.midi-import-subdivisions; color: #edf1f5; font-size: 10px; }
+                                                }
+                                                VerticalBox {
+                                                    spacing: 2px;
+                                                    Text { text: "Chord ms"; color: #8492a1; font-size: 9px; }
+                                                    TextInput { width: 58px; height: 25px; text <=> root.midi-import-chord-window; color: #edf1f5; font-size: 10px; }
+                                                }
+                                                VerticalBox {
+                                                    spacing: 2px;
+                                                    Text { text: "Max chord"; color: #8492a1; font-size: 9px; }
+                                                    TextInput { width: 58px; height: 25px; text <=> root.midi-import-max-chord; color: #edf1f5; font-size: 10px; }
+                                                }
+                                            }
+                                            HorizontalBox {
+                                                spacing: 6px;
+                                                VerticalBox {
+                                                    spacing: 2px;
+                                                    Text { text: "Min velocity"; color: #8492a1; font-size: 9px; }
+                                                    TextInput { width: 68px; height: 25px; text <=> root.midi-import-min-velocity; color: #edf1f5; font-size: 10px; }
+                                                }
+                                                VerticalBox {
+                                                    spacing: 2px;
+                                                    Text { text: "Min duration ms"; color: #8492a1; font-size: 9px; }
+                                                    TextInput { width: 76px; height: 25px; text <=> root.midi-import-min-duration; color: #edf1f5; font-size: 10px; }
+                                                }
+                                                VerticalBox {
+                                                    spacing: 2px;
+                                                    Text { text: "Tokens / line"; color: #8492a1; font-size: 9px; }
+                                                    TextInput { width: 68px; height: 25px; text <=> root.midi-import-wrap; color: #edf1f5; font-size: 10px; }
+                                                }
+                                            }
+                                            ActionButton {
+                                                caption: root.midi-import-range-mode == "ctrl" ? "Range: Full keyboard" : root.midi-import-range-mode == "fold" ? "Range: Fold into keyboard" : "Range: Skip outside keyboard";
+                                                clicked => {
+                                                    root.midi-import-range-mode = root.midi-import-range-mode == "ctrl" ? "fold" : root.midi-import-range-mode == "fold" ? "drop" : "ctrl";
+                                                }
+                                            }
+                                            ActionButton {
+                                                caption: root.midi-import-timing-mode == "pedal_grid" ? "Timing: 0.1 ms precise" : root.midi-import-timing-mode == "exact" ? "Timing: Exact milliseconds" : "Timing: BPM grid";
+                                                clicked => {
+                                                    root.midi-import-timing-mode = root.midi-import-timing-mode == "pedal_grid" ? "exact" : root.midi-import-timing-mode == "exact" ? "grid" : "pedal_grid";
+                                                }
+                                            }
+                                            OptionToggle {
+                                                caption: "Insert rests in quantized output";
+                                                checked <=> root.midi-import-rests;
+                                            }
+                                        }
+                                    }
+                                    ActionButton {
+                                        caption: "Import MIDI → playlist";
+                                        primary: true;
+                                        clicked => { root.midi-import-requested(); }
+                                    }
+                                    ActionButton {
+                                        caption: "Export Standard MIDI (.mid)";
+                                        clicked => { root.midi-export-requested(); }
+                                    }
+                                    Text {
+                                        text: "Default preserves starts and releases at 0.1 ms. Optional exact-ms or BPM-grid timing, chord handling, range conversion and note filters are in conversion options.";
+                                        color: #8190a0;
+                                        font-size: 9px;
+                                        wrap: word-wrap;
+                                    }
+                                }
+
+                                Text {
+                                    text: root.save-enabled ? "Changes are saved in the native preview folder." : "Saving is disabled to protect an unreadable playlist.";
+                                    color: #8190a0;
+                                    font-size: 9px;
+                                    wrap: word-wrap;
+                                }
+                            }
+                        }
+
+                        Rectangle {
+                            horizontal-stretch: 5;
+                            background: #121a23;
+                            border-radius: 13px;
+                            border-width: 1px;
+                            border-color: #25313f;
+
+                            VerticalBox {
+                                padding: 16px;
+                                spacing: 9px;
+
+                                HorizontalBox {
+                                    alignment: center;
+                                    Text {
+                                        text: "PLAYLIST";
+                                        color: #e9edf2;
+                                        font-size: 12px;
+                                        font-weight: 750;
+                                        letter-spacing: 1px;
+                                    }
+                                    Rectangle { horizontal-stretch: 1; }
+                                    Text {
+                                        text: root.song-count;
+                                        color: #778799;
+                                        font-size: 9px;
+                                    }
+                                }
+
+                                for song[index] in root.songs: SongRow {
+                                    song-title: song.title;
+                                    detail: song.detail;
+                                    active: root.selected-song == index;
+                                    chosen => {
+                                        root.song-selected(index);
+                                    }
+                                }
+
+                                if !root.has-songs: Text {
+                                    text: "No songs yet. Add one or copy your desktop playlist into this preview.";
+                                    color: #8090a1;
+                                    font-size: 11px;
+                                    wrap: word-wrap;
+                                }
+
+                                Rectangle { vertical-stretch: 1; }
+
+                                if !root.playback-active: HorizontalBox {
+                                    alignment: center;
+                                    spacing: 8px;
+                                    Text {
+                                        text: "MODE";
+                                        color: #d9b45f;
+                                        font-size: 10px;
+                                        font-weight: 750;
+                                        letter-spacing: 1px;
+                                    }
+                                    Rectangle { horizontal-stretch: 1; }
+                                    ActionButton {
+                                        caption: "No pedal";
+                                        primary: !root.playback-with-pedal;
+                                        clicked => { root.playback-mode-changed(false); }
+                                    }
+                                    ActionButton {
+                                        caption: "Pedal";
+                                        primary: root.playback-with-pedal;
+                                        clicked => { root.playback-mode-changed(true); }
+                                    }
+                                }
+
+                                if !root.playback-active && root.playback-with-pedal: HorizontalBox {
+                                    spacing: 6px;
+                                    alignment: center;
+                                    Text { text: "PEDAL KEYS"; color: #d9b45f; font-size: 9px; font-weight: 750; }
+                                    Rectangle {
+                                        horizontal-stretch: 1;
+                                        height: 34px;
+                                        background: #0d131a;
+                                        border-radius: 7px;
+                                        border-width: 1px;
+                                        border-color: #354252;
+                                        TextInput {
+                                            width: 100%;
+                                            height: 100%;
+                                            text <=> root.playback-pedal-keys-text;
+                                            color: #edf1f5;
+                                            font-size: 11px;
+                                            horizontal-alignment: center;
+                                            vertical-alignment: center;
+                                            accepted => { root.playback-pedal-keys-save-requested(root.playback-pedal-keys-text); }
+                                        }
+                                    }
+                                    ActionButton {
+                                        width: 52px;
+                                        caption: "Save";
+                                        primary: true;
+                                        clicked => { root.playback-pedal-keys-save-requested(root.playback-pedal-keys-text); }
+                                    }
+                                    ActionButton {
+                                        width: 56px;
+                                        caption: "Reset";
+                                        clicked => { root.playback-pedal-keys-reset-requested(); }
+                                    }
+                                }
+
+                                if !root.playback-active && !root.playback-with-pedal: HorizontalBox {
+                                    alignment: center;
+                                    spacing: 8px;
+
+                                    Text {
+                                        text: "TEMPO";
+                                        color: #d9b45f;
+                                        font-size: 10px;
+                                        font-weight: 750;
+                                        letter-spacing: 1px;
+                                    }
+                                    Rectangle { horizontal-stretch: 1; }
+                                    ActionButton {
+                                        caption: "− 5";
+                                        clicked => { root.playback-bpm-adjust(-5); }
+                                    }
+                                    Text {
+                                        text: root.playback-bpm-label;
+                                        color: #f0d99c;
+                                        font-size: 14px;
+                                        font-weight: 750;
+                                    }
+                                    ActionButton {
+                                        caption: "+ 5";
+                                        clicked => { root.playback-bpm-adjust(5); }
+                                    }
+                                }
+
+                                if !root.playback-active: ActionButton {
+                                    caption: "♫  Audio preview";
+                                    clicked => { root.audio-preview-requested(); }
+                                }
+                                if !root.playback-active: ActionButton {
+                                    caption: root.playback-with-pedal ? "▶  Play with pedal (3s)" : "▶  Play after 3s";
+                                    primary: true;
+                                    clicked => { root.play-requested(); }
+                                }
+                                if root.playback-active && !root.audio-playback-active: ActionButton {
+                                    caption: "■  Stop keyboard playback";
+                                    primary: true;
+                                    clicked => { root.playback-stop-requested(); }
+                                }
+                                if root.audio-playback-active: ActionButton {
+                                    caption: "■  Stop audio preview";
+                                    primary: true;
+                                    clicked => { root.audio-stop-requested(); }
+                                }
+                                if root.playback-with-pedal: Text {
+                                    text: "Pedal keys: " + root.playback-pedal-keys-text + ". Press starts notes; release ends them. BPM and recorded timestamps are ignored.";
+                                    color: #c5aa70;
+                                    font-size: 9px;
+                                    wrap: word-wrap;
+                                }
+                                if root.playback-active: Text {
+                                    text: root.playback-with-pedal
+                                        ? "Pedal mode is waiting for global pedal transitions."
+                                        : "Tempo locked while playback is active.";
+                                    color: #d9b45f;
+                                    font-size: 10px;
+                                }
+                                Text {
+                                    text: root.audio-playback-active
+                                        ? "Built-in synth audio preview uses the default output device; pedal mode applies only to keyboard playback."
+                                        : root.playback-active && root.playback-with-pedal
+                                            ? "Press and release these pedal keys: " + root.playback-pedal-keys-text + ". They advance the note events."
+                                            : root.playback-active
+                                                ? "Keyboard events are being sent to the currently focused application."
+                                                : "Audio preview uses the built-in synth; keyboard playback starts after a 3-second countdown.";
+                                    color: #718094;
+                                    font-size: 9px;
+                                    wrap: word-wrap;
+                                }
+                            }
+                        }
+                    }
+                    Rectangle {
+                        height: 48px;
+                        background: #121a23;
+                        border-radius: 10px;
+                        border-width: 1px;
+                        border-color: #25313f;
+
+                        HorizontalBox {
+                            padding-left: 14px;
+                            padding-right: 14px;
+                            spacing: 10px;
+                            alignment: center;
+                            Rectangle {
+                                width: 6px;
+                                height: 6px;
+                                border-radius: 3px;
+                                background: #d9b45f;
+                            }
+                            Text {
+                                text: root.status;
+                                color: #a7b3c1;
+                                font-size: 10px;
+                                vertical-alignment: center;
+                                wrap: word-wrap;
+                            }
+                        }
+                    }
+
+                    Text {
+                        text: "Native preview only · production AstraKeys and its playlist are not modified.";
+                        color: #657487;
+                        font-size: 9px;
+                    }
+                }
+            }
+        }
+    }
+}
+
+
+// A compact, non-focus-stealing quick view used while the Trainer receives
+// global keyboard input. Platform code applies the native no-activate style.
+export component TrainerOverlay inherits Window {
+    title: "AstraKeys Trainer";
+    no-frame: true;
+    always-on-top: true;
+    preferred-width: 440px;
+    preferred-height: 178px;
+    min-width: 400px;
+    min-height: 160px;
+    background: #0b0f14e8;
+
+    in property <string> current-note: "—";
+    in property <string> active-group: "Ready";
+    in property <string> upcoming: "";
+    in property <string> progress: "0%";
+    in property <string> feedback: "";
+    in property <bool> flash-active: false;
+    in property <color> flash-color: #d9b45f;
+
+    VerticalBox {
+        padding: 8px;
+        spacing: 0px;
+
+        Rectangle {
+            background: root.flash-active ? root.flash-color : #141b25f2;
+            border-radius: 12px;
+            border-width: 1px;
+            border-color: #7c6740;
+
+            VerticalBox {
+                padding: 13px;
+                spacing: 7px;
+
+                HorizontalBox {
+                    spacing: 8px;
+                    alignment: center;
+
+                    Text {
+                        text: "ASTRAKEYS  ·  TRAINER";
+                        color: #d9b45f;
+                        font-size: 9px;
+                        font-weight: 750;
+                        letter-spacing: 1px;
+                    }
+
+                    Rectangle { horizontal-stretch: 1; }
+
+                    Text {
+                        text: root.progress;
+                        color: #d9b45f;
+                        font-size: 11px;
+                        font-weight: 700;
+                    }
+                }
+
+                Text {
+                    text: root.current-note;
+                    color: #f4f2ec;
+                    font-size: 23px;
+                    font-weight: 800;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+
+                Text {
+                    text: root.active-group;
+                    color: #e7c77f;
+                    font-size: 11px;
+                    font-weight: 650;
+                    horizontal-alignment: center;
+                }
+
+                Text {
+                    text: root.feedback;
+                    color: #d5dce5;
+                    font-size: 10px;
+                    horizontal-alignment: center;
+                    overflow: elide;
+                    visible: root.feedback != "";
+                }
+
+                Rectangle {
+                    height: 1px;
+                    background: #344151;
+                }
+
+                HorizontalBox {
+                    spacing: 8px;
+                    alignment: center;
+
+                    Text {
+                        text: "NEXT";
+                        color: #8493a4;
+                        font-size: 9px;
+                        font-weight: 750;
+                    }
+
+                    Text {
+                        text: root.upcoming;
+                        color: #abb7c4;
+                        font-size: 10px;
+                        horizontal-stretch: 1;
+                        overflow: elide;
+                    }
+                }
+            }
+        }
+    }
+}

@@ -10,3 +10,4 @@ dist/
 *.spec
 *.log
 assets/bundled_playlist.json.gz
+/native/target/
