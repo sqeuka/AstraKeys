@@ -142,9 +142,12 @@ fn practice_note_from_token(
         }
     }
 
-    // Modified keys are processed first; sort_by_key is stable, so source
-    // order is retained inside each class.
-    entries.sort_by_key(|(_, modifiers)| modifiers.is_empty());
+    // Group identical modifier states together, even when the notation
+    // interleaves them. Keep modified groups before ordinary keys and use a
+    // deterministic Ctrl → Shift → Ctrl+Shift → Alt priority.
+    // This prevents a chord from asking the learner to toggle Ctrl/Shift
+    // repeatedly just because same-state keys were separated in the source.
+    entries.sort_by_key(|(_, modifiers)| (modifiers.is_empty(), modifiers.0));
     if entries.is_empty() {
         return None;
     }
@@ -1791,6 +1794,56 @@ mod tests {
         assert_eq!(session.mistakes().len(), 1);
         assert_eq!(session.mistakes()[0].note_number, 1);
         assert_eq!(session.mistakes()[0].actual, "x");
+    }
+
+
+    #[test]
+    fn interleaved_modifier_states_are_grouped_without_repeating_a_modifier() {
+        let notes = extract_practice_notes("[d~sJ~fG]", 0, None);
+        assert_eq!(notes.len(), 1);
+        let note = &notes[0];
+        assert_eq!(note.keys, vec!['s', 'f', 'J', 'G', 'd']);
+        assert_eq!(
+            note.modifier_groups(),
+            vec![
+                ModifierGroup {
+                    modifiers: ModifierMask::CTRL,
+                    keys: vec!['s', 'f'],
+                },
+                ModifierGroup {
+                    modifiers: ModifierMask::SHIFT,
+                    keys: vec!['J', 'G'],
+                },
+                ModifierGroup {
+                    modifiers: ModifierMask::default(),
+                    keys: vec!['d'],
+                },
+            ]
+        );
+
+        let mut session = TrainerSession::new(notes, 150.0);
+        assert_eq!(
+            session.press('s', 1.0, TrainerInputModifiers::Explicit(ModifierMask::CTRL)),
+            PracticeResult::Partial
+        );
+        assert_eq!(
+            session.press('f', 1.1, TrainerInputModifiers::Explicit(ModifierMask::CTRL)),
+            PracticeResult::Partial
+        );
+        assert_eq!(session.current_group().modifiers, ModifierMask::SHIFT);
+        assert_eq!(
+            session.press('J', 1.2, TrainerInputModifiers::Explicit(ModifierMask::SHIFT)),
+            PracticeResult::Partial
+        );
+        assert_eq!(
+            session.press('G', 1.3, TrainerInputModifiers::Explicit(ModifierMask::SHIFT)),
+            PracticeResult::Partial
+        );
+        assert!(session.current_group().modifiers.is_empty());
+        assert_eq!(
+            session.press('d', 1.4, TrainerInputModifiers::Explicit(ModifierMask::default())),
+            PracticeResult::Completed
+        );
     }
 
 }
