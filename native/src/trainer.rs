@@ -125,7 +125,16 @@ fn practice_note_from_token(
             ctrl_pending = true;
             continue;
         }
-        if !is_valid_key(character) || !seen.insert(character) {
+        if !is_valid_key(character) {
+            continue;
+        }
+        if !seen.insert(character) {
+            // A valid duplicate still consumes a one-key Ctrl marker. It is
+            // omitted from the chord, but the marker must not leak to the
+            // following character.
+            if !ctrl_all {
+                ctrl_pending = false;
+            }
             continue;
         }
 
@@ -1896,6 +1905,21 @@ mod tests {
         assert_eq!(session.timing_errors_ms(), &[0.0]);
         assert_eq!(session.mistakes().len(), 1);
         assert_eq!(session.mistakes()[0].kind, TrainerMistakeKind::WrongKey);
+    }
+
+
+    #[test]
+    fn ctrl_marker_is_consumed_by_a_duplicate_chord_key() {
+        let notes = extract_practice_notes("[q~qw]", 0, None);
+        assert_eq!(notes.len(), 1);
+        assert_eq!(notes[0].keys, vec!['q', 'w']);
+        assert_eq!(
+            notes[0].modifier_groups(),
+            vec![ModifierGroup {
+                modifiers: ModifierMask::default(),
+                keys: vec!['q', 'w'],
+            }]
+        );
     }
 
 }
