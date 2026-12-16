@@ -57,6 +57,9 @@ pub struct GlobalKeyboardNormalizer {
     modifiers: ModifierState,
     pressed_modifiers: HashSet<Key>,
     held: HashMap<Key, HeldKey>,
+    /// Keys first pressed while capture was off are ignored until their real
+    /// key-up, so enabling capture mid-hold cannot mistake OS repeat for input.
+    ignored_until_release: HashSet<Key>,
 }
 
 impl GlobalKeyboardNormalizer {
@@ -76,13 +79,20 @@ impl GlobalKeyboardNormalizer {
                 if self.update_modifier(key, true) {
                     return None;
                 }
+                if self.ignored_until_release.contains(&key) {
+                    // This key was already down when capture was disabled (or
+                    // became enabled). Ignore repeats until its physical key-up.
+                    return None;
+                }
                 if self.held.contains_key(&key) {
                     // Ignore key-repeat events until the physical key is released.
                     return None;
                 }
                 if !enabled {
-                    // Do not retain piano-key identity while the global capture
-                    // switch is off. Modifier transitions are still tracked.
+                    // Do not retain note/modifier metadata while capture is off.
+                    // Keep only a physical-key barrier to prevent a held key's
+                    // auto-repeat from becoming a false new note after enabling.
+                    self.ignored_until_release.insert(key);
                     return None;
                 }
 
@@ -112,6 +122,9 @@ impl GlobalKeyboardNormalizer {
             }
             EventType::KeyRelease(key) => {
                 if self.update_modifier(key, false) {
+                    return None;
+                }
+                if self.ignored_until_release.remove(&key) {
                     return None;
                 }
                 let held = self.held.remove(&key)?;
@@ -454,6 +467,45 @@ mod tests {
             .handle_event(
                 event(Some("q"), EventType::KeyPress(Key::KeyQ)),
                 0.02,
+                true,
+            )
+            .is_some());
+    }
+
+    #[test]
+    fn enabling_capture_mid_hold_ignores_repeats_until_physical_release() {
+        let mut normalizer = GlobalKeyboardNormalizer::default();
+        assert!(normalizer
+            .handle_event(
+                event(Some("q"), EventType::KeyPress(Key::KeyQ)),
+                0.0,
+                false,
+            )
+            .is_none());
+
+        // The key is still physically held; this is an OS repeat after the
+        // user enables global capture, not a fresh piano-key press.
+        assert!(normalizer
+            .handle_event(
+                event(Some("q"), EventType::KeyPress(Key::KeyQ)),
+                0.01,
+                true,
+            )
+            .is_none());
+
+        assert!(normalizer
+            .handle_event(
+                event(None, EventType::KeyRelease(Key::KeyQ)),
+                0.02,
+                true,
+            )
+            .is_none());
+
+        // The next genuine press is forwarded normally.
+        assert!(normalizer
+            .handle_event(
+                event(Some("q"), EventType::KeyPress(Key::KeyQ)),
+                0.03,
                 true,
             )
             .is_some());
