@@ -670,7 +670,12 @@ impl TrainerSession {
                 }
             }
             self.pending.clear();
-            self.pending_started_at = None;
+            // Once an earlier modifier group has been completed, its first
+            // valid key-down remains the logical note onset. A later typo in
+            // another group must not rebase rhythm scoring to the retry.
+            if self.group_index == 0 {
+                self.pending_started_at = None;
+            }
             self.pending_hold_scores
                 .retain(|score| score.note_index != self.index);
             self.last_result = PracticeResult::Wrong;
@@ -1844,6 +1849,53 @@ mod tests {
             session.press('d', 1.4, TrainerInputModifiers::Explicit(ModifierMask::default())),
             PracticeResult::Completed
         );
+    }
+
+
+    #[test]
+    fn wrong_input_in_later_modifier_group_preserves_original_note_onset() {
+        let notes = vec![
+            PracticeNote {
+                keys: vec!['q', 'W'],
+                source_index: 0,
+                time_seconds: Some(0.0),
+                duration_seconds: None,
+                key_modifiers: vec![ModifierMask::CTRL, ModifierMask::SHIFT],
+            },
+            PracticeNote {
+                keys: vec!['e'],
+                source_index: 1,
+                time_seconds: Some(0.5),
+                duration_seconds: None,
+                key_modifiers: vec![ModifierMask::default()],
+            },
+        ];
+        let mut session = TrainerSession::new(notes, 160.0);
+
+        // The Ctrl group establishes the note onset.
+        assert_eq!(
+            session.press('q', 10.0, TrainerInputModifiers::Explicit(ModifierMask::CTRL)),
+            PracticeResult::Partial
+        );
+        assert_eq!(session.current_group().modifiers, ModifierMask::SHIFT);
+
+        // A typo in the Shift group must not move that onset forward.
+        assert_eq!(
+            session.press('x', 10.1, TrainerInputModifiers::Explicit(ModifierMask::SHIFT)),
+            PracticeResult::Wrong
+        );
+        assert_eq!(
+            session.press('W', 10.2, TrainerInputModifiers::Explicit(ModifierMask::SHIFT)),
+            PracticeResult::Correct
+        );
+        assert_eq!(
+            session.press('e', 10.5, TrainerInputModifiers::Explicit(ModifierMask::default())),
+            PracticeResult::Completed
+        );
+
+        assert_eq!(session.timing_errors_ms(), &[0.0]);
+        assert_eq!(session.mistakes().len(), 1);
+        assert_eq!(session.mistakes()[0].kind, TrainerMistakeKind::WrongKey);
     }
 
 }
