@@ -702,28 +702,28 @@ fn parse_timed_note_text_with_sort(
         }
     }
 
-    // Pair overlapping same-chord presses with explicit releases in FIFO
-    // order. A later press of the same pitch is a new note instance, not a
-    // reason to invent an early release for the earlier instance.
-    let mut explicit_release_for_press = vec![false; count];
-    if sort_by_time {
-        let mut active_presses = std::collections::HashMap::<
-            String,
-            std::collections::VecDeque<usize>,
-        >::new();
-        for (index, token) in tokens.iter().enumerate() {
-            let mut signature_chars: Vec<char> = token.keys.chars().collect();
-            signature_chars.sort_unstable();
-            let signature: String = signature_chars.into_iter().collect();
-            if token.action == Some(TimedAction::Release) {
+    // Pair each physical note key with explicit releases in FIFO order.
+    // A chord can release only a subset of its keys, and repeated same-pitch
+    // presses can overlap; chord-wide matching would synthesize an early
+    // release for keys that still have a later explicit note-off.
+    let mut explicit_release_keys =
+        vec![std::collections::HashSet::<char>::new(); count];
+    let mut active_presses =
+        std::collections::HashMap::<char, std::collections::VecDeque<usize>>::new();
+    for (index, token) in tokens.iter().enumerate() {
+        let mut seen = std::collections::HashSet::new();
+        if token.action == Some(TimedAction::Release) {
+            for key in token.keys.chars().filter(|key| seen.insert(*key)) {
                 if let Some(press_index) = active_presses
-                    .get_mut(&signature)
+                    .get_mut(&key)
                     .and_then(std::collections::VecDeque::pop_front)
                 {
-                    explicit_release_for_press[press_index] = true;
+                    explicit_release_keys[press_index].insert(key);
                 }
-            } else {
-                active_presses.entry(signature).or_default().push_back(index);
+            }
+        } else {
+            for key in token.keys.chars().filter(|key| seen.insert(*key)) {
+                active_presses.entry(key).or_default().push_back(index);
             }
         }
     }
@@ -751,31 +751,18 @@ fn parse_timed_note_text_with_sort(
             transpose_target: None,
         });
 
-        let has_explicit_release = if sort_by_time {
-            explicit_release_for_press[index]
-        } else {
-            // Pedal mode intentionally preserves legacy source-edge order.
-            // Keep its local auto-release behavior instead of time-pairing.
-            let mut matched = false;
-            for next in tokens.iter().skip(index + 1) {
-                if !same_note_keys(&token.keys, &next.keys) {
-                    continue;
-                }
-                if next.action == Some(TimedAction::Release) {
-                    matched = true;
-                    break;
-                }
-                if next.action.is_none() || next.action == Some(TimedAction::Press) {
-                    break;
-                }
-            }
-            matched
-        };
+        let mut seen = std::collections::HashSet::new();
+        let unmatched_keys: String = token
+            .keys
+            .chars()
+            .filter(|key| seen.insert(*key))
+            .filter(|key| !explicit_release_keys[index].contains(key))
+            .collect();
 
-        if !has_explicit_release {
+        if !unmatched_keys.is_empty() {
             events.push(TimedEvent {
                 time_seconds: round_seconds((time_ms + hold_ms).min(MAX_TIMED_EVENT_MS)),
-                key: token.keys.clone(),
+                key: unmatched_keys,
                 action: TimedAction::Release,
                 ctrl: token.ctrl,
                 transpose_target: None,
@@ -987,7 +974,7 @@ mod tests {
     }
 
     #[test]
-    fn timed_parser_does_not_release_a_whole_chord_for_a_partial_release() {
+    fn timed_parser_synthesizes_release_only_for_unreleased_chord_keys() {
         let events = parse_timed_note_text(
             "[qwe] {0ms press} [qw] {300ms release}",
             150.0,
@@ -999,23 +986,37 @@ mod tests {
         assert_eq!(
             events
                 .iter()
-                .filter(|event| event.action == TimedAction::Release && event.key == "qwe")
-                .count(),
-            1
+                .map(|event| (event.time_seconds, event.key.as_str(), event.action))
+                .collect::<Vec<_>>(),
+            vec![
+                (0.0, "qwe", TimedAction::Press),
+                (0.12, "e", TimedAction::Release),
+                (0.3, "qw", TimedAction::Release),
+            ]
         );
+    }
+
+    #[test]
+    fn timed_parser_preserves_different_release_times_inside_one_chord() {
+        let events = parse_timed_note_text(
+            "[qwe] {0ms press} e {200ms release} [qw] {300ms release}",
+            150.0,
+            120.0,
+        )
+        .unwrap()
+        .unwrap();
+
         assert_eq!(
             events
                 .iter()
-                .filter(|event| event.action == TimedAction::Release && event.key == "qw")
-                .count(),
-            1
+                .map(|event| (event.time_seconds, event.key.as_str(), event.action))
+                .collect::<Vec<_>>(),
+            vec![
+                (0.0, "qwe", TimedAction::Press),
+                (0.2, "e", TimedAction::Release),
+                (0.3, "qw", TimedAction::Release),
+            ]
         );
-        assert_eq!(events[0].action, TimedAction::Press);
-        assert_eq!(events[0].key, "qwe");
-        assert_eq!(events[1].action, TimedAction::Release);
-        assert_eq!(events[1].key, "qwe");
-        assert_eq!(events[2].action, TimedAction::Release);
-        assert_eq!(events[2].key, "qw");
     }
 
     #[test]
