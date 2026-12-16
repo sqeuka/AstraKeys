@@ -586,14 +586,6 @@ fn round_seconds(value_ms: f64) -> f64 {
     (value_ms / 1000.0 * 10_000.0).round() / 10_000.0
 }
 
-fn same_note_keys(left: &str, right: &str) -> bool {
-    let mut left_keys: Vec<char> = left.chars().collect();
-    let mut right_keys: Vec<char> = right.chars().collect();
-    left_keys.sort_unstable();
-    right_keys.sort_unstable();
-    left_keys == right_keys
-}
-
 pub fn parse_timed_note_text(
     text: &str,
     default_gap_ms: f64,
