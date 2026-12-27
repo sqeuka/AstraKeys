@@ -1192,3 +1192,55 @@ def test_windows_audio_only_recording_preview_does_not_require_roblox_focus(
     assert bot.start_playback() is True
     assert bot.is_playback is True
 
+
+def test_pedal_up_uses_route_aware_release_without_keying_up_midi_only_notes():
+    from threading import Lock
+
+    bot = _bare_bot()
+    bot._ctrl_active = False
+    bot._ctrl_pending = False
+    bot._mistake_lock = RLock()
+    bot._mistake_key_map = {}
+    bot._mistake_key_ref_counts = {}
+    bot._mistake_stale_releases = {}
+    bot._timers_lock = Lock()
+    bot.pending_timers = []
+    bot.lock = RLock()
+
+    class Keyboard:
+        def __init__(self):
+            self.released = []
+
+        def release(self, key):
+            self.released.append(key)
+
+    keyboard = Keyboard()
+    midi_flushes = []
+    bot.keyboard = keyboard
+    bot.active_keys = {"q": True, "w": True}
+    bot._active_keyboard_keys = {"w"}
+    bot._active_midi_output_keys = {"q"}
+    bot._active_audio_notes = set()
+    bot._active_midi_notes = {"q": 53}
+    bot.audio_enabled = False
+    bot.audio_player = None
+    bot.midi_out_enabled = True
+    bot.midi_port = object()
+    bot.midi_service = SimpleNamespace(
+        available=True,
+        port=bot.midi_port,
+        all_notes_off=lambda: midi_flushes.append("all_notes_off") or True,
+    )
+
+    bot._force_release_everything()
+
+    # q belongs only to MIDI and must never receive a physical keyboard key-up.
+    # w belongs to the physical keyboard and must be released there.
+    assert keyboard.released == ["w"]
+    assert midi_flushes == ["all_notes_off"]
+    assert bot._active_midi_output_keys == set()
+    assert bot._active_keyboard_keys == set()
+    assert bot._active_audio_notes == set()
+    assert bot._active_midi_notes == {}
+    assert bot.active_keys == {}
+
