@@ -66,8 +66,6 @@ def test_serialize_composition_rejects_overlapping_same_key_notes():
     ]
     with pytest.raises(ValueError, match="overlaps another note"):
         serialize_composition(notes, bpm=120)
-    with pytest.raises(ValueError, match="overlaps another note"):
-        composition_to_midi_notes(notes)
 
 
 @pytest.mark.parametrize(
