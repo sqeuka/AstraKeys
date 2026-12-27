@@ -54,6 +54,32 @@ def test_start_playback_returns_false_when_the_runtime_cannot_start_worker():
     assert bot.is_playback is False
 
 
+def test_stop_transport_releases_pedal_through_the_edge_handler():
+    import AstraKeys
+
+    bot = AstraKeys.RobloxPianoBot.__new__(AstraKeys.RobloxPianoBot)
+    AstraKeys.QtCore.QObject.__init__(bot)
+    bot.playing = True
+    bot.freeze_note = True
+    bot.hold_star = True
+    calls = []
+    bot._log_play_end = lambda: calls.append(("log_end",))
+    bot._set_pedal_state = lambda is_down: calls.append(("pedal", is_down))
+    bot.stop_playback = lambda: calls.append(("stop_playback",))
+    bot.release_all = lambda: calls.append(("release_all",))
+
+    bot.stop_transport()
+
+    assert calls == [
+        ("log_end",),
+        ("pedal", False),
+        ("stop_playback",),
+        ("release_all",),
+    ]
+    assert bot.playing is False
+    assert bot.freeze_note is False
+
+
 def test_timed_playback_scopes_ctrl_to_the_matching_key_press():
     class FakePlayer:
         playback_stop = False
