@@ -1087,70 +1087,117 @@ class RobloxPianoBot(QtCore.QObject):
 
     def _press_key_with_mistakes(self, key, *, raw=False):
         if not key or not isinstance(key, str) or len(key) != 1:
-            return
+            return False
 
         with self._mistake_lock:
             if key in self._mistake_key_map:
-                return
+                return bool(self._mistake_key_map[key])
             targets = choose_keyboard_mistake_keys(
                 key,
                 self.game_mistake_percent,
                 enabled=self.game_mistakes_enabled,
             )
-            self._mistake_key_map[key] = targets
+            pressed_targets = []
             for target in targets:
                 references = self._mistake_key_ref_counts.get(target, 0)
-                self._mistake_key_ref_counts[target] = references + 1
-                if references == 0:
-                    self._press_key_direct(target, raw=raw)
+                if references:
+                    self._mistake_key_ref_counts[target] = references + 1
+                    pressed_targets.append(target)
+                    continue
+
+                # Older test doubles may not return a value. Treat only an
+                # explicit False as a failed injection; the real method
+                # returns True/False.
+                if self._press_key_direct(target, raw=raw) is False:
+                    continue
+                self._mistake_key_ref_counts[target] = 1
+                pressed_targets.append(target)
+
+            # An empty tuple records a failed attempt so its matching key-up
+            # cannot emit an unmatched synthetic release.
+            self._mistake_key_map[key] = tuple(pressed_targets)
+            return bool(pressed_targets)
 
     def press_key(self, key):
-        self._press_key_with_mistakes(key, raw=False)
+        return self._press_key_with_mistakes(key, raw=False)
 
     def _press_key_raw(self, key):
         """Press without managing Shift; used while a chord holds Shift."""
-        self._press_key_with_mistakes(key, raw=True)
+        return self._press_key_with_mistakes(key, raw=True)
 
     def _press_key_direct(self, key, *, raw=False):
-        """Press one actual key after the mistake router has resolved it."""
+        """Press one actual key; report whether the synthetic note was sent."""
         midi_note = key_to_midi(key)
         if midi_note is not None and self._ctrl_active:
             midi_note += 1  # Ctrl+note = sharp
         with self.lock:
             if self.active_keys.get(key, False):
-                return
+                return True
             if midi_note is not None:
                 self._active_midi_notes[key] = midi_note
+
+            audio_started = False
             if self.audio_enabled and self.audio_player and midi_note is not None:
-                self.audio_player.note_on(midi_note)
-            if (self.midi_out_enabled and self.midi_service.available and self.midi_port
-                    and midi_note is not None):
+                try:
+                    self.audio_player.note_on(midi_note)
+                    audio_started = True
+                except Exception as exc:
+                    logger.error(f"Audio note-on error: {exc}")
+
+            def rollback_auxiliary_note():
+                if audio_started:
+                    try:
+                        self.audio_player.note_off(midi_note)
+                    except Exception as exc:
+                        logger.error(f"Audio note-off rollback error: {exc}")
+                if midi_note is not None:
+                    self._active_midi_notes.pop(key, None)
+
+            if (
+                self.midi_out_enabled
+                and self.midi_service.available
+                and self.midi_port
+                and midi_note is not None
+            ):
                 try:
                     self._midi_note_on(midi_note)
                     self.active_keys[key] = True
-                except Exception as e:
-                    logger.error(f"MIDI press error: {e}")
-                return
+                    return True
+                except Exception as exc:
+                    logger.error(f"MIDI press error: {exc}")
+                    rollback_auxiliary_note()
+                    return False
+
             if not self.keyboard:
                 self.active_keys[key] = True
-                return
+                return True
+
             base_key, needs_shift = get_keyboard_parts(key)
             if base_key is None:
-                return
+                rollback_auxiliary_note()
+                return False
+
             manage_shift = needs_shift and not raw
+            shift_pressed = False
             try:
                 if manage_shift:
                     self.keyboard.press(self.keyboard_backend.key.shift)
+                    shift_pressed = True
                 self.keyboard.press(base_key)
                 self.active_keys[key] = True
-            except Exception as e:
-                logger.error(f"Press error: {e}")
+                return True
+            except Exception as exc:
+                logger.error(f"Press error: {exc}")
+                rollback_auxiliary_note()
+                return False
             finally:
-                if manage_shift:
+                # A failed Shift-down must never be followed by an unmatched
+                # Shift-up, which could release a modifier held by the user.
+                if shift_pressed:
                     try:
                         self.keyboard.release(self.keyboard_backend.key.shift)
-                    except Exception:
-                        pass
+                    except Exception as exc:
+                        logger.error(f"Shift release error: {exc}")
 
     def _press_chord(self, keys):
         """Press a group immediately and return the keys that were sent."""
@@ -1165,8 +1212,8 @@ class RobloxPianoBot(QtCore.QObject):
 
         pressed = []
         for key in whites:
-            self._press_key_raw(key)
-            pressed.append(key)
+            if self._press_key_raw(key) is not False:
+                pressed.append(key)
 
         if blacks and self.keyboard:
             try:
@@ -1179,8 +1226,8 @@ class RobloxPianoBot(QtCore.QObject):
 
             try:
                 for key in blacks:
-                    self._press_key_raw(key)
-                    pressed.append(key)
+                    if self._press_key_raw(key) is not False:
+                        pressed.append(key)
             finally:
                 try:
                     self.keyboard.release(self.keyboard_backend.key.shift)
@@ -1188,8 +1235,8 @@ class RobloxPianoBot(QtCore.QObject):
                     logger.error(f"Shift release error: {exc}")
         else:
             for key in blacks:
-                self._press_key_raw(key)
-                pressed.append(key)
+                if self._press_key_raw(key) is not False:
+                    pressed.append(key)
 
         return tuple(pressed)
 
@@ -1306,11 +1353,20 @@ class RobloxPianoBot(QtCore.QObject):
             else:
                 self._release_ctrl()
 
-            self.press_key(key)
+            press_succeeded = False
+            try:
+                # Only successful key-downs belong in the release schedule or
+                # recording stream. Keep compatibility with existing test
+                # doubles that return None.
+                press_succeeded = self.press_key(key) is not False
+            finally:
+                if needs_ctrl:
+                    self._release_ctrl()
+
+            if not press_succeeded:
+                continue
             active_delays[key] = offset
             self._record_event([key], "press", ctrl=needs_ctrl)
-            if needs_ctrl:
-                self._release_ctrl()
 
         self._release_ctrl()
         return active_delays

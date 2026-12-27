@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from threading import RLock
 from types import SimpleNamespace
 
 import AstraKeys
@@ -345,4 +346,107 @@ def test_delayed_chord_skips_ctrl_note_when_ctrl_press_fails(monkeypatch):
     # The scheduler preserves its 1 ms separation between modifier phases,
     # even when the earlier Ctrl phase is skipped after an injection failure.
     assert delays == {"a": 0.001}
+
+def test_timed_shift_note_failure_is_not_recorded_or_released(monkeypatch):
+    bot = _bare_bot()
+    bot.mode = 2
+    bot.keyboard_backend = SimpleNamespace(key=SimpleNamespace(shift="SHIFT"))
+    keyboard_events = []
+
+    class ShiftFailure:
+        def press(self, key):
+            keyboard_events.append(("press", key))
+            raise OSError("simulated Shift injection failure")
+
+        def release(self, key):
+            keyboard_events.append(("release", key))
+
+    bot.keyboard = ShiftFailure()
+    bot.lock = RLock()
+    bot._mistake_lock = RLock()
+    bot._mistake_key_map = {}
+    bot._mistake_key_ref_counts = {}
+    bot._mistake_stale_releases = {}
+    bot.game_mistake_percent = 0
+    bot.game_mistakes_enabled = False
+    bot.active_keys = {}
+    bot._active_midi_notes = {}
+    bot.audio_enabled = False
+    bot.audio_player = None
+    bot.midi_out_enabled = False
+    bot.midi_service = SimpleNamespace(available=False)
+    bot.midi_port = None
+    bot._ctrl_active = False
+    bot.min_note_delay = 0
+    bot.max_note_delay = 0
+    bot.hold_star = False
+    bot._pedal_generation = 0
+    bot._pedal_pressed_at = None
+    bot._transport_state = SimpleNamespace(
+        playing=True, restart=False, note_index=0, skip_notes=0
+    )
+    bot.freeze_note = False
+    bot._force_release_all = False
+    recorded = []
+    bot._record_event = lambda chord, action, ctrl=False: recorded.append(
+        (tuple(chord), action, ctrl)
+    )
+    monkeypatch.setattr(
+        AstraKeys,
+        "build_note_delay_schedule",
+        lambda notes, _minimum, _maximum: [
+            (note, 0.0) for note in notes
+        ],
+    )
+
+    delays = bot._press_chord_with_delays(
+        ["J"], [], pedal_bound=False, cancel_fn=lambda: False
+    )
+
+    assert delays == {}
+    assert recorded == []
+    assert keyboard_events == [("press", "SHIFT")]
+    assert bot.active_keys == {}
+    assert bot._active_midi_notes == {}
+    assert bot._mistake_key_map == {"J": ()}
+
+    # The matching key-up consumes the failed attempt without sending a
+    # phantom release to Windows.
+    bot.release_key("J")
+    assert keyboard_events == [("press", "SHIFT")]
+
+
+def test_single_shifted_note_failure_releases_shift_only_after_successful_down():
+    bot = _bare_bot()
+    bot.keyboard_backend = SimpleNamespace(key=SimpleNamespace(shift="SHIFT"))
+    events = []
+
+    class Keyboard:
+        def press(self, key):
+            events.append(("press", key))
+            if key != "SHIFT":
+                raise OSError("simulated base-key injection failure")
+
+        def release(self, key):
+            events.append(("release", key))
+
+    bot.keyboard = Keyboard()
+    bot.lock = RLock()
+    bot._active_midi_notes = {}
+    bot.active_keys = {}
+    bot._ctrl_active = False
+    bot.audio_enabled = False
+    bot.audio_player = None
+    bot.midi_out_enabled = False
+    bot.midi_service = SimpleNamespace(available=False)
+    bot.midi_port = None
+
+    assert bot._press_key_direct("J") is False
+    assert events == [
+        ("press", "SHIFT"),
+        ("press", "j"),
+        ("release", "SHIFT"),
+    ]
+    assert bot.active_keys == {}
+    assert bot._active_midi_notes == {}
 
