@@ -173,13 +173,13 @@ def test_update_batch_waits_for_current_pid_and_gui_ready_before_deleting_backup
     assert "goto abort_busy" in script
     assert "rem The original process never exited" in script
     assert "--update-ready-file" in script
-    assert 'del /f /q "%UPDATE_TEMP_DIR%\\\\%READY_FILE%"' in script
+    assert r'del /f /q "%UPDATE_TEMP_DIR%\%READY_FILE%"' in script
     assert "Require the new process to remain alive briefly" in script
     assert "tasklist /FI \"IMAGENAME eq %TARGET%\" " in script
     assert ":rollback_current" in script
     assert script.index(":wait_for_new_ready") < script.index(":commit_replacement")
     assert script.index(":commit_replacement") < script.index(
-        'del /f /q "%APP_DIR%\\\\%BACKUP%"'
+        r'del /f /q "%APP_DIR%\%BACKUP%"'
     )
 
 
@@ -216,7 +216,7 @@ def test_update_ready_marker_is_written_atomically(tmp_path):
     result = updater.write_update_ready_marker(ready)
 
     assert result == str(ready)
-    assert ready.read_text(encoding="utf-8") == "AstraKeys GUI ready\\n"
+    assert ready.read_text(encoding="utf-8") == "AstraKeys GUI ready\n"
     assert not list(tmp_path.glob("*.tmp"))
 
 
