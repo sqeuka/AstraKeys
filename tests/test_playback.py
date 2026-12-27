@@ -428,7 +428,7 @@ def test_timed_schedule_uses_the_native_result_without_changing_event_metadata(
 
 
 def test_timed_playback_limit_is_relative_to_selected_start_index(monkeypatch):
-    import astrakeys_core.playback as playback
+    from astrakeys_core import playback
 
     monkeypatch.setattr(playback, "_native_schedule_timed_events", lambda *args, **kwargs: None)
     events = [
@@ -453,7 +453,7 @@ def test_timed_playback_limit_is_relative_to_selected_start_index(monkeypatch):
 
 
 def test_timed_playback_limit_is_speed_adjusted_after_selected_origin(monkeypatch):
-    import astrakeys_core.playback as playback
+    from astrakeys_core import playback
 
     monkeypatch.setattr(playback, "_native_schedule_timed_events", lambda *args, **kwargs: None)
     events = [
