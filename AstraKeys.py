@@ -1703,6 +1703,24 @@ class RobloxPianoBot(QtCore.QObject):
                     if hasattr(self, "_active_keyboard_keys"):
                         self._active_keyboard_keys.discard(key)
 
+            # The Windows scan-code backend also tracks temporary modifiers
+            # (Shift/Ctrl) used inside chord injection. A failed key-up must
+            # remain owned by the backend and be retried during emergency stop.
+            release_backend_keys = getattr(self.keyboard, "release_all", None)
+            if callable(release_backend_keys):
+                try:
+                    backend_keys_released = release_backend_keys()
+                except Exception:
+                    logger.exception(
+                        "Could not release all keys through the Windows backend"
+                    )
+                else:
+                    if backend_keys_released is True:
+                        if hasattr(self, "_active_keyboard_keys"):
+                            self._active_keyboard_keys.clear()
+                        else:
+                            keyboard_keys.clear()
+
             remaining_midi = set(midi_keys or ())
             remaining_keyboard = set(
                 getattr(self, "_active_keyboard_keys", set())
