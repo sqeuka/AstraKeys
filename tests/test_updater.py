@@ -319,7 +319,7 @@ def test_self_update_rejects_lite_temp_asset_for_installed_full(tmp_path, monkey
     monkeypatch.setattr(updater.sys, "argv", [str(executable)])
     monkeypatch.setattr(updater.tempfile, "gettempdir", lambda: str(temporary_dir))
 
-    with pytest.raises(RuntimeError, match="does not match the target Full/Lite edition"):
+    with pytest.raises(ValueError, match="does not match the target Full/Lite edition"):
         updater.perform_replacement_and_restart(
             str(update_file),
             "AstraKeys-full.exe",
