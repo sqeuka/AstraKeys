@@ -12,6 +12,7 @@ from astrakeys_core.audio import (
     synthesize_audio_block_into,
 )
 from astrakeys_core.native_audio import render_native_audio_block
+from astrakeys_core.settings_validation import normalize_audio_volume
 
 logger = logging.getLogger("AstraKeys.audio")
 
@@ -51,7 +52,7 @@ class AudioNotePlayer:
         self._synthesize_block = synthesize_block
         self.ok = self._sounddevice is not None
         self.sample_rate = self.SAMPLE_RATE
-        self.volume = max(0.0, min(1.0, float(volume)))
+        self.volume = normalize_audio_volume(volume)
         # Serialize stream creation/teardown with note-on so a concurrent close
         # cannot clear voices and then let a late note-on create orphaned state.
         self._lifecycle_lock = threading.RLock()
@@ -101,7 +102,7 @@ class AudioNotePlayer:
             return True
 
     def set_volume(self, volume: float) -> None:
-        self.volume = max(0.0, min(1.0, float(volume)))
+        self.volume = normalize_audio_volume(volume)
 
     def note_on(self, note: int | None, velocity: int = 100) -> bool:
         """Start or reference an audio voice; return False when output is unavailable."""
