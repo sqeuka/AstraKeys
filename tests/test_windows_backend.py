@@ -319,3 +319,60 @@ def test_window_backend_requires_exact_roblox_player_process_name():
     )
 
     assert backend.find_roblox_window() == 7
+
+
+def test_window_backend_reports_foreground_only_for_real_roblox_player():
+    gui = FakeWin32Gui()
+    gui.foreground = 1
+    backend = WindowsWindowBackend(
+        win32gui=gui,
+        win32con=SimpleNamespace(SW_RESTORE=9),
+        process_name_lookup=lambda handle: {
+            1: "RobloxPlayerBeta.exe",
+            2: "RobloxStudioBeta.exe",
+            3: "AstraKeys.exe",
+        }.get(handle),
+        platform_name="Windows",
+    )
+
+    assert backend.is_roblox_foreground() is True
+
+    gui.foreground = 2
+    assert backend.is_roblox_foreground() is False
+
+    gui.foreground = 3
+    assert backend.is_roblox_foreground() is False
+
+
+def test_window_backend_does_not_trust_a_browser_tab_named_roblox():
+    gui = FakeWin32Gui()
+    gui.windows[7] = {
+        "title": "Roblox",
+        "visible": True,
+        "minimized": False,
+        "bounds": (0, 0, 1000, 700),
+        "class": "Browser",
+    }
+    gui.foreground = 7
+    backend = WindowsWindowBackend(
+        win32gui=gui,
+        win32con=SimpleNamespace(SW_RESTORE=9),
+        process_name_lookup=lambda _handle: "chrome.exe",
+        platform_name="Windows",
+    )
+
+    assert backend.is_roblox_foreground() is False
+
+
+def test_window_backend_fails_closed_when_foreground_process_cannot_be_read():
+    gui = FakeWin32Gui()
+    gui.foreground = 1
+    backend = WindowsWindowBackend(
+        win32gui=gui,
+        win32con=SimpleNamespace(SW_RESTORE=9),
+        process_name_lookup=lambda _handle: None,
+        platform_name="Windows",
+    )
+
+    assert backend.is_roblox_foreground() is False
+
