@@ -100,6 +100,9 @@
 
 ### 10. Плейлист и записи
 - [x] Атомарно сохранять операции плейлиста и откатывать неудачную транзакцию.
+- [x] Блокировать перезапись повреждённого recordings index, если backup сделать не удалось.
+- [x] Удалять частичный MIDI sidecar и сохранять JSON-запись при исключении MIDI exporter.
+- [x] Отклонять Windows-reserved filenames и запрещённые символы в архивных именах записей.
 - [x] Не показывать успешное сохранение плейлиста при false/exception от persistence store.
 - [ ] Проверить add/rename/delete/reorder/duplicate/import/export.
 - [ ] Проверить большие наборы и повреждённые элементы.
@@ -216,7 +219,8 @@
 - Composition timed/MIDI export использует общий validator, отклоняет overlap на одной физической клавише/алиасе и ограничивает конечный timestamp.
 - Playlist Save теперь проверяет bool результата persistence и не показывает ложное сообщение об успехе.
 - SettingsStore сохраняет backup повреждённого JSON до восстановления; при отказе чтения/backup блокирует перезапись исходного файла.
-- Overlay settings валидируются до применения к Qt style/геометрии и записываются атомарно.
+- Overlay settings валидируются до применения к Qt style/геометрии и записываются атомарно; размер окна ограничивается границами target app.
+- RecordingIndexStore не перезаписывает повреждённый индекс без успешного backup, RecordingFileStore чистит partial MIDI export при исключениях, ZIP filename validator отклоняет CON/NUL/COM/LPT и Windows-invalid symbols.
 - Preview запись не обходит Roblox focus guard, если доступна физическая клавиатура или MIDI; исключение только для audio-only preview.
 - MIDI output switching теперь транзакционный: не закрывает старый порт, если новый недоступен или старые ноты не удалось освободить.
 - MIDI close/retry возвращает результат закрытия; фасад бота не очищает note routes при неудаче.
