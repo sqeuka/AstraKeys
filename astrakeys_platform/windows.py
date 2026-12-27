@@ -7,7 +7,7 @@ capabilities instead of leaking Win32 imports into the GUI or playback logic.
 
 import logging
 import os
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from typing import Any, ClassVar
 
@@ -23,33 +23,54 @@ class WindowState:
 
 
 class WindowsWindowBackend:
-    """Optional wrapper around pywin32 and DWM window APIs."""
+    """Optional wrapper around Win32 window, process identity and focus APIs."""
 
     def __init__(
         self,
         *,
         win32gui: Any | None = None,
         win32con: Any | None = None,
+        process_name_lookup: Callable[[int], str | None] | None = None,
         platform_name: str | None = None,
     ):
         self._win32gui = win32gui
         self._win32con = win32con
+        self._process_name_lookup = process_name_lookup
         self.import_error: Exception | None = None
 
-        if self._win32gui is not None and self._win32con is not None:
-            return
-        if (platform_name or os.name) != "nt":
-            return
+        if self._win32gui is None or self._win32con is None:
+            if (platform_name or os.name) != "nt":
+                return
+            try:
+                import win32con as native_win32con
+                import win32gui as native_win32gui
+            except Exception as exc:  # noqa: BLE001 - optional platform dependency
+                self.import_error = exc
+                return
+            self._win32gui = native_win32gui
+            self._win32con = native_win32con
 
-        try:
-            import win32con as native_win32con
-            import win32gui as native_win32gui
-        except Exception as exc:  # noqa: BLE001 - optional platform dependency
-            self.import_error = exc
-            return
+        if self._process_name_lookup is None and (platform_name or os.name) == "nt":
+            try:
+                import win32api
+                import win32process
 
-        self._win32gui = native_win32gui
-        self._win32con = native_win32con
+                def lookup_process_name(handle: int) -> str | None:
+                    _thread_id, process_id = win32process.GetWindowThreadProcessId(handle)
+                    access = (
+                        self._win32con.PROCESS_QUERY_INFORMATION
+                        | self._win32con.PROCESS_VM_READ
+                    )
+                    process = win32api.OpenProcess(access, False, process_id)
+                    try:
+                        image_path = win32process.GetModuleFileNameEx(process, 0)
+                    finally:
+                        win32api.CloseHandle(process)
+                    return os.path.basename(image_path)
+
+                self._process_name_lookup = lookup_process_name
+            except Exception as exc:  # noqa: BLE001 - process inspection may be restricted
+                logger.debug("Roblox process identity lookup is unavailable: %s", exc)
 
     @property
     def available(self) -> bool:
@@ -91,19 +112,62 @@ class WindowsWindowBackend:
             return []
         return sorted(windows, key=lambda item: (item[0].casefold(), item[1]))
 
+    def _process_name(self, handle: int) -> str | None:
+        if self._process_name_lookup is None:
+            return None
+        try:
+            name = self._process_name_lookup(handle)
+            return os.path.basename(name).casefold() if name else None
+        except Exception as exc:  # noqa: BLE001 - process may exit or deny queries
+            logger.debug("Could not inspect process for window %s: %s", handle, exc)
+            return None
+
     def find_roblox_window(self) -> int | None:
+        if not self.available:
+            return None
+
+        candidates: list[tuple[int, int]] = []
         for title, handle in self.list_visible_windows():
-            normalized = title.casefold()
-            if "roblox" in normalized and "studio" not in normalized:
-                return handle
-        return None
+            normalized_title = title.casefold()
+            process_name = self._process_name(handle)
+            is_player_process = process_name == "robloxplayerbeta.exe"
+            if process_name is not None and not is_player_process:
+                # A browser tab, Studio, or unrelated window can contain "Roblox"
+                # in its title. A readable process identity takes precedence.
+                continue
+            title_matches = (
+                "roblox" in normalized_title
+                and "studio" not in normalized_title
+            )
+            if not is_player_process and not title_matches:
+                continue
+            try:
+                is_foreground = (
+                    self._win32gui.GetForegroundWindow() == handle
+                )
+            except Exception:
+                is_foreground = False
+            priority = 0 if is_foreground else (1 if is_player_process else 2)
+            candidates.append((priority, handle))
+
+        return min(candidates)[1] if candidates else None
 
     def activate_window(self, handle: int | None) -> bool:
-        if not self.available or handle is None:
+        if not self.available or handle is None or not self.is_window(handle):
             return False
         try:
+            if not self._win32gui.IsWindowVisible(handle):
+                return False
             self._win32gui.ShowWindow(handle, self._win32con.SW_RESTORE)
             self._win32gui.SetForegroundWindow(handle)
+            foreground = self._win32gui.GetForegroundWindow()
+            if foreground != handle:
+                logger.warning(
+                    "Windows refused foreground activation for hwnd=%s; current hwnd=%s",
+                    handle,
+                    foreground,
+                )
+                return False
             return True
         except Exception as exc:  # noqa: BLE001 - native window may disappear
             logger.debug("Could not activate native window %s: %s", handle, exc)
