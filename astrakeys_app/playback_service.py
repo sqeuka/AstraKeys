@@ -216,6 +216,7 @@ class TimedPlaybackService:
                             event_index = 0
                             continue
                     else:
+                        modifier_ready = True
                         if ctrl_event:
                             if host.keyboard:
                                 try:
@@ -223,9 +224,20 @@ class TimedPlaybackService:
                                     host._ctrl_active = True
                                 except Exception as exc:  # noqa: BLE001 - platform hooks vary
                                     host._ctrl_active = False
-                                    logger.error("Playback Ctrl press error: %s", exc)
+                                    modifier_ready = False
+                                    logger.error(
+                                        "Timed playback Ctrl press failed; skipping chord: %s",
+                                        exc,
+                                    )
                             else:
                                 host._ctrl_active = True
+
+                        if not modifier_ready:
+                            # Never reinterpret a Ctrl chord as plain notes.
+                            # The modifier may be required to reach a different
+                            # physical piano key, so skip this scheduled group.
+                            event_index += 1
+                            continue
 
                         try:
                             for key in chord_str:
