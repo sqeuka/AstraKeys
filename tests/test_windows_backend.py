@@ -376,3 +376,60 @@ def test_window_backend_fails_closed_when_foreground_process_cannot_be_read():
 
     assert backend.is_roblox_foreground() is False
 
+
+def test_window_backend_checks_cached_roblox_pid_without_reopening_process_image():
+    gui = FakeWin32Gui()
+    process_name_calls = []
+    process_id_calls = []
+    process_ids = {1: 101, 2: 202, 3: 303}
+    backend = WindowsWindowBackend(
+        win32gui=gui,
+        win32con=SimpleNamespace(SW_RESTORE=9),
+        process_name_lookup=lambda handle: (
+            process_name_calls.append(handle)
+            or {
+                1: "RobloxPlayerBeta.exe",
+                2: "RobloxStudioBeta.exe",
+                3: "AstraKeys.exe",
+            }.get(handle)
+        ),
+        process_id_lookup=lambda handle: (
+            process_id_calls.append(handle) or process_ids.get(handle)
+        ),
+        platform_name="Windows",
+    )
+    gui.foreground = 1
+
+    assert backend.find_roblox_window() == 1
+    assert backend.is_roblox_foreground() is True
+    assert backend.is_roblox_foreground() is True
+
+    # Process image validation happens once at target discovery. Each hotkey
+    # or note event only asks Windows for the foreground HWND's current PID.
+    assert process_name_calls == [1, 2, 3]
+    assert process_id_calls == [1, 1, 1]
+
+    gui.foreground = 3
+    assert backend.is_roblox_foreground() is False
+    assert process_name_calls == [1, 2, 3]
+
+
+def test_window_backend_rejects_replaced_foreground_process_pid():
+    gui = FakeWin32Gui()
+    current_pid = {1: 101}
+    backend = WindowsWindowBackend(
+        win32gui=gui,
+        win32con=SimpleNamespace(SW_RESTORE=9),
+        process_name_lookup=lambda _handle: "RobloxPlayerBeta.exe",
+        process_id_lookup=lambda handle: current_pid.get(handle),
+        platform_name="Windows",
+    )
+    gui.foreground = 1
+
+    assert backend.find_roblox_window() == 1
+    assert backend.is_roblox_foreground() is True
+
+    # A stale/recycled HWND is not trusted when its owning PID changes.
+    current_pid[1] = 999
+    assert backend.is_roblox_foreground() is False
+
