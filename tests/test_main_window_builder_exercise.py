@@ -202,7 +202,8 @@ def test_home_cards_are_the_only_section_navigation():
     assert host.root_view_stack.currentWidget() is host.home_page
     assert host.findChild(QtWidgets.QLabel, "app_title").isHidden()
 
-    host.theme_menu_actions["cycle"].trigger()
-    assert host.calls[-1][0] == "_cycle_theme"
-    host.theme_menu_actions["custom"].trigger()
-    assert host.calls[-1][0] == "_open_custom_theme"
+    assert tuple(host.theme_menu_actions) == ("gold", "graphite", "light")
+    host.theme_menu_actions["graphite"].trigger()
+    assert host.calls[-1][0] == "_apply_theme"
+    assert host.calls[-1][1] == ("graphite",)
+    assert host.theme_menu_actions["graphite"].isCheckable()
