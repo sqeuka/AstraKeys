@@ -211,3 +211,54 @@ def test_delayed_mixed_chord_matches_trainer_modifier_group_order(monkeypatch):
         ("G", False),
         ("d", False),
     ]
+
+def test_chord_skips_shifted_notes_when_shift_press_fails():
+    bot = _bare_bot()
+    bot.keyboard_backend = SimpleNamespace(key=SimpleNamespace(shift="SHIFT"))
+    events = []
+
+    class ShiftFailure:
+        def press(self, key):
+            events.append(("modifier_press", key))
+            raise OSError("simulated SendInput failure")
+
+        def release(self, key):
+            events.append(("modifier_release", key))
+
+    bot.keyboard = ShiftFailure()
+    bot._press_key_raw = lambda key: events.append(("note_press", key))
+
+    bot._press_chord(["a", "J", "G"])
+
+    # The unmodified key is still valid, but no black key may be sent without
+    # the Shift state that gives it its intended physical piano position.
+    assert events == [
+        ("note_press", "a"),
+        ("modifier_press", "SHIFT"),
+    ]
+
+
+def test_chord_releases_shift_after_sending_shifted_notes():
+    bot = _bare_bot()
+    bot.keyboard_backend = SimpleNamespace(key=SimpleNamespace(shift="SHIFT"))
+    events = []
+
+    class Keyboard:
+        def press(self, key):
+            events.append(("press", key))
+
+        def release(self, key):
+            events.append(("release", key))
+
+    bot.keyboard = Keyboard()
+    bot._press_key_raw = lambda key: events.append(("note", key))
+
+    bot._press_chord(["J", "G"])
+
+    assert events == [
+        ("press", "SHIFT"),
+        ("note", "J"),
+        ("note", "G"),
+        ("release", "SHIFT"),
+    ]
+

@@ -1170,13 +1170,19 @@ class RobloxPianoBot(QtCore.QObject):
             try:
                 self.keyboard.press(self.keyboard_backend.key.shift)
             except Exception as exc:
-                logger.error(f"Shift press error: {exc}")
-            for key in blacks:
-                self._press_key_raw(key)
+                # A shifted note sent without Shift becomes a different piano
+                # key. Do not silently downgrade the chord to natural notes.
+                logger.error(f"Shift press error; skipping shifted chord group: {exc}")
+                return
+
             try:
-                self.keyboard.release(self.keyboard_backend.key.shift)
-            except Exception:
-                pass
+                for key in blacks:
+                    self._press_key_raw(key)
+            finally:
+                try:
+                    self.keyboard.release(self.keyboard_backend.key.shift)
+                except Exception as exc:
+                    logger.error(f"Shift release error: {exc}")
         else:
             for key in blacks:
                 self._press_key_raw(key)
