@@ -26,6 +26,40 @@ def test_roblox_activation_requires_a_found_and_focused_player_window(monkeypatc
     assert calls == [123, 123]
 
 
+def test_preview_recording_returns_false_if_worker_cannot_start():
+    from types import SimpleNamespace
+    import AstraKeys
+
+    bot = AstraKeys.RobloxPianoBot.__new__(AstraKeys.RobloxPianoBot)
+    AstraKeys.QtCore.QObject.__init__(bot)
+    bot.is_playback = False
+    bot._preview_active = False
+    bot.load_recording = lambda _path: True
+    bot.start_playback = lambda **_kwargs: False
+
+    assert bot.preview_recording("recording.json", seconds=3.0) is False
+    assert bot._preview_active is False
+
+
+def test_start_playback_returns_false_when_the_runtime_cannot_start_worker():
+    from types import SimpleNamespace
+    import AstraKeys
+
+    bot = AstraKeys.RobloxPianoBot.__new__(AstraKeys.RobloxPianoBot)
+    AstraKeys.QtCore.QObject.__init__(bot)
+    bot.is_playback = False
+    bot.playback_events = [{"time": 0.0, "key": "q", "action": "press"}]
+    bot._preview_active = True
+    bot.application_runtime = SimpleNamespace(
+        start_task=lambda _name, _target: None
+    )
+    bot.release_all = lambda: None
+    bot._gui_update = lambda: None
+
+    assert bot.start_playback() is False
+    assert bot.is_playback is False
+
+
 def test_timed_playback_scopes_ctrl_to_the_matching_key_press():
     class FakePlayer:
         playback_stop = False
