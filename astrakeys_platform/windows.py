@@ -147,7 +147,7 @@ class WindowsWindowBackend:
                 )
             except Exception:  # noqa: BLE001 - HWND can disappear during focus inspection
                 is_foreground = False
-            priority = 0 if is_foreground else (1 if is_player_process else 2)
+            priority = 0 if is_foreground else 1
             candidates.append((priority, handle))
 
         return min(candidates)[1] if candidates else None
