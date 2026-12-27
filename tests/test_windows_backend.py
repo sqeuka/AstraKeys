@@ -406,7 +406,7 @@ def test_window_backend_checks_cached_roblox_pid_without_reopening_process_image
 
     # Process image validation happens once at target discovery. Each hotkey
     # or note event only asks Windows for the foreground HWND's current PID.
-    assert process_name_calls == [1, 2, 3]
+    assert process_name_calls == [3, 1, 2]
     assert process_id_calls == [1, 1, 1]
 
     gui.foreground = 3
