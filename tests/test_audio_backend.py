@@ -329,3 +329,53 @@ def test_audio_player_normalizes_non_finite_volume_values():
     player.set_volume(1.4)
     assert player.volume == 1.0
 
+
+def test_audio_player_retains_stream_handle_when_close_fails_and_retries():
+    class CloseFailsOnceStream(FakeStream):
+        def __init__(self, **kwargs):
+            super().__init__(**kwargs)
+            self.close_calls = 0
+
+        def close(self):
+            self.close_calls += 1
+            if self.close_calls == 1:
+                raise OSError("simulated device close failure")
+            self.closed = True
+
+    class CloseFailsOnceSoundDevice(FakeSoundDevice):
+        def RawOutputStream(self, **kwargs):
+            stream = CloseFailsOnceStream(**kwargs)
+            self.streams.append(stream)
+            return stream
+
+    sounddevice = CloseFailsOnceSoundDevice()
+    player = AudioNotePlayer(sounddevice_module=sounddevice)
+    assert player.note_on(60) is True
+    stream = sounddevice.streams[0]
+
+    assert player.close() is False
+    assert player._stream is stream
+    assert player._stream_close_pending is True
+    assert player.note_on(64) is False
+    assert player._voices == {}
+    assert player._voice_refs == {}
+
+    assert player.close() is True
+    assert stream.close_calls == 2
+    assert stream.closed
+    assert player._stream is None
+    assert player._stream_close_pending is False
+
+
+def test_audio_player_close_is_idempotent_after_success():
+    sounddevice = FakeSoundDevice()
+    player = AudioNotePlayer(sounddevice_module=sounddevice)
+    assert player.note_on(60) is True
+    stream = sounddevice.streams[0]
+
+    assert player.close() is True
+    assert player.close() is True
+    assert stream.closed
+    assert player._stream is None
+    assert stream.closed
+
