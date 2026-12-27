@@ -260,7 +260,7 @@ class WindowsScanCodeKeyboardController:
             if self._focus_guard is not None:
                 try:
                     focus_is_valid = bool(self._focus_guard())
-                except Exception as exc:  # noqa: BLE001 - focus inspection must fail closed
+                except Exception as exc:
                     raise PermissionError(
                         "Roblox Player foreground focus could not be verified."
                     ) from exc
