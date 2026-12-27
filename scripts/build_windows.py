@@ -276,8 +276,8 @@ def _smoke_test(exe_file: Path, flavor: str, build_dir: Path) -> dict:
     ):
         details = json.dumps(report, ensure_ascii=False, indent=2)
         raise SystemExit(
-            f"Packaged {flavor} capability/GUI self-test failed.\\n"
-            f"Exit code: {result.returncode}\\n"
+            f"Packaged {flavor} capability/GUI self-test failed.\n"
+            f"Exit code: {result.returncode}\n"
             f"{details or 'No self-test report was created.'}"
         )
     return report
