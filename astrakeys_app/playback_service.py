@@ -54,11 +54,18 @@ class TimedPlaybackService:
 
     @staticmethod
     def run(host: TimedPlaybackHost) -> None:
+        # Count only note-on events this timed session actually dispatched.
+        # This prevents orphan releases and keeps overlapping same-key events
+        # held until their final matching note-off.
+        active_note_refs: dict[str, int] = {}
+
         def finish_playback() -> None:
             try:
                 host.release_all()
             except Exception:
                 logger.exception("Could not release all keys after timed playback")
+            finally:
+                active_note_refs.clear()
 
             host.is_playback = False
             host.playback_paused = False
@@ -105,6 +112,7 @@ class TimedPlaybackService:
                 consume_restart = getattr(host, "_consume_restart_request", None)
                 if callable(consume_restart) and consume_restart():
                     host.release_all()
+                    active_note_refs.clear()
                     host.playback_elapsed = 0.0
                     start = time.perf_counter()
                     event_index = 0
@@ -122,6 +130,7 @@ class TimedPlaybackService:
                 while not host.playback_stop:
                     if callable(consume_restart) and consume_restart():
                         host.release_all()
+                        active_note_refs.clear()
                         host.playback_elapsed = 0.0
                         start = time.perf_counter()
                         event_index = 0
@@ -241,12 +250,23 @@ class TimedPlaybackService:
 
                         try:
                             for key in chord_str:
-                                host.press_key(key)
+                                result = host.press_key(key)
+                                if result is not False:
+                                    active_note_refs[key] = (
+                                        active_note_refs.get(key, 0) + 1
+                                    )
                         finally:
                             if ctrl_event:
                                 host._release_ctrl()
                 elif action == "release":
                     for key in chord_str:
+                        references = active_note_refs.get(key, 0)
+                        if references <= 0:
+                            continue
+                        if references > 1:
+                            active_note_refs[key] = references - 1
+                            continue
+                        active_note_refs.pop(key, None)
                         host.release_key(key)
 
                 event_index += 1
