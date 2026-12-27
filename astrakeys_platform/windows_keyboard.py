@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ctypes
 import os
+import threading
 from collections.abc import Mapping
 from typing import Any, ClassVar
 
@@ -166,6 +167,8 @@ class WindowsScanCodeKeyboardController:
             raise OSError("Windows scan-code output is available only on Windows")
 
         self._user32 = user32 if user32 is not None else ctypes.windll.user32
+        self._state_lock = threading.RLock()
+        self._held_scan_codes: set[tuple[int, bool]] = set()
         send_input = self._user32.SendInput
         if hasattr(send_input, "argtypes"):
             send_input.argtypes = [
@@ -201,8 +204,13 @@ class WindowsScanCodeKeyboardController:
 
         raise ValueError(f"Unsupported physical keyboard key: {key!r}")
 
-    def _send(self, key: object, *, key_up: bool) -> None:
-        scan_code, extended = self._resolve_key(key)
+    def _send_resolved(
+        self,
+        scan_code: int,
+        extended: bool,
+        *,
+        key_up: bool,
+    ) -> None:
         flags = KEYEVENTF_SCANCODE
         if key_up:
             flags |= KEYEVENTF_KEYUP
@@ -239,8 +247,31 @@ class WindowsScanCodeKeyboardController:
 
     def press(self, key: object) -> None:
         """Press one character position or supported special key."""
-        self._send(key, key_up=False)
+        scan_code, extended = self._resolve_key(key)
+        with self._state_lock:
+            self._send_resolved(scan_code, extended, key_up=False)
+            self._held_scan_codes.add((scan_code, extended))
 
     def release(self, key: object) -> None:
         """Release one character position or supported special key."""
-        self._send(key, key_up=True)
+        scan_code, extended = self._resolve_key(key)
+        with self._state_lock:
+            self._send_resolved(scan_code, extended, key_up=True)
+            self._held_scan_codes.discard((scan_code, extended))
+
+    def release_all(self) -> bool:
+        """Retry key-up for every scan code this controller still owns.
+
+        Failed releases remain tracked so a later shutdown/stop can retry them.
+        This includes temporary Shift/Ctrl modifiers, not only piano notes.
+        """
+        with self._state_lock:
+            succeeded = True
+            for scan_code, extended in tuple(self._held_scan_codes):
+                try:
+                    self._send_resolved(scan_code, extended, key_up=True)
+                except OSError:
+                    succeeded = False
+                else:
+                    self._held_scan_codes.discard((scan_code, extended))
+            return succeeded
