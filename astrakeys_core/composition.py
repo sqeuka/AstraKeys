@@ -9,19 +9,58 @@ from typing import Any
 from .notes import TIMED_MARKER, is_valid_key, key_to_midi
 
 
+def validate_no_same_key_overlaps(
+    notes: Iterable[Mapping[str, Any]],
+) -> None:
+    """Reject intervals that overlap on the same physical piano key."""
+    intervals: dict[str, list[tuple[float, float, int]]] = {}
+    for index, note in enumerate(notes):
+        key = note.get("key")
+        if not isinstance(key, str):
+            continue
+        try:
+            start = float(note.get("start", 0))
+            duration = float(note.get("duration", 1))
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise ValueError("note timing must be numeric") from exc
+        if (
+            not math.isfinite(start)
+            or not math.isfinite(duration)
+            or start < 0
+            or duration <= 0
+        ):
+            raise ValueError("note timing is outside the supported range")
+        intervals.setdefault(key, []).append((start, start + duration, index))
+
+    for key, key_intervals in intervals.items():
+        key_intervals.sort(key=lambda item: (item[0], item[1], item[2]))
+        previous_end = -math.inf
+        previous_index = -1
+        for start, end, index in key_intervals:
+            if start < previous_end - 1e-9:
+                raise ValueError(
+                    f"note {key!r} overlaps another note on the same key"
+                )
+            if end > previous_end:
+                previous_end = end
+                previous_index = index
+
+
 def serialize_composition(
     notes: Iterable[Mapping[str, Any]],
     *,
     bpm: int,
 ) -> str:
     """Serialize editor note blocks into AstraKeys' timed press/release format."""
+    source_notes = list(notes)
+    validate_no_same_key_overlaps(source_notes)
     tempo = int(bpm)
     if not 20 <= tempo <= 400:
         raise ValueError("bpm must be between 20 and 400")
     beat_ms = 60_000.0 / tempo
     events: list[tuple[float, int, str]] = []
 
-    for note in notes:
+    for note in source_notes:
         key = note.get("key")
         if not is_valid_key(key) or key_to_midi(key) is None:
             raise ValueError(f"unsupported piano key: {key!r}")
@@ -61,8 +100,10 @@ def composition_to_midi_notes(
     notes: Iterable[Mapping[str, Any]],
 ) -> list[tuple[int, float, float, int]]:
     """Convert editor notes to (pitch, start_beats, duration_beats, velocity)."""
+    source_notes = list(notes)
+    validate_no_same_key_overlaps(source_notes)
     result: list[tuple[int, float, float, int]] = []
-    for note in notes:
+    for note in source_notes:
         key = note.get("key")
         pitch = key_to_midi(key) if isinstance(key, str) else None
         if pitch is None:
