@@ -124,3 +124,29 @@ def test_composition_converts_to_midi_note_tuples_in_beat_units():
 def test_composition_to_midi_notes_rejects_unmapped_keys():
     with pytest.raises(ValueError):
         composition_to_midi_notes([{"key": "?"}])
+
+
+def test_composition_to_midi_notes_rejects_overlapping_same_physical_key():
+    with pytest.raises(ValueError, match="overlaps another note"):
+        composition_to_midi_notes(
+            [
+                {"key": "q", "start": 0.0, "duration": 1.0},
+                {"key": "Q", "start": 0.5, "duration": 1.0},
+            ]
+        )
+
+
+@pytest.mark.parametrize(
+    "notes",
+    [
+        [{"key": "q", "start": 0.0, "duration": float("inf")}],
+        [{"key": "q", "start": 99_999.0, "duration": 2.0}],
+        [{"key": "q", "start": 1e308, "duration": 1e308}],
+    ],
+)
+def test_composition_exports_reject_non_finite_or_out_of_range_end_times(notes):
+    with pytest.raises(ValueError, match="timing"):
+        serialize_composition(notes, bpm=120)
+    with pytest.raises(ValueError, match="timing"):
+        composition_to_midi_notes(notes)
+
