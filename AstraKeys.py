@@ -967,29 +967,57 @@ class RobloxPianoBot(QtCore.QObject):
             return
         try:
             target = int(target)
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             return
-        diff = target - int(self.current_transpose)
+
+        previous = int(self.current_transpose)
+        diff = target - previous
         if diff == 0:
             return
-        logger.info(f"Transpose {self.current_transpose} -> {target} ({diff:+d})")
+        logger.info(f"Transpose {previous} -> {target} ({diff:+d})")
+
         if not self.keyboard:
-            self.current_transpose = target
+            logger.warning(
+                "Transpose was not applied: keyboard output is unavailable"
+            )
             self._gui_update()
             return
-        arrow = self.keyboard_backend.key.up if diff > 0 else self.keyboard_backend.key.down
-        steps = abs(diff)
-        press_hold = 0.002
-        gap = 0.004
-        try:
-            for _ in range(steps):
+
+        arrow = (
+            self.keyboard_backend.key.up
+            if diff > 0
+            else self.keyboard_backend.key.down
+        )
+        direction = 1 if diff > 0 else -1
+        completed_steps = 0
+        for _ in range(abs(diff)):
+            try:
                 self.keyboard.press(arrow)
-                time.sleep(press_hold)
+            except Exception:
+                logger.exception("Transpose key-down failed")
+                break
+
+            # Count only key-down operations that the output backend accepted.
+            completed_steps += 1
+            try:
+                time.sleep(0.002)
                 self.keyboard.release(arrow)
-                time.sleep(gap)
-        except Exception as e:
-            logger.error(f"Transpose press error: {e}")
-        self.current_transpose = target
+                time.sleep(0.004)
+            except Exception:
+                logger.exception("Transpose key release or pacing failed")
+                try:
+                    self.keyboard.release(arrow)
+                except Exception:
+                    logger.exception("Could not retry releasing transpose key")
+                break
+
+        self.current_transpose = previous + direction * completed_steps
+        if self.current_transpose != target:
+            logger.warning(
+                "Transpose partially applied: requested %s, confirmed %s",
+                target,
+                self.current_transpose,
+            )
         self._gui_update()
 
     def _press_key_with_mistakes(self, key, *, raw=False):
@@ -1093,13 +1121,37 @@ class RobloxPianoBot(QtCore.QObject):
         cancel_fn=None,
     ):
         """Press notes with optional random starts; pedal-up owns all releases."""
-        notes = [
-            *((key, False) for key in no_ctrl if isinstance(key, str) and len(key) == 1),
-            *((key, True) for key in with_ctrl if isinstance(key, str) and len(key) == 1),
+        # Match the trainer's modifier ordering: Ctrl notes start first,
+        # then unmodified notes. Keep the two staggered groups in separate
+        # phases so random offsets cannot make a plain note jump ahead.
+        ctrl_notes = [
+            (key, True)
+            for key in with_ctrl
+            if isinstance(key, str) and len(key) == 1
         ]
-        schedule = build_note_delay_schedule(
-            notes, self.min_note_delay, self.max_note_delay
+        plain_notes = [
+            (key, False)
+            for key in no_ctrl
+            if isinstance(key, str) and len(key) == 1
+        ]
+        ctrl_schedule = build_note_delay_schedule(
+            ctrl_notes, self.min_note_delay, self.max_note_delay
         )
+        plain_schedule = build_note_delay_schedule(
+            plain_notes, self.min_note_delay, self.max_note_delay
+        )
+        ctrl_phase_end = max(
+            (offset for _note, offset in ctrl_schedule),
+            default=-0.001,
+        )
+        plain_phase_offset = (
+            ctrl_phase_end + 0.001 if ctrl_schedule else 0.0
+        )
+        schedule = [
+            *((note, True, offset) for note, offset in ctrl_schedule),
+            *((note, False, offset + plain_phase_offset)
+              for note, offset in plain_schedule),
+        ]
         if not schedule:
             return {}
 
@@ -1131,7 +1183,7 @@ class RobloxPianoBot(QtCore.QObject):
                 )
             )
 
-        for (key, needs_ctrl), offset in schedule:
+        for key, needs_ctrl, offset in schedule:
             press_deadline = press_origin + offset
             while time.perf_counter() < press_deadline:
                 if should_cancel() or not pedal_cycle_active():
@@ -1215,8 +1267,6 @@ class RobloxPianoBot(QtCore.QObject):
                 cancel_fn=cancel_fn,
             )
 
-        if no_ctrl:
-            self._press_chord(no_ctrl)
         if with_ctrl:
             if self.keyboard:
                 try:
@@ -1228,9 +1278,13 @@ class RobloxPianoBot(QtCore.QObject):
                     self._ctrl_active = False
             else:
                 self._ctrl_active = True
-            self._press_chord(with_ctrl)
-            self._release_ctrl()
-        return {key: 0.0 for key in [*no_ctrl, *with_ctrl]}
+            try:
+                self._press_chord(with_ctrl)
+            finally:
+                self._release_ctrl()
+        if no_ctrl:
+            self._press_chord(no_ctrl)
+        return {key: 0.0 for key in [*with_ctrl, *no_ctrl]}
 
     def release_key(self, key):
         if not key or not isinstance(key, str) or len(key) != 1:
