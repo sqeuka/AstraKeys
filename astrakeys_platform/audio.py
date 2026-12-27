@@ -149,11 +149,11 @@ class AudioNotePlayer:
     def close(self) -> None:
         with self._stream_lock:
             stream, self._stream = self._stream, None
-        if stream is None:
-            return
         with self._voices_lock:
             self._voices.clear()
             self._voice_refs.clear()
+        if stream is None:
+            return
         try:
             stream.stop()
         except Exception:
