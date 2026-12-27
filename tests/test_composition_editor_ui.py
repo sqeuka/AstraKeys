@@ -112,6 +112,20 @@ def test_composer_rejects_adding_the_same_key_while_it_is_held():
     app.processEvents()
 
 
+def test_composer_rejects_adding_shifted_alias_while_base_key_is_held():
+    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    editor = CompositionEditorWidget(translate=_translate)
+
+    editor._add_from_keyboard("q", QtCore.Qt.KeyboardModifier.ControlModifier)
+    editor._add_from_keyboard("Q", QtCore.Qt.KeyboardModifier.ControlModifier)
+
+    assert len(editor.notes) == 1
+    assert editor.status_label.text() == "composer.same_key_overlap"
+
+    editor.deleteLater()
+    app.processEvents()
+
+
 def test_composer_rejects_dragging_a_note_into_another_same_key_interval():
     app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
     editor = CompositionEditorWidget(translate=_translate)
