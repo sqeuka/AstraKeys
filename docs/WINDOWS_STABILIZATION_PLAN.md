@@ -38,6 +38,7 @@
 
 ### 3. Плеер и управление транспортом
 - [x] При исключении в середине chord construction запускать общий release_all, даже если current_chord ещё не присвоен.
+- [x] Сериализовать timed start/stop через одну блокировку и не допускать гонку stop между валидацией и созданием worker.
 - [ ] Проверить переходы stopped/playing/paused/frozen/restarting.
 - [ ] Согласовать состояние курсора при pause/resume/restart/skip/seek/next song.
 - [ ] Проверить аккорды Ctrl → Ctrl+Shift → Shift → обычные клавиши.
@@ -200,6 +201,7 @@
 
 - KeyboardInputRouter игнорирует unmatched/duplicate key-up, чтобы не записывать orphan release и педальные edge.
 - SongPlaybackService выполняет полный emergency release при исключении до присвоения current_chord.
+- Pedal-up использует route-aware release_all, не отправляет keyboard key-up для MIDI-only нот и сохраняет source→target retry mapping после частичного отказа.
 - TimedPlaybackService пропускает Ctrl-группу, если физический Ctrl не удалось нажать; неверные обычные клавиши не отправляются.
 - TimedPlaybackService хранит временные ref-count для отправленных нажатий: orphan release игнорируется, overlapping same-key hold освобождается после последнего события.
 - Повторные старты timed playback защищены отдельной блокировкой; ещё живой previous worker не переиспользуется.
