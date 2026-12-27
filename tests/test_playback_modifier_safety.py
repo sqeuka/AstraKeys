@@ -14,6 +14,54 @@ def _bare_bot():
     return bot
 
 
+def test_key_press_fails_instead_of_reporting_success_without_an_output_route():
+    bot = _bare_bot()
+    bot.lock = RLock()
+    bot.keyboard = None
+    bot.midi_out_enabled = False
+    bot.midi_service = SimpleNamespace(available=False, port=None)
+    bot.audio_enabled = False
+    bot.audio_player = None
+    bot._ctrl_active = False
+    bot.active_keys = {}
+    bot._active_midi_notes = {}
+    bot._active_audio_notes = set()
+
+    assert bot._press_key_direct("q") is False
+    assert bot.active_keys == {}
+    assert bot._active_midi_notes == {}
+    assert bot._active_audio_notes == set()
+
+
+def test_audio_only_key_press_is_allowed_for_local_preview():
+    bot = _bare_bot()
+    bot.lock = RLock()
+    bot.keyboard = None
+    bot.midi_out_enabled = False
+    bot.midi_service = SimpleNamespace(available=False, port=None)
+    bot.audio_enabled = True
+    bot._preview_active = True
+    bot._ctrl_active = False
+    bot.active_keys = {}
+    bot._active_midi_notes = {}
+    bot._active_audio_notes = set()
+
+    class Audio:
+        def __init__(self):
+            self.pressed = []
+
+        def note_on(self, note):
+            self.pressed.append(note)
+
+    audio = Audio()
+    bot.audio_player = audio
+
+    assert bot._press_key_direct("q") is True
+    assert audio.pressed
+    assert bot.active_keys == {"q": True}
+    assert bot._active_audio_notes == {"q"}
+
+
 def test_instant_chord_presses_ctrl_group_before_plain_group():
     bot = _bare_bot()
     bot.mode = 1
