@@ -157,3 +157,52 @@ def test_failed_edit_keeps_existing_midi_sidecar_when_index_commit_fails(
     assert saved_recording["events"] == old_data["events"]
     assert bot.recordings_index[0] == original_entry
     assert stale_midi.read_bytes() == original_midi
+
+
+def test_failed_recording_save_is_retained_and_can_be_retried(tmp_path, monkeypatch):
+    from astrakeys_core.recording_session import RecordingSession
+
+    bot, _recordings_dir, _index_path, _data = _recording_bot(tmp_path, monkeypatch)
+    now = [1.0]
+    bot.recording_session = RecordingSession(clock=lambda: now[0])
+    bot.song_name = "Song"
+    bot._gui_update = lambda: None
+    attempts = []
+
+    def fail_then_succeed(name, events):
+        attempts.append((name, events))
+        return None if len(attempts) == 1 else name
+
+    bot._save_recording = fail_then_succeed
+    assert bot.recording_session.start("Song") is True
+    bot.recording_session.append("q", "press")
+    now[0] = 1.2
+    bot.recording_session.append("q", "release")
+
+    assert bot.stop_recording() is False
+    assert bot._pending_recording_save is not None
+    assert bot.recording_session.is_recording is False
+    assert bot.start_recording() is False
+
+    assert bot.stop_recording() is True
+    assert bot._pending_recording_save is None
+    assert len(attempts) == 2
+    assert attempts[0] == attempts[1]
+
+
+def test_successful_recording_save_does_not_leave_a_pending_capture(tmp_path, monkeypatch):
+    from astrakeys_core.recording_session import RecordingSession
+
+    bot, _recordings_dir, _index_path, _data = _recording_bot(tmp_path, monkeypatch)
+    now = [2.0]
+    bot.recording_session = RecordingSession(clock=lambda: now[0])
+    bot.song_name = "Song"
+    bot._gui_update = lambda: None
+    bot._save_recording = lambda name, events: name
+    assert bot.recording_session.start("Song") is True
+    bot.recording_session.append("q", "press")
+    now[0] = 2.2
+    bot.recording_session.append("q", "release")
+
+    assert bot.stop_recording() is True
+    assert bot._pending_recording_save is None
