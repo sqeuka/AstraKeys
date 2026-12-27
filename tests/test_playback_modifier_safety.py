@@ -342,5 +342,7 @@ def test_delayed_chord_skips_ctrl_note_when_ctrl_press_fails(monkeypatch):
     )
 
     assert calls == [("a", False)]
-    assert delays == {"a": 0.0}
+    # The scheduler preserves its 1 ms separation between modifier phases,
+    # even when the earlier Ctrl phase is skipped after an injection failure.
+    assert delays == {"a": 0.001}
 
