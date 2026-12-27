@@ -190,3 +190,91 @@ def test_midi_all_notes_off_retains_only_pitches_that_failed_to_release():
     service._port = rtmidi.outputs[-1]
     assert service.all_notes_off() is True
     assert service._note_counts == {}
+
+
+def test_midi_service_preserves_current_port_when_replacement_is_missing():
+    rtmidi = FakeRtMidi(("Port A",))
+    service = MidiOutputService(rtmidi_module=rtmidi)
+    assert service.open_port("Port A") == (True, None)
+    current_port = service.port
+    assert service.note_on(72) is True
+
+    ok, error = service.open_port("Missing")
+
+    assert ok is False
+    assert error == "MIDI output port not found: Missing"
+    assert service.port is current_port
+    assert service.port_name == "Port A"
+    assert current_port.closed is False
+    assert current_port.messages == [[0x90, 72, 100]]
+    assert service._note_counts == {72: 1}
+
+
+def test_midi_service_preserves_current_port_when_replacement_open_fails():
+    rtmidi = FakeRtMidi(("Port A", "Port B"))
+    service = MidiOutputService(rtmidi_module=rtmidi)
+    assert service.open_port("Port A") == (True, None)
+    current_port = service.port
+    assert service.note_on(72) is True
+    rtmidi.fail_open = True
+
+    ok, error = service.open_port("Port B")
+
+    assert ok is False
+    assert error == "device unavailable"
+    assert service.port is current_port
+    assert service.port_name == "Port A"
+    assert current_port.closed is False
+    assert service._note_counts == {72: 1}
+
+
+def test_midi_service_does_not_switch_while_old_port_cannot_release_notes():
+    rtmidi = FakeRtMidi(("Port A", "Port B"))
+    service = MidiOutputService(rtmidi_module=rtmidi)
+    assert service.open_port("Port A") == (True, None)
+    current_port = service.port
+    assert service.note_on(72) is True
+    rtmidi.fail_send = True
+
+    ok, error = service.open_port("Port B")
+
+    rejected_candidate = rtmidi.outputs[-1]
+    assert ok is False
+    assert error == "Could not release active notes from the current MIDI port"
+    assert service.port is current_port
+    assert service.port_name == "Port A"
+    assert current_port.closed is False
+    assert current_port.messages == [[0x90, 72, 100]]
+    assert service._note_counts == {72: 1}
+    assert rejected_candidate.closed is True
+
+    rtmidi.fail_send = False
+    assert service.open_port("Port B") == (True, None)
+    assert current_port.closed is True
+    assert current_port.messages[-1] == [0x80, 72, 0]
+    assert service.port is rtmidi.outputs[-1]
+    assert service.port_name == "Port B"
+    assert service._note_counts == {}
+
+
+def test_midi_service_close_port_keeps_failed_note_releases_for_retry():
+    rtmidi = FakeRtMidi()
+    service = MidiOutputService(rtmidi_module=rtmidi)
+    assert service.open_port("Virtual Piano") == (True, None)
+    current_port = service.port
+    assert service.note_on(60) is True
+    rtmidi.fail_send = True
+
+    assert service.close_port() is False
+    assert service.port is current_port
+    assert service.port_name == "Virtual Piano"
+    assert current_port.closed is False
+    assert service._note_counts == {60: 1}
+
+    rtmidi.fail_send = False
+    assert service.close_port() is True
+    assert current_port.closed is True
+    assert service.port is None
+    assert service.port_name == ""
+    assert service._note_counts == {}
+
