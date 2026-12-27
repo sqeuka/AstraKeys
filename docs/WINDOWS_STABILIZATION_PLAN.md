@@ -33,6 +33,7 @@
 - [x] Не считать нажатие успешным при отказе SendInput.
 - [x] Игнорировать auto-repeat и дублирующие key-down без потери настоящего key-up.
 - [x] Сохранять неподтверждённые synthetic key-up в backend и повторять их при emergency release.
+- [x] Игнорировать synthetic key-up для scan-code, которым этот controller не владеет.
 - [ ] Проверить аппаратные гонки listener, playback, stop и физического key-up на реальной Windows-сессии.
 
 ### 3. Плеер и управление транспортом
@@ -203,7 +204,7 @@
 - MIDI close/retry возвращает результат закрытия; фасад бота не очищает note routes при неудаче.
 - AudioNotePlayer сериализует `note_on()` с `close()`, закрывает неудачно запустившийся stream candidate и валидирует note/velocity.
 - Windows window discovery требует точный процесс `RobloxPlayerBeta.exe`; title-only fallback удалён.
-- Windows scan-code output ведёт учёт синтетически нажатых клавиш и повторяет неудачные key-up при emergency release.
+- Windows scan-code output ведёт учёт синтетически нажатых клавиш, игнорирует unmatched key-up и повторяет неудачные key-up при emergency release.
 - Self-updater запрещает замену Full на Lite и Lite на Full.
 - Windows Full/Lite package job запускается не только в pull_request, но и при push в рабочую ветку.
 
