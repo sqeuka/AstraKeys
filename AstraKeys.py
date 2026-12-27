@@ -2074,6 +2074,7 @@ class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
     def __init__(self, bot):
         super().__init__()
         self.bot = bot
+        self._close_retry_scheduled = False
         self._configure_update_controller(
             translate=tr,
             update_supported=IS_WINDOWS_UPDATE_SUPPORTED,
@@ -3213,6 +3214,10 @@ class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
             logger.exception("Could not restore main-window geometry")
 
     
+    def _retry_close_after_runtime(self):
+        self._close_retry_scheduled = False
+        self.close()
+
     def closeEvent(self, event):
         try:
             self.bot.note_input_callback = None
@@ -3232,6 +3237,20 @@ class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
                 self.bot.stop_playback()
                 self.bot.release_all()
                 workers_stopped = True
+
+            if runtime is not None and not workers_stopped:
+                # Keep the application alive while a worker still owns input or
+                # output devices. A follow-up close retries the bounded joins.
+                logger.warning(
+                    "Deferring window close until all background workers stop"
+                )
+                if not self._close_retry_scheduled:
+                    self._close_retry_scheduled = True
+                    QtCore.QTimer.singleShot(
+                        250, self._retry_close_after_runtime
+                    )
+                event.ignore()
+                return
 
             self.bot._log_play_end()
             if self.bot.is_recording:
@@ -3256,13 +3275,6 @@ class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
                         self.bot.audio_player.close()
                 except Exception:
                     logger.exception("Could not close audio output")
-            elif not workers_stopped:
-                # aboutToQuit invokes runtime.stop again; it owns the final
-                # device cleanup after any slow worker eventually exits.
-                logger.error(
-                    "Some background workers are still active; "
-                    "runtime will defer output-device closure"
-                )
             try:
                 self.overlay_window.save_settings()
                 self.overlay_window.close()
