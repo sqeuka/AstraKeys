@@ -91,6 +91,8 @@
 
 ### 9. Композиционный редактор
 - [x] Не допускать пересекающиеся интервалы одинаковой физической клавиши и shifted aliases.
+- [x] Применять те же правила overlap/range validation к timed export и MIDI export.
+- [x] Отклонять non-finite и выходящие за пределы композиции end timestamps.
 - [ ] Проверить drag, duration resize, copy/paste, delete, undo/redo.
 - [ ] Проверить аккорды, Ctrl-маркеры и временную сетку.
 - [ ] Проверить BPM, MIDI export/import и сохранение в playlist.
@@ -208,6 +210,7 @@
 - Delayed pedal press возвращает реально нажатые ноты в тот же ref-count; restart очищает их после emergency release.
 - Повторные старты timed playback защищены отдельной блокировкой; ещё живой previous worker не переиспользуется.
 - README больше не советует безусловно запускать AstraKeys от администратора; требуются одинаковые привилегии только когда Roblox уже повышен.
+- Composition timed/MIDI export использует общий validator, отклоняет overlap на одной физической клавише/алиасе и ограничивает конечный timestamp.
 - Preview запись не обходит Roblox focus guard, если доступна физическая клавиатура или MIDI; исключение только для audio-only preview.
 - MIDI output switching теперь транзакционный: не закрывает старый порт, если новый недоступен или старые ноты не удалось освободить.
 - MIDI close/retry возвращает результат закрытия; фасад бота не очищает note routes при неудаче.
