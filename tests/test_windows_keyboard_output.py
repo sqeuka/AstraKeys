@@ -1,0 +1,130 @@
+from __future__ import annotations
+
+from types import SimpleNamespace
+
+import pytest
+
+from astrakeys_platform.windows_keyboard import (
+    INPUT,
+    INPUT_KEYBOARD,
+    KEYEVENTF_EXTENDEDKEY,
+    KEYEVENTF_KEYUP,
+    KEYEVENTF_SCANCODE,
+    WindowsScanCodeKeyboardController,
+)
+
+
+class FakeUser32:
+    def __init__(self, *, inserted=1, last_error=5):
+        self.inserted = inserted
+        self.last_error = last_error
+        self.events = []
+        self.input_sizes = []
+
+    def SendInput(self, count, inputs, input_size):
+        self.input_sizes.append(input_size)
+        assert count == 1
+        event = inputs[0]
+        self.events.append(
+            {
+                "type": event.type,
+                "vk": event.ki.wVk,
+                "scan": event.ki.wScan,
+                "flags": event.ki.dwFlags,
+            }
+        )
+        return self.inserted
+
+    def GetLastError(self):
+        return self.last_error
+
+
+def _controller(*, inserted=1):
+    user32 = FakeUser32(inserted=inserted)
+    return WindowsScanCodeKeyboardController(
+        user32=user32,
+        platform_name="nt",
+    ), user32
+
+
+def test_windows_scan_code_controller_sends_physical_qwerty_letter_events():
+    controller, user32 = _controller()
+
+    controller.press("q")
+    controller.release("q")
+
+    assert user32.events == [
+        {
+            "type": INPUT_KEYBOARD,
+            "vk": 0,
+            "scan": 0x10,
+            "flags": KEYEVENTF_SCANCODE,
+        },
+        {
+            "type": INPUT_KEYBOARD,
+            "vk": 0,
+            "scan": 0x10,
+            "flags": KEYEVENTF_SCANCODE | KEYEVENTF_KEYUP,
+        },
+    ]
+    assert all(size == INPUT.__sizeof__(INPUT()) for size in user32.input_sizes)
+
+
+def test_windows_scan_code_controller_uses_same_physical_position_for_uppercase():
+    controller, user32 = _controller()
+
+    controller.press("J")
+    controller.release("J")
+
+    assert [(event["scan"], event["flags"]) for event in user32.events] == [
+        (0x24, KEYEVENTF_SCANCODE),
+        (0x24, KEYEVENTF_SCANCODE | KEYEVENTF_KEYUP),
+    ]
+
+
+def test_windows_scan_code_controller_preserves_shift_ctrl_and_arrow_modifiers():
+    controller, user32 = _controller()
+
+    controller.press(SimpleNamespace(name="shift"))
+    controller.press("q")
+    controller.release("q")
+    controller.release(SimpleNamespace(name="shift_l"))
+    controller.press(SimpleNamespace(name="ctrl_l"))
+    controller.release(SimpleNamespace(name="ctrl_l"))
+    controller.press(SimpleNamespace(name="up"))
+    controller.release(SimpleNamespace(name="up"))
+
+    assert [(event["scan"], event["flags"]) for event in user32.events] == [
+        (0x2A, KEYEVENTF_SCANCODE),
+        (0x10, KEYEVENTF_SCANCODE),
+        (0x10, KEYEVENTF_SCANCODE | KEYEVENTF_KEYUP),
+        (0x2A, KEYEVENTF_SCANCODE | KEYEVENTF_KEYUP),
+        (0x1D, KEYEVENTF_SCANCODE),
+        (0x1D, KEYEVENTF_SCANCODE | KEYEVENTF_KEYUP),
+        (0x48, KEYEVENTF_SCANCODE | KEYEVENTF_EXTENDEDKEY),
+        (
+            0x48,
+            KEYEVENTF_SCANCODE | KEYEVENTF_EXTENDEDKEY | KEYEVENTF_KEYUP,
+        ),
+    ]
+
+
+def test_windows_scan_code_controller_rejects_unknown_key_instead_of_typing_text():
+    controller, user32 = _controller()
+
+    with pytest.raises(ValueError, match="Unsupported physical keyboard key"):
+        controller.press("я")
+
+    assert user32.events == []
+
+
+def test_windows_scan_code_controller_reports_sendinput_failure():
+    controller, _user32 = _controller(inserted=0)
+
+    with pytest.raises(OSError, match="SendInput could not press scan code"):
+        controller.press("q")
+
+
+def test_windows_scan_code_controller_requires_windows_without_injected_api():
+    with pytest.raises(OSError, match="only on Windows"):
+        WindowsScanCodeKeyboardController(platform_name="Linux")
