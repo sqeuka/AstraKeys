@@ -90,7 +90,7 @@ def test_full_build_keeps_webengine_but_excludes_devtools_resources(tmp_path):
 
 def test_packaged_smoke_test_runs_capability_and_gui_checks(tmp_path, monkeypatch):
     exe_file = tmp_path / "AstraKeys-full.exe"
-    exe_file.write_bytes(b"MZ" + b"\\0" * (1024 * 1024))
+    exe_file.write_bytes(b"MZ" + b"\0" * (1024 * 1024))
     build_dir = tmp_path / "build"
     build_dir.mkdir()
     captured = {}
