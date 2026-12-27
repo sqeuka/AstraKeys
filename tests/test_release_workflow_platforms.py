@@ -68,3 +68,28 @@ def test_pr_verification_workflow_packages_only_windows_full_and_lite():
     ):
         assert unix_artifact not in workflow
 
+
+
+def test_readme_advertises_only_windows_public_release_downloads():
+    from pathlib import Path
+
+    repository_root = Path(__file__).resolve().parents[1]
+    readme = (repository_root / "README.md").read_text(encoding="utf-8")
+    quick_start = readme.split("## ⚡ Quick Start", 1)[1].split(
+        "### 💻 System requirements", 1
+    )[0]
+    android_section = readme.split(
+        "### 📱 Android companion prototype", 1
+    )[1].split("<details>", 1)[0]
+    release_section = readme.split(
+        "The `Build and Release AstraKeys` workflow", 1
+    )[1].split("</details>", 1)[0]
+
+    assert "| Windows x64 |" in quick_start
+    assert "Linux x86_64 |" not in quick_start
+    assert "macOS ARM64 |" not in quick_start
+    assert "AstraKeys-Android.apk" not in readme
+    assert "not included in current releases" in readme
+    assert "not included in current public releases" in android_section
+    assert "Windows x64 Full/Lite EXEs only" in release_section
+    assert "Linux x86_64 Full/Lite tarballs" not in release_section
