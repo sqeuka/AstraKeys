@@ -947,3 +947,31 @@ def test_release_all_retains_audio_route_when_emergency_flush_fails():
     assert bot._active_audio_notes == {"q"}
     assert bot.active_keys == {"q": True}
     assert bot._active_midi_notes == {"q": 53}
+
+
+def test_audio_preview_does_not_report_success_when_note_on_fails():
+    bot = _bare_bot()
+    bot.lock = RLock()
+    bot.keyboard = None
+    bot.midi_out_enabled = False
+    bot.midi_service = SimpleNamespace(available=False, port=None)
+    bot.audio_enabled = True
+    bot._preview_active = True
+    bot._ctrl_active = False
+    bot.active_keys = {}
+    bot._active_midi_notes = {}
+    bot._active_audio_notes = set()
+
+    class BrokenAudio:
+        ok = True
+
+        def note_on(self, _note):
+            return False
+
+    bot.audio_player = BrokenAudio()
+
+    assert bot._press_key_direct("q") is False
+    assert bot.active_keys == {}
+    assert bot._active_midi_notes == {}
+    assert bot._active_audio_notes == set()
+
