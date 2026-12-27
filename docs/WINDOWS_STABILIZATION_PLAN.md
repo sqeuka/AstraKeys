@@ -145,6 +145,8 @@
 ### 15. Updater
 - [x] Ограничить цели обновления официальными Full/Lite EXE.
 - [x] Запретить замену Full на Lite и Lite на Full.
+- [x] Проверять соответствие имени временного EXE целевой редакции.
+- [x] Отклонять symlink, отсутствующий и превышающий лимит размера временный EXE до создания batch helper.
 - [x] Проверять SHA-256 и лимитировать размер download.
 - [x] Использовать temp staging, PID wait, GUI-ready marker и rollback.
 - [ ] Проверить отмену/паузы, сетевые разрывы и дисковое заполнение.
@@ -221,6 +223,7 @@
 - SettingsStore сохраняет backup повреждённого JSON до восстановления; при отказе чтения/backup блокирует перезапись исходного файла.
 - Overlay settings валидируются до применения к Qt style/геометрии и записываются атомарно; размер окна ограничивается границами target app.
 - RecordingIndexStore не перезаписывает повреждённый индекс без успешного backup, RecordingFileStore чистит partial MIDI export при исключениях, ZIP filename validator отклоняет CON/NUL/COM/LPT и Windows-invalid symbols.
+- Updater дополнительно связывает временный binary с Full/Lite target и проверяет regular-file type и допустимый размер до запуска Windows replacement batch.
 - Preview запись не обходит Roblox focus guard, если доступна физическая клавиатура или MIDI; исключение только для audio-only preview.
 - MIDI output switching теперь транзакционный: не закрывает старый порт, если новый недоступен или старые ноты не удалось освободить.
 - MIDI close/retry возвращает результат закрытия; фасад бота не очищает note routes при неудаче.
