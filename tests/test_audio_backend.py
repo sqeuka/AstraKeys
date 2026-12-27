@@ -202,3 +202,111 @@ def test_audio_player_reports_when_the_output_stream_cannot_start():
     assert player._voices == {}
     assert player._voice_refs == {}
 
+
+def test_audio_player_serializes_note_on_against_concurrent_close():
+    import threading
+
+    start_entered = threading.Event()
+    allow_start = threading.Event()
+    close_started = threading.Event()
+    close_finished = threading.Event()
+
+    class BlockingStream(FakeStream):
+        def start(self):
+            start_entered.set()
+            if not allow_start.wait(2.0):
+                raise TimeoutError("test did not release stream start")
+            super().start()
+
+    class BlockingSoundDevice(FakeSoundDevice):
+        def RawOutputStream(self, **kwargs):
+            stream = BlockingStream(**kwargs)
+            self.streams.append(stream)
+            return stream
+
+    sounddevice = BlockingSoundDevice()
+    player = AudioNotePlayer(sounddevice_module=sounddevice)
+    note_results = []
+
+    note_thread = threading.Thread(
+        target=lambda: note_results.append(player.note_on(60))
+    )
+    note_thread.start()
+    assert start_entered.wait(1.0)
+
+    def close_player():
+        close_started.set()
+        player.close()
+        close_finished.set()
+
+    close_thread = threading.Thread(target=close_player)
+    close_thread.start()
+    assert close_started.wait(1.0)
+    assert not close_finished.wait(0.05)
+
+    allow_start.set()
+    note_thread.join(2.0)
+    close_thread.join(2.0)
+
+    assert not note_thread.is_alive()
+    assert not close_thread.is_alive()
+    assert note_results == [True]
+    assert sounddevice.streams[0].closed
+    assert player._stream is None
+    assert player._voices == {}
+    assert player._voice_refs == {}
+
+
+def test_audio_player_can_reopen_stream_after_close():
+    sounddevice = FakeSoundDevice()
+    player = AudioNotePlayer(sounddevice_module=sounddevice)
+
+    assert player.note_on(60) is True
+    first = sounddevice.streams[0]
+    player.close()
+
+    assert first.closed
+    assert player.note_on(64) is True
+    assert len(sounddevice.streams) == 2
+    assert sounddevice.streams[1].started
+    assert player._voices.keys() == {64}
+
+    player.close()
+
+
+def test_audio_player_cleans_up_candidate_when_stream_start_fails():
+    class StartFailureStream(FakeStream):
+        def start(self):
+            raise OSError("simulated stream start failure")
+
+    class StartFailureSoundDevice(FakeSoundDevice):
+        def RawOutputStream(self, **kwargs):
+            stream = StartFailureStream(**kwargs)
+            self.streams.append(stream)
+            return stream
+
+    sounddevice = StartFailureSoundDevice()
+    player = AudioNotePlayer(sounddevice_module=sounddevice)
+
+    assert player.note_on(60) is False
+    assert player.ok is False
+    assert player._stream is None
+    assert sounddevice.streams[0].stopped
+    assert sounddevice.streams[0].closed
+    assert player._voices == {}
+    assert player._voice_refs == {}
+
+
+def test_audio_player_rejects_invalid_midi_note_numbers_and_velocity():
+    sounddevice = FakeSoundDevice()
+    player = AudioNotePlayer(sounddevice_module=sounddevice)
+
+    for note in (-1, 128, float("nan"), "not-a-note"):
+        assert player.note_on(note) is False
+    for velocity in (0, -1, float("inf"), float("nan"), "invalid"):
+        assert player.note_on(60, velocity=velocity) is False
+
+    assert sounddevice.streams == []
+    assert player._voices == {}
+    assert player._voice_refs == {}
+
