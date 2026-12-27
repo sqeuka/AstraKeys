@@ -167,7 +167,8 @@ def test_single_timed_note_is_a_baseline_not_a_perfect_rhythm_score():
         )
     )
 
-    assert session.press("q", timestamp=12.5) == "completed"
+    assert session.press("q", timestamp=12.5) == "awaiting_release"
+    assert session.release("q", timestamp=12.65) == "completed"
     assert session.timing_errors_ms == []
     assert session.timing_scored == 0
     assert session.timing_accuracy is None
