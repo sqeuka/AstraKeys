@@ -254,3 +254,102 @@ def test_windows_scan_code_controller_fails_closed_when_focus_check_raises():
     assert user32.events == []
     assert controller._held_scan_codes == set()
 
+
+def test_windows_scan_code_controller_refcounts_overlapping_same_key_owners():
+    controller, user32 = _controller()
+
+    controller.press("q")
+    controller.press("q")
+
+    assert controller._held_scan_code_refs == {(0x10, False): 2}
+    assert len(user32.events) == 1
+
+    controller.release("q")
+    assert controller._held_scan_code_refs == {(0x10, False): 1}
+    assert len(user32.events) == 1
+
+    controller.release("q")
+    assert controller._held_scan_code_refs == {}
+    assert controller._held_scan_codes == set()
+    assert [(event["scan"], event["flags"]) for event in user32.events] == [
+        (0x10, KEYEVENTF_SCANCODE),
+        (0x10, KEYEVENTF_SCANCODE | KEYEVENTF_KEYUP),
+    ]
+
+
+def test_windows_scan_code_controller_refcounts_shift_aliases_across_chords():
+    controller, user32 = _controller()
+    shift_left = SimpleNamespace(name="shift_l")
+    shift_alias = SimpleNamespace(name="shift")
+
+    controller.press(shift_left)
+    controller.press(shift_alias)
+    controller.press("q")
+    controller.release(shift_left)
+
+    # Releasing one chord owner must not clear Shift while another owner uses it.
+    assert controller._held_scan_code_refs == {
+        (0x2A, False): 1,
+        (0x10, False): 1,
+    }
+    assert len(user32.events) == 3
+
+    controller.release("q")
+    controller.release(shift_alias)
+
+    assert controller._held_scan_code_refs == {}
+    assert controller._held_scan_codes == set()
+    assert [(event["scan"], event["flags"]) for event in user32.events] == [
+        (0x2A, KEYEVENTF_SCANCODE),
+        (0x10, KEYEVENTF_SCANCODE),
+        (0x10, KEYEVENTF_SCANCODE | KEYEVENTF_KEYUP),
+        (0x2A, KEYEVENTF_SCANCODE | KEYEVENTF_KEYUP),
+    ]
+
+
+def test_windows_scan_code_controller_emergency_release_flushes_each_owned_key_once():
+    controller, user32 = _controller()
+
+    controller.press("q")
+    controller.press("q")
+    controller.press(SimpleNamespace(name="ctrl_l"))
+    controller.press(SimpleNamespace(name="ctrl"))
+
+    assert controller._held_scan_code_refs == {
+        (0x10, False): 2,
+        (0x1D, False): 2,
+    }
+    assert controller.release_all() is True
+    assert controller.release_all() is True
+
+    assert controller._held_scan_code_refs == {}
+    assert controller._held_scan_codes == set()
+    assert [
+        (event["scan"], event["flags"])
+        for event in user32.events
+    ] == [
+        (0x10, KEYEVENTF_SCANCODE),
+        (0x1D, KEYEVENTF_SCANCODE),
+        (0x10, KEYEVENTF_SCANCODE | KEYEVENTF_KEYUP),
+        (0x1D, KEYEVENTF_SCANCODE | KEYEVENTF_KEYUP),
+    ]
+
+
+def test_windows_scan_code_controller_retains_all_owners_when_final_key_up_fails():
+    controller, user32 = _controller()
+
+    controller.press(SimpleNamespace(name="shift_l"))
+    controller.press(SimpleNamespace(name="shift"))
+    user32.inserted = 0
+
+    with pytest.raises(OSError):
+        controller.release(SimpleNamespace(name="shift_l"))
+
+    assert controller._held_scan_code_refs == {(0x2A, False): 2}
+    assert controller._held_scan_codes == {(0x2A, False)}
+
+    user32.inserted = 1
+    assert controller.release_all() is True
+    assert controller._held_scan_code_refs == {}
+    assert controller._held_scan_codes == set()
+
