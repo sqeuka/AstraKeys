@@ -49,6 +49,7 @@ class ApplicationRuntime:
         self._started = False
         self._stopped = False
         self._shutdown_finalization_ready = False
+        self._resources_closing = False
         self._resources_closed = False
 
     @property
@@ -126,29 +127,46 @@ class ApplicationRuntime:
         return not worker.is_alive()
 
     def _close_resources_if_stopped(self) -> bool:
-        """Close shared resources once shutdown is complete and no worker is active."""
+        """Close shared resources after workers and output routes have stopped.
+
+        A failed device close remains retryable: later stop() calls, or the
+        final worker callback, may retry without losing the underlying handle.
+        """
         with self._lock:
             if (
                 not self._stopped
                 or not self._shutdown_finalization_ready
                 or self._stop_in_progress
+                or self._resources_closing
                 or self._resources_closed
                 or self._active_workers
             ):
                 return False
-            self._resources_closed = True
+            self._resources_closing = True
 
+        succeeded = True
         close_resources = getattr(
             self.host, "close_runtime_resources", None
         )
         if callable(close_resources):
             try:
-                close_resources()
+                result = close_resources()
+                succeeded = result is not False
+                if not succeeded:
+                    logger.warning(
+                        "Platform resources remain open; shutdown cleanup can be retried"
+                    )
             except Exception:
+                succeeded = False
                 logger.exception(
                     "Could not close platform resources during application shutdown"
                 )
-        return True
+
+        with self._lock:
+            self._resources_closing = False
+            if succeeded:
+                self._resources_closed = True
+        return succeeded
 
     def _worker_completed(self, worker: Thread) -> None:
         """Remove one completed worker and finish deferred cleanup if it was last."""
