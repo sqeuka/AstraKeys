@@ -1552,6 +1552,13 @@ class RobloxPianoBot(QtCore.QObject):
             except Exception:
                 logger.exception("Could not stop all audio notes")
 
+        # Keep the same lock order as key-down/key-up handlers:
+        # mistake state first, playback/output state second.
+        with self._mistake_lock:
+            self._mistake_key_map.clear()
+            self._mistake_key_ref_counts.clear()
+            self._mistake_stale_releases.clear()
+
         with self.lock:
             midi_keys = getattr(self, "_active_midi_output_keys", None)
             keyboard_keys = getattr(self, "_active_keyboard_keys", None)
@@ -1593,11 +1600,6 @@ class RobloxPianoBot(QtCore.QObject):
                 else:
                     if hasattr(self, "_active_keyboard_keys"):
                         self._active_keyboard_keys.discard(key)
-
-            with self._mistake_lock:
-                self._mistake_key_map.clear()
-                self._mistake_key_ref_counts.clear()
-                self._mistake_stale_releases.clear()
 
             remaining_midi = set(midi_keys or ())
             remaining_keyboard = set(
