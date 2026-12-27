@@ -46,18 +46,25 @@ def test_release_workflow_publishes_only_windows_full_and_lite_as_stable():
     ):
         assert other_platform_asset not in workflow
 
-def test_pr_verification_workflow_uploads_full_and_lite_separately():
+def test_pr_verification_workflow_packages_only_windows_full_and_lite():
     from pathlib import Path
 
     repository_root = Path(__file__).resolve().parents[1]
     workflow_path = repository_root / ".github" / "workflows" / "tests.yml"
     workflow = workflow_path.read_text(encoding="utf-8")
 
+    assert "Build Windows EXE (PR/branch verification)" in workflow
+    assert "Upload PR verification Windows Full" in workflow
+    assert "Upload PR verification Windows Lite" in workflow
     assert "name: AstraKeys-windows-x64-full" in workflow
     assert "name: AstraKeys-windows-x64-lite" in workflow
-    assert "name: AstraKeys-macos-${{ runner.arch }}-full" in workflow
-    assert "name: AstraKeys-macos-${{ runner.arch }}-lite" in workflow
-    assert "name: AstraKeys-linux-${{ runner.arch }}-full" in workflow
-    assert "name: AstraKeys-linux-${{ runner.arch }}-lite" in workflow
     assert "AstraKeys-full-lite-windows-x64" not in workflow
+    assert "package-unix:" not in workflow
+    for unix_artifact in (
+        "AstraKeys-macos-",
+        "AstraKeys-linux-",
+        "Upload macOS Full app archive",
+        "Upload Linux Full app archive",
+    ):
+        assert unix_artifact not in workflow
 
