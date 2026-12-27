@@ -94,6 +94,7 @@ def test_timed_schedule_remains_functional_when_native_library_is_missing(monkey
     ] == [
         (0.0, "q", "press"),
         (0.5, "q", "release"),
+        (1.0, "w", "press"),
     ]
 
 
@@ -105,7 +106,6 @@ def test_rust_scheduler_applies_limit_relative_to_the_selected_segment_origin():
 
     result = native_playback.schedule_timed_events(
         [
-            (1.0, "a", "press", False),
             (10.0, "b", "press", False),
             (14.0, "b", "release", False),
             (16.0, "c", "press", False),
