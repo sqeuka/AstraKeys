@@ -885,3 +885,82 @@ def test_timed_playback_aborts_restart_when_old_output_routes_cannot_be_released
     assert host.is_playback is False
     assert host._preview_active is False
 
+
+def test_timed_playback_aborts_restart_when_old_output_routes_cannot_be_released():
+    from astrakeys_app.playback_service import TimedPlaybackService
+
+    restart_checks = [0]
+    release_calls = []
+    release_warnings = []
+    pressed = []
+
+    def consume_restart():
+        restart_checks[0] += 1
+        return restart_checks[0] == 1
+
+    def release_all():
+        release_calls.append(True)
+        return False
+
+    host = SimpleNamespace(
+        playback_events=[
+            {"time": 0.0, "key": "q", "action": "press"},
+            {"time": 0.1, "key": "q", "action": "release"},
+        ],
+        auto_play_no_pedal=True,
+        playback_stop=False,
+        playback_paused=False,
+        playback_pause_time=0.0,
+        playback_start_index=0,
+        playback_elapsed=0.0,
+        playback_limit=0.0,
+        speed=1.0,
+        is_playback=True,
+        _preview_active=False,
+        _consume_restart_request=consume_restart,
+        press_key=pressed.append,
+        release_all=release_all,
+        _report_output_release_failure=lambda: release_warnings.append(True),
+        _gui_update=lambda: None,
+    )
+
+    TimedPlaybackService.run(host)
+
+    # The pending restart must not send another note over an unconfirmed
+    # previous key-up. The finalizer retries once and reports only one warning.
+    assert release_calls == [True, True]
+    assert release_warnings == [True]
+    assert pressed == []
+    assert host.playback_stop is True
+    assert host.is_playback is False
+    assert host._preview_active is False
+
+
+def test_timed_playback_finalizer_reports_failed_output_release_once():
+    from astrakeys_app.playback_service import TimedPlaybackService
+
+    release_calls = []
+    release_warnings = []
+    host = SimpleNamespace(
+        playback_events=[{"time": 0.0, "key": "q", "action": "press"}],
+        auto_play_no_pedal=True,
+        playback_stop=True,
+        playback_paused=False,
+        playback_pause_time=0.0,
+        playback_start_index=0,
+        playback_elapsed=0.0,
+        playback_limit=0.0,
+        speed=1.0,
+        is_playback=True,
+        _preview_active=False,
+        release_all=lambda: release_calls.append(True) or False,
+        _report_output_release_failure=lambda: release_warnings.append(True),
+        _gui_update=lambda: None,
+    )
+
+    TimedPlaybackService.run(host)
+
+    assert release_calls == [True]
+    assert release_warnings == [True]
+    assert host.is_playback is False
+
