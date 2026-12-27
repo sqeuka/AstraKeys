@@ -153,3 +153,100 @@ def test_self_update_target_names_are_limited_to_official_full_and_lite_exes():
     assert not updater.is_valid_update_target_name("AstraKeys.exe")
     assert not updater.is_valid_update_target_name("../AstraKeys-full.exe")
     assert not updater.is_valid_update_target_name('AstraKeys-full.exe" & calc & "')
+
+
+def test_update_batch_waits_for_current_pid_and_gui_ready_before_deleting_backups():
+    script = updater.build_update_batch_script(
+        install_dir=r"C:\\Program Files\\AstraKeys",
+        temporary_dir=r"C:\\Users\\User\\AppData\\Local\\Temp",
+        current_name="AstraKeys-full.exe",
+        target_name="AstraKeys-full.exe",
+        new_name=".AstraKeys-full-123-update.exe",
+        backup_name="AstraKeys-full.exe.update-backup-123",
+        target_backup_name="AstraKeys-full.exe.pre-update-123",
+        ready_name="AstraKeys-update-ready-123.tmp",
+        process_id=321,
+    )
+
+    assert 'set "CURRENT_PID=321"' in script
+    assert 'PID eq %CURRENT_PID%' in script
+    assert "--update-ready-file" in script
+    assert ":rollback_current" in script
+    assert script.index(":wait_for_new_ready") < script.index(":commit_replacement")
+    assert script.index(":commit_replacement") < script.index(
+        'del /f /q "%APP_DIR%\\\\%BACKUP%"'
+    )
+
+
+def test_update_batch_validation_rejects_untrusted_target_and_paths():
+    import pytest
+
+    arguments = {
+        "install_dir": r"C:\\app",
+        "temporary_dir": r"C:\\temp",
+        "current_name": "AstraKeys-full.exe",
+        "target_name": "AstraKeys-full.exe",
+        "new_name": ".AstraKeys-full-1-update.exe",
+        "backup_name": "backup-1",
+        "target_backup_name": "target-1",
+        "ready_name": "ready-1",
+        "process_id": 1,
+    }
+    invalid_target = {**arguments, "target_name": "../evil.exe"}
+    with pytest.raises(ValueError, match="target filename"):
+        updater.build_update_batch_script(**invalid_target)
+
+    invalid_path = {**arguments, "install_dir": 'C:\\app" & calc & "'}
+    with pytest.raises(ValueError, match="quotes or line breaks"):
+        updater.build_update_batch_script(**invalid_path)
+
+    invalid_pid = {**arguments, "process_id": -1}
+    with pytest.raises(ValueError, match="process ID"):
+        updater.build_update_batch_script(**invalid_pid)
+
+
+def test_update_ready_marker_is_written_atomically(tmp_path):
+    ready = tmp_path / "ready.marker"
+
+    result = updater.write_update_ready_marker(ready)
+
+    assert result == str(ready)
+    assert ready.read_text(encoding="utf-8") == "AstraKeys GUI ready\\n"
+    assert not list(tmp_path.glob("*.tmp"))
+
+
+def test_perform_replacement_creates_helper_in_temp_and_exits_after_launch(
+    tmp_path, monkeypatch
+):
+    current = tmp_path / "AstraKeys-full.exe"
+    current.write_bytes(b"old executable")
+    temporary_dir = tmp_path / "temp"
+    temporary_dir.mkdir()
+    update_file = temporary_dir / ".AstraKeys-full-987-update.exe"
+    update_file.write_bytes(b"verified new executable")
+
+    monkeypatch.setattr(updater.sys, "argv", [str(current)])
+    monkeypatch.setattr(updater.tempfile, "gettempdir", lambda: str(temporary_dir))
+    monkeypatch.setattr(updater, "_directory_is_writable", lambda _path: True)
+    launched = []
+    monkeypatch.setattr(
+        updater.os, "startfile", lambda path: launched.append(path), raising=False
+    )
+    exited = []
+    monkeypatch.setattr(updater.sys, "exit", lambda code: exited.append(code))
+
+    updater.perform_replacement_and_restart(
+        str(update_file),
+        "AstraKeys-full.exe",
+        True,
+        platform_name="nt",
+    )
+
+    assert len(launched) == 1
+    script_path = launched[0]
+    assert script_path.startswith(str(temporary_dir))
+    script = open(script_path, encoding="utf-8").read()
+    assert "AstraKeys-full.exe.update-backup-" in script
+    assert "--update-ready-file" in script
+    assert "PID eq %CURRENT_PID%" in script
+    assert exited == [0]
