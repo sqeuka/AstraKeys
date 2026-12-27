@@ -974,7 +974,7 @@ class RobloxPianoBot(QtCore.QObject):
 
     def open_midi_port(self, port_name):
         # Serialize port replacement with note-on and note-off handling. The
-        # service closes the old device before opening the replacement.
+        # service prepares a candidate before retiring the current output route.
         with self.lock:
             previous_port = self.midi_service.port
             try:
@@ -984,12 +984,14 @@ class RobloxPianoBot(QtCore.QObject):
                     self._clear_closed_midi_routes_locked()
 
     def close_midi_port_locked(self):
-        self.midi_service.close_port()
-        self._clear_closed_midi_routes_locked()
+        closed = self.midi_service.close_port()
+        if closed is not False:
+            self._clear_closed_midi_routes_locked()
+        return closed
 
     def close_midi_port(self):
         with self.lock:
-            self.close_midi_port_locked()
+            return self.close_midi_port_locked()
 
     def _midi_note_on(self, note, velocity=100):
         return self.midi_service.note_on(note, velocity=velocity)
