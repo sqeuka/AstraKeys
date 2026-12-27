@@ -241,10 +241,18 @@ class TimedPlaybackService:
                             ),
                         )
                         if isinstance(pressed_delays, Mapping):
-                            for key in pressed_delays:
-                                active_note_refs[key] = (
-                                    active_note_refs.get(key, 0) + 1
-                                )
+                            pressed_keys = tuple(pressed_delays)
+                        elif pressed_delays is not False:
+                            # Legacy hosts may successfully inject the chord
+                            # without returning the newer per-note delay map.
+                            # Only an explicit False is a failed press.
+                            pressed_keys = tuple(chord_str)
+                        else:
+                            pressed_keys = ()
+                        for key in pressed_keys:
+                            active_note_refs[key] = (
+                                active_note_refs.get(key, 0) + 1
+                            )
                         if callable(consume_restart) and consume_restart():
                             if not flush_active_notes():
                                 host.playback_stop = True
