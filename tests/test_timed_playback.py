@@ -451,6 +451,7 @@ def test_timed_playback_skips_ctrl_chord_when_modifier_injection_fails():
     host = SimpleNamespace(
         playback_events=[
             {"time": 0.0, "key": "s", "action": "press", "ctrl": True},
+            {"time": 0.1, "key": "s", "action": "release", "ctrl": True},
         ],
         auto_play_no_pedal=True,
         playback_stop=False,
@@ -483,5 +484,55 @@ def test_timed_playback_skips_ctrl_chord_when_modifier_injection_fails():
     assert released == []
     assert flushes == ["release_all"]
     assert host._ctrl_active is False
+    assert host.is_playback is False
+
+
+def test_timed_playback_keeps_overlapping_same_key_notes_until_last_release(
+    monkeypatch,
+):
+    from astrakeys_app import playback_service
+    from astrakeys_app.playback_service import TimedPlaybackService
+
+    monkeypatch.setattr(
+        playback_service.PrecisionWaiter,
+        "wait_until",
+        lambda _self, _deadline, cancel_fn=None: True,
+    )
+    pressed = []
+    released = []
+    host = SimpleNamespace(
+        playback_events=[
+            {"time": 0.0, "key": "q", "action": "press"},
+            {"time": 0.1, "key": "q", "action": "press"},
+            {"time": 0.2, "key": "q", "action": "release"},
+            {"time": 0.3, "key": "q", "action": "release"},
+        ],
+        auto_play_no_pedal=True,
+        playback_stop=False,
+        playback_paused=False,
+        playback_pause_time=0.0,
+        playback_start_index=0,
+        playback_elapsed=0.0,
+        playback_limit=0.0,
+        speed=1.0,
+        keyboard=None,
+        keyboard_backend=SimpleNamespace(key=SimpleNamespace(ctrl_l="CTRL")),
+        is_playback=True,
+        _preview_active=True,
+        hold_star=False,
+        freeze_note=False,
+        restart=False,
+        _ctrl_active=False,
+        press_key=lambda key: pressed.append(key) or True,
+        release_key=released.append,
+        release_all=lambda: None,
+        _release_ctrl=lambda: None,
+        _gui_update=lambda: None,
+    )
+
+    TimedPlaybackService.run(host)
+
+    assert pressed == ["q", "q"]
+    assert released == ["q"]
     assert host.is_playback is False
 
