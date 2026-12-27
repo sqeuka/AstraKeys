@@ -2903,11 +2903,16 @@ class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
         self._keep_anim(anim)
 
     def _apply_theme(self, target_key):
-        """Apply a palette in one pass instead of restyling the app on every frame."""
+        """Apply one of the three official palettes in a single pass."""
+        if target_key not in BUILTIN_THEME_KEYS:
+            logger.warning("Ignoring unsupported built-in theme selection: %r", target_key)
+            target_key = get_current_theme_key()
         set_current_theme_key(target_key)
         app = QtWidgets.QApplication.instance()
         if app is not None:
             apply_theme(app)
+        for theme_key, action in getattr(self, "theme_menu_actions", {}).items():
+            action.setChecked(theme_key == target_key)
         self.apply_native_titlebar_theme()
         if self.overlay_window:
             self.overlay_window._apply_theme_from_current()
@@ -2942,7 +2947,6 @@ class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
         if BUILD_FLAVOR != "lite":
             return
 
-        self.theme_menu_actions["custom"].setVisible(False)
         self.more_menu_actions["log"].setVisible(False)
         if self.playlist_tabs.count() > 1:
             self.playlist_tabs.removeTab(1)
@@ -4178,31 +4182,25 @@ def _run_packaged_self_test(
                 successful_returns == len(section_indexes)
             )
 
-            gui_stage = "cycle built-in theme"
+            gui_stage = "select official theme"
             previous_theme_key = get_current_theme_key()
-            expected_theme = (
-                BUILTIN_THEME_KEYS[
-                    (BUILTIN_THEME_KEYS.index(previous_theme_key) + 1)
-                    % len(BUILTIN_THEME_KEYS)
-                ]
-                if previous_theme_key in BUILTIN_THEME_KEYS
-                else BUILTIN_THEME_KEYS[0]
+            expected_theme = next(
+                key for key in BUILTIN_THEME_KEYS if key != previous_theme_key
             )
             try:
-                gui.theme_menu_actions["cycle"].trigger()
+                gui.theme_menu_actions[expected_theme].trigger()
                 app.processEvents()
                 actual_theme = get_current_theme_key()
                 if actual_theme != expected_theme:
                     raise RuntimeError(
-                        f"Theme cycle selected {actual_theme!r}; expected {expected_theme!r}"
+                        f"Theme selection produced {actual_theme!r}; expected {expected_theme!r}"
                     )
                 gui_checks["theme_cycle_applies"] = True
                 capture_gui_state(f"theme-{actual_theme}")
             finally:
                 # Restore the original palette so Full/Lite runs are deterministic.
-                if previous_theme_key in THEMES:
-                    gui._apply_theme(previous_theme_key)
-                    app.processEvents()
+                gui._apply_theme(previous_theme_key)
+                app.processEvents()
 
             gui_stage = "run Qt event loop"
             QtCore.QTimer.singleShot(500, app.quit)
