@@ -35,7 +35,8 @@ def test_regular_playback_does_not_start_without_roblox_focus(monkeypatch):
     bot.song = "q w e"
     bot.is_playback = False
     bot.playing = False
-    bot.playback_status_callback = messages = []
+    messages = []
+    bot.playback_status_callback = messages.append
     bot._gui_update = lambda: None
 
     assert bot.toggle_play() is False
