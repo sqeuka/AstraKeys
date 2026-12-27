@@ -553,7 +553,7 @@ class TrainerPanel(QtWidgets.QWidget):
             return False
         try:
             return bool(is_alive())
-        except Exception:
+        except Exception:  # noqa: BLE001 - unknown worker state must fail closed
             # Unknown worker state is unsafe for physical keyboard grading.
             return True
 
