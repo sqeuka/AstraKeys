@@ -14,6 +14,8 @@ class FakeWin32Gui:
             6: {"title": "Desktop", "visible": True, "minimized": False, "bounds": (0, 0, 100, 100), "class": "Progman"},
         }
         self.activated = []
+        self.foreground = 0
+        self.allow_focus = True
 
     def EnumWindows(self, callback, extra):
         for handle in self.windows:
@@ -42,6 +44,11 @@ class FakeWin32Gui:
 
     def SetForegroundWindow(self, handle):
         self.activated.append(("focus", handle))
+        if self.allow_focus:
+            self.foreground = handle
+
+    def GetForegroundWindow(self):
+        return self.foreground
 
 
 class FakeUser32:
@@ -139,6 +146,7 @@ def test_window_backend_activates_selected_window():
 
     assert backend.activate_window(1) is True
     assert gui.activated == [("restore", 1, 9), ("focus", 1)]
+    assert gui.GetForegroundWindow() == 1
 
 
 def test_physical_key_backend_is_safely_unavailable_off_windows():
@@ -193,3 +201,77 @@ def test_physical_key_backend_keeps_unshifted_punctuation_independent_of_shift()
     backend = WindowsKeyStateBackend(user32=user32, platform_name="Windows")
 
     assert backend.any_pressed({"-"}) is True
+
+
+
+def test_window_backend_does_not_report_success_when_windows_keeps_other_foreground():
+    gui = FakeWin32Gui()
+    gui.foreground = 3
+    gui.allow_focus = False
+    backend = WindowsWindowBackend(
+        win32gui=gui,
+        win32con=SimpleNamespace(SW_RESTORE=9),
+        platform_name="Windows",
+    )
+
+    assert backend.activate_window(1) is False
+    assert gui.GetForegroundWindow() == 3
+
+
+def test_window_backend_prefers_real_roblox_player_process_over_browser_title():
+    gui = FakeWin32Gui()
+    gui.windows[7] = {
+        "title": "Roblox",
+        "visible": True,
+        "minimized": False,
+        "bounds": (0, 0, 1000, 700),
+        "class": "Browser",
+    }
+    gui.foreground = 7
+    backend = WindowsWindowBackend(
+        win32gui=gui,
+        win32con=SimpleNamespace(SW_RESTORE=9),
+        process_name_lookup=lambda handle: {
+            1: "RobloxPlayerBeta.exe",
+            2: "RobloxStudioBeta.exe",
+            3: "AstraKeys.exe",
+            7: "chrome.exe",
+        }.get(handle),
+        platform_name="Windows",
+    )
+
+    assert backend.find_roblox_window() == 1
+
+
+def test_window_backend_prefers_currently_focused_roblox_player_instance():
+    gui = FakeWin32Gui()
+    gui.windows[7] = {
+        "title": "Roblox - Game two",
+        "visible": True,
+        "minimized": False,
+        "bounds": (0, 0, 1000, 700),
+        "class": "Game",
+    }
+    gui.foreground = 7
+    backend = WindowsWindowBackend(
+        win32gui=gui,
+        win32con=SimpleNamespace(SW_RESTORE=9),
+        process_name_lookup=lambda handle: (
+            "RobloxPlayerBeta.exe" if handle in {1, 7} else None
+        ),
+        platform_name="Windows",
+    )
+
+    assert backend.find_roblox_window() == 7
+
+
+def test_window_backend_uses_title_fallback_when_process_query_is_denied():
+    gui = FakeWin32Gui()
+    backend = WindowsWindowBackend(
+        win32gui=gui,
+        win32con=SimpleNamespace(SW_RESTORE=9),
+        process_name_lookup=lambda _handle: None,
+        platform_name="Windows",
+    )
+
+    assert backend.find_roblox_window() == 1
