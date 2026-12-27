@@ -26,6 +26,23 @@ def test_roblox_activation_requires_a_found_and_focused_player_window(monkeypatc
     assert calls == [123, 123]
 
 
+def test_regular_playback_does_not_start_without_roblox_focus(monkeypatch):
+    monkeypatch.setattr(AstraKeys, "os", SimpleNamespace(name="nt"))
+    monkeypatch.setattr(AstraKeys, "activate_roblox_window", lambda: False)
+
+    bot = RobloxPianoBot.__new__(RobloxPianoBot)
+    AstraKeys.QtCore.QObject.__init__(bot)
+    bot.song = "q w e"
+    bot.is_playback = False
+    bot.playing = False
+    bot.playback_status_callback = messages = []
+    bot._gui_update = lambda: None
+
+    assert bot.toggle_play() is False
+    assert bot.playing is False
+    assert messages == [AstraKeys.tr("player.roblox_focus_required")]
+
+
 def test_start_playback_reports_roblox_focus_failure_to_status_callback(monkeypatch):
     monkeypatch.setattr(AstraKeys, "os", SimpleNamespace(name="nt"))
     monkeypatch.setattr(AstraKeys, "activate_roblox_window", lambda: False)
