@@ -595,6 +595,9 @@ class RobloxPianoBot(QtCore.QObject):
         super().__init__()
         self._precision_waiter = PrecisionWaiter()
         self._transport_state = PlaybackTransportState()
+        # UI events and the global keyboard listener can issue transport
+        # commands from different threads. Serialize complete state transitions.
+        self._transport_command_lock = threading.RLock()
         self.transport_controller = TransportController(self)
         self.settings_store = get_settings_store(SETTINGS_FILE)
         self.keyboard_backend = keyboard_backend or PynputKeyboardBackend()
@@ -2288,6 +2291,15 @@ class RobloxPianoBot(QtCore.QObject):
             SongPlaybackService.run(self, stop_event=stop_event)
 
     def toggle_play(self):
+        """Serialize text/timed play commands from UI and global hotkeys."""
+        command_lock = getattr(self, "_transport_command_lock", None)
+        if command_lock is None:
+            command_lock = threading.RLock()
+            self._transport_command_lock = command_lock
+        with command_lock:
+            return self._toggle_play_locked()
+
+    def _toggle_play_locked(self):
         if self.song.startswith(TIMED_MARKER):
             if self.is_playback:
                 # F1 is a pause/resume control for timed notes, not a restart.
@@ -2333,7 +2345,15 @@ class RobloxPianoBot(QtCore.QObject):
         RobloxPianoBot.toggle_play(self)
 
     def stop_transport(self):
-        """Stop both playback engines and release every output device."""
+        """Serialize full stop against concurrent UI and hotkey play requests."""
+        command_lock = getattr(self, "_transport_command_lock", None)
+        if command_lock is None:
+            command_lock = threading.RLock()
+            self._transport_command_lock = command_lock
+        with command_lock:
+            return self._stop_transport_locked()
+
+    def _stop_transport_locked(self):
         self._log_play_end()
         self.playing = False
         self.freeze_note = False
