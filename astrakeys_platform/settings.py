@@ -103,8 +103,7 @@ class SettingsStore:
         with self._lock:
             # Also inspect on direct save(), not only update(), so replacing a
             # corrupt file always creates a recoverable backup first.
-            if self.path.exists():
-                self._read_unlocked()
+            self._read_unlocked()
             if self._recovery_blocked:
                 raise RuntimeError(
                     "Settings were not saved because the existing file could "
