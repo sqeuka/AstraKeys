@@ -3111,21 +3111,30 @@ class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
         try:
             self.bot.note_input_callback = None
             self.trainer_panel.deactivate()
+
+            # Stop and join owned workers before closing MIDI/audio resources.
+            # aboutToQuit may call stop() again; ApplicationRuntime.stop is idempotent.
+            runtime = getattr(self.bot, "application_runtime", None)
+            if runtime is not None:
+                runtime.stop()
+            else:
+                self.bot.stop_playback()
+                self.bot.release_all()
+
             self.bot._log_play_end()
             if self.bot.is_recording:
                 try:
                     self.bot.stop_recording()
                 except Exception:
-                    pass
+                    logger.exception("Could not finalize the active recording")
+
             self.bot.save_app_settings()
             self.bot.save_recordings_index()
             self._save_playlist_silent()
             self.save_window_state()
             self._autosave_draft()
-            self.bot.stop_playback()
-            self.bot.release_all()
             try: self.bot.close_midi_port()
-            except Exception: pass
+            except Exception: logger.exception("Could not close MIDI output")
             try:
                 if self.bot.audio_player: self.bot.audio_player.close()
             except Exception: pass
