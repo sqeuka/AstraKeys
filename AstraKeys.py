@@ -2213,6 +2213,9 @@ class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
         QtCore.QTimer.singleShot(80, self._fade_in)
         QtCore.QTimer.singleShot(300, self.apply_native_titlebar_theme)
         QtCore.QTimer.singleShot(600, self._restore_draft_if_any)
+        if self._restore_maximized:
+            self._restore_maximized = False
+            QtCore.QTimer.singleShot(0, self.showMaximized)
 
     def _lbl(self, key, parent_layout=None, min_width=None, obj_name=None):
         lbl = QtWidgets.QLabel(tr(key))
@@ -3154,26 +3157,51 @@ class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
 
     def save_window_state(self):
         try:
-            state = {"geometry": {"x": self.x(), "y": self.y(),
-                                    "width": self.width(), "height": self.height()},
-                        "maximized": self.isMaximized()}
+            normal_geometry = (
+                self.normalGeometry()
+                if self.isMaximized() or self.isFullScreen()
+                else self.geometry()
+            )
+            state = {
+                "geometry": {
+                    "x": normal_geometry.x(),
+                    "y": normal_geometry.y(),
+                    "width": normal_geometry.width(),
+                    "height": normal_geometry.height(),
+                },
+                "maximized": self.isMaximized(),
+            }
             atomic_write_json(WINDOW_FILE, state)
-        except Exception: pass
+        except Exception:
+            logger.exception("Could not save main-window geometry")
 
     def load_window_state(self):
-        try:    
-            if os.path.exists(WINDOW_FILE):
-                with open(WINDOW_FILE, "r", encoding="utf-8") as f:
-                    state = json.load(f)
-                if not state.get("maximized", False):
-                    g = state.get("geometry", {})
-                    if all(k in g for k in ["x", "y", "width", "height"]):
-                        rect = QtCore.QRect(g["x"], g["y"], g["width"], g["height"])
-                        screens = QtWidgets.QApplication.screens()
-                        if any(s.availableGeometry().intersects(rect) for s in screens):
-                            self.setGeometry(g["x"], g["y"], g["width"], g["height"])
-        except Exception:
-            pass
+        self._restore_maximized = False
+        try:
+            if not os.path.exists(WINDOW_FILE):
+                return
+            with open(WINDOW_FILE, "r", encoding="utf-8") as f:
+                state = json.load(f)
+            if not isinstance(state, dict):
+                return
+
+            self._restore_maximized = bool(state.get("maximized", False))
+            geometry = state.get("geometry", {})
+            if not isinstance(geometry, dict):
+                return
+            keys = ("x", "y", "width", "height")
+            if not all(key in geometry for key in keys):
+                return
+            x, y, width, height = (int(geometry[key]) for key in keys)
+            if width <= 0 or height <= 0:
+                return
+
+            rect = QtCore.QRect(x, y, width, height)
+            screens = QtWidgets.QApplication.screens()
+            if any(screen.availableGeometry().intersects(rect) for screen in screens):
+                self.setGeometry(rect)
+        except (OSError, ValueError, TypeError, json.JSONDecodeError):
+            logger.exception("Could not restore main-window geometry")
 
     
     def closeEvent(self, event):
