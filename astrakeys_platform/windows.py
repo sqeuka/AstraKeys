@@ -152,6 +152,24 @@ class WindowsWindowBackend:
 
         return min(candidates)[1] if candidates else None
 
+    def is_roblox_foreground(self) -> bool:
+        """Return True only when Roblox Player itself owns foreground focus."""
+        if not self.available:
+            return False
+        try:
+            handle = self._win32gui.GetForegroundWindow()
+            if not handle or not self._win32gui.IsWindow(handle):
+                return False
+            if not self._win32gui.IsWindowVisible(handle):
+                return False
+            title = self._win32gui.GetWindowText(handle).strip().casefold()
+            if "roblox" not in title or "studio" in title:
+                return False
+            return self._process_name(handle) == "robloxplayerbeta.exe"
+        except Exception as exc:  # noqa: BLE001 - foreground windows can change during inspection
+            logger.debug("Could not verify Roblox foreground focus: %s", exc)
+            return False
+
     def activate_window(self, handle: int | None) -> bool:
         if not self.available or handle is None or not self.is_window(handle):
             return False
