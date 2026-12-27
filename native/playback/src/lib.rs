@@ -60,12 +60,6 @@ fn build_timed_schedule(
             return Err(ERR_INVALID_EVENT);
         }
 
-        if limit_seconds > 0.0
-            && event.event_time_seconds / speed > limit_seconds
-        {
-            continue;
-        }
-
         prepared.push((event.event_time_seconds, source_order, event));
     }
 
@@ -81,7 +75,19 @@ fn build_timed_schedule(
         return Ok(Vec::new());
     };
 
-    Ok(prepared
+    let limited: Vec<(f64, usize, PlaybackInputEvent)> =
+        if limit_seconds > 0.0 {
+            prepared
+                .into_iter()
+                .filter(|(event_time, _, _)| {
+                    (*event_time - origin) / speed <= limit_seconds
+                })
+                .collect()
+        } else {
+            prepared
+        };
+
+    Ok(limited
         .into_iter()
         .map(|(event_time, _, event)| ScheduledPlaybackEvent {
             deadline_seconds: (event_time - origin) / speed,
