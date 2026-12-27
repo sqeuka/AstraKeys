@@ -43,6 +43,8 @@
 - [x] При исключении в середине chord construction запускать общий release_all, даже если current_chord ещё не присвоен.
 - [x] Сериализовать timed start/stop через одну блокировку и не допускать гонку stop между валидацией и созданием worker.
 - [x] Сериализовать прямые timed start/stop и Trainer practice через одну re-entrant transport lock; блокировать оба playback режима, пока Trainer владеет транспортом.
+- [x] Блокировать text/timed/practice start, если `release_all()` не подтвердил освобождение предыдущих output routes.
+- [x] Прерывать timed restart и не продолжать playback, если emergency release старых нот не прошёл.
 - [x] Повторять `release_all()` при каждом shutdown retry; не закрывать MIDI/audio resources до подтверждённого освобождения всех routes.
 - [x] Повторять close MIDI/audio/precision resources, если сам backend не подтвердил закрытие handle.
 - [ ] Проверить переходы stopped/playing/paused/frozen/restarting.
@@ -94,6 +96,7 @@
 - [x] Сбрасывать старые результаты при смене песни.
 - [x] Блокировать старт/restart тренировки и grading событий, пока предыдущий playback worker фактически не завершился.
 - [x] Устанавливать общий trainer-active state под transport lock; блокировать прямой preview и обычный play на время практики.
+- [x] Перед началом и рестартом практики требовать успешного освобождения оставшихся синтетических/MIDI/audio маршрутов.
 - [ ] Проверить повторные нажатия, частичные аккорды и отпускание в неверном порядке.
 - [ ] Проверить reset/cancel/deactivate во время удержания.
 - [ ] Проверить одиночные ноты, timed chord, modifier chord и ноты без duration.
@@ -234,6 +237,7 @@
 - Delayed pedal press возвращает реально нажатые ноты в тот же ref-count; restart очищает их после emergency release.
 - Повторные старты timed playback защищены отдельной блокировкой; ещё живой previous worker не переиспользуется.
 - Trainer и прямые start/stop playback теперь используют общий transport lock; бот не запускает обычный или timed playback поверх активной практики.
+- Новый timed/text playback и ручная практика не стартуют при неподтверждённом `release_all`; timed restart прерывается при отказе освобождения старых нот.
 - README больше не советует безусловно запускать AstraKeys от администратора; требуются одинаковые привилегии только когда Roblox уже повышен.
 - Windows physical pedal watchdog теперь наблюдает timed playback (`is_playback=True`) и не пропускает pedal-up при неактивном text player.
 - Play/stop commands текстового и timed transport сериализованы; concurrent hotkey и UI stop не могут перезаписать друг другу состояние.
