@@ -3,7 +3,7 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import AstraKeys
-from AstraKeys import BotGUI, TIMED_MARKER, RobloxPianoBot
+from AstraKeys import TIMED_MARKER, BotGUI, RobloxPianoBot
 
 
 def test_roblox_activation_requires_a_found_and_focused_player_window(monkeypatch):
