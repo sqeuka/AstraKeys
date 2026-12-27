@@ -7,6 +7,7 @@ from PyQt6 import QtCore, QtWidgets
 from .composition_editor import CompositionEditorWidget
 from .settings_panels import build_midi_tab, build_settings_tab
 from .trainer import TrainerPanel
+from .theme_engine import BUILTIN_THEME_KEYS, THEMES, get_current_theme_key
 from .widgets import HoverButton
 
 
@@ -59,24 +60,21 @@ def build_main_window(
         ("tooltip", self.theme_btn)
     )
     theme_menu = QtWidgets.QMenu(self.theme_btn)
-    cycle_theme_action = theme_menu.addAction(translate("titlebar.theme_tooltip"))
-    cycle_theme_action.triggered.connect(
-        lambda _checked=False: self._cycle_theme()
-    )
-    custom_theme_action = theme_menu.addAction(translate("titlebar.custom_theme"))
-    custom_theme_action.triggered.connect(
-        lambda _checked=False: self._open_custom_theme()
-    )
-    self._i18n_widgets.setdefault("titlebar.theme_tooltip", []).append(
-        ("text", cycle_theme_action)
-    )
-    self._i18n_widgets.setdefault("titlebar.custom_theme", []).append(
-        ("text", custom_theme_action)
-    )
-    self.theme_menu_actions = {
-        "cycle": cycle_theme_action,
-        "custom": custom_theme_action,
-    }
+    self.theme_menu_actions = {}
+    for theme_key in BUILTIN_THEME_KEYS:
+        name_key = THEMES[theme_key]["name_key"]
+        theme_action = theme_menu.addAction(translate(name_key))
+        theme_action.setCheckable(True)
+        theme_action.setChecked(theme_key == get_current_theme_key())
+        theme_action.triggered.connect(
+            lambda _checked=False, selected_key=theme_key: self._apply_theme(
+                selected_key
+            )
+        )
+        self._i18n_widgets.setdefault(name_key, []).append(
+            ("text", theme_action)
+        )
+        self.theme_menu_actions[theme_key] = theme_action
     self.theme_btn.setMenu(theme_menu)
     self.theme_btn.setPopupMode(
         QtWidgets.QToolButton.ToolButtonPopupMode.InstantPopup
