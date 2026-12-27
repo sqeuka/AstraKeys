@@ -162,7 +162,7 @@ def test_windows_scan_code_controller_releases_only_keys_still_owned():
     assert controller.release_all() is True
     assert controller._held_scan_codes == set()
     assert [(event["scan"], event["flags"]) for event in user32.events[-2:]] == [
-        (0x11, KEYEVENTF_SCANCODE | KEYEVENTF_KEYUP),
+        (0x10, KEYEVENTF_SCANCODE | KEYEVENTF_KEYUP),
         (0x11, KEYEVENTF_SCANCODE | KEYEVENTF_KEYUP),
     ]
 
