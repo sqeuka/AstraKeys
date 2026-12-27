@@ -432,7 +432,7 @@ def load_draft():
 
 def save_draft(text):
     """Compatibility facade for the extracted draft persistence service."""
-    DraftStore(DRAFT_FILE).save(text)
+    return DraftStore(DRAFT_FILE).save(text)
 
 
 # ─── PLAYLIST BACKUPS ───
