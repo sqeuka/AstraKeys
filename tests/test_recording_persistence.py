@@ -228,3 +228,46 @@ def test_successful_recording_save_does_not_leave_a_pending_capture(tmp_path, mo
 
     assert bot.stop_recording() is True
     assert bot._pending_recording_save is None
+
+
+def test_corrupt_recording_index_is_not_overwritten_when_backup_fails(
+    tmp_path, monkeypatch
+):
+    import astrakeys_platform.recordings as recordings_module
+
+    recordings_dir = tmp_path / "recordings"
+    recordings_dir.mkdir()
+    index_path = tmp_path / "recordings_index.json"
+    original = "{ broken recording index"
+    index_path.write_text(original, encoding="utf-8")
+    store = RecordingIndexStore(index_path)
+
+    def fail_backup(*_args, **_kwargs):
+        raise OSError("simulated backup permission failure")
+
+    monkeypatch.setattr(recordings_module.shutil, "copy2", fail_backup)
+    assert store.load() == []
+    assert store.save() is False
+    assert index_path.read_text(encoding="utf-8") == original
+
+
+def test_recording_index_can_recover_after_corrupt_file_backup_succeeds(
+    tmp_path,
+):
+    recordings_dir = tmp_path / "recordings"
+    recordings_dir.mkdir()
+    index_path = tmp_path / "recordings_index.json"
+    original = "{ broken recording index"
+    index_path.write_text(original, encoding="utf-8")
+    store = RecordingIndexStore(index_path)
+
+    assert store.load() == []
+    backups = list(tmp_path.glob("recordings_index.json.corrupt-*.bak"))
+    assert len(backups) == 1
+    assert backups[0].read_text(encoding="utf-8") == original
+
+    store.entries = [{"name": "Recovered", "json_file": "recovered.json"}]
+    assert store.save() is True
+    assert json.loads(index_path.read_text(encoding="utf-8")) == store.entries
+    assert backups[0].read_text(encoding="utf-8") == original
+
