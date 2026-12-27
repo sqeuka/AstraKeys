@@ -536,3 +536,19 @@ def test_timed_playback_keeps_overlapping_same_key_notes_until_last_release(
     assert released == ["q"]
     assert host.is_playback is False
 
+
+def test_start_playback_refuses_to_reuse_a_worker_that_is_still_stopping():
+    messages = []
+    bot = RobloxPianoBot.__new__(RobloxPianoBot)
+    AstraKeys.QtCore.QObject.__init__(bot)
+    bot.is_playback = False
+    bot.playback_events = [{"time": 0.0, "key": "q", "action": "press"}]
+    bot.playback_thread = SimpleNamespace(is_alive=lambda: True)
+    bot.playback_status_callback = messages.append
+    bot._gui_update = lambda: None
+
+    assert bot.start_playback() is False
+    assert messages == [
+        AstraKeys.tr("player.previous_playback_stopping")
+    ]
+
