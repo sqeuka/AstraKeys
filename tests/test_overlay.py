@@ -75,7 +75,7 @@ def test_overlay_injects_theme_window_backend_and_settings_path(tmp_path):
     assert backend.resolved_request == ("Sample Window", 42)
 
     overlay.font_size = 27
-    overlay.save_settings()
+    assert overlay.save_settings() is True
     saved = json.loads(settings_path.read_text(encoding="utf-8"))
     assert saved["font_size"] == 27
     assert saved["lines"] == 5
@@ -100,3 +100,22 @@ def test_overlay_import_does_not_load_application_composition_root():
     )
 
     assert result.returncode == 0, result.stderr
+
+
+
+def test_overlay_save_settings_reports_write_failure(tmp_path):
+    app = _get_application()
+    settings_path = tmp_path / "overlay.json"
+    settings_path.mkdir()
+    overlay = NoteOverlayWindow(
+        translate=_translate,
+        theme_provider=_theme,
+        settings_path=settings_path,
+        window_backend=FakeWindowBackend(),
+    )
+    overlay.update_timer.stop()
+
+    assert overlay.save_settings() is False
+
+    overlay.close()
+    app.processEvents()
