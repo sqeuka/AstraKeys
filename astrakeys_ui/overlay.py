@@ -90,7 +90,8 @@ class NoteOverlayWindow(QtWidgets.QWidget):
         self._apply_theme_from_current()
         self.apply_settings()
         screen = QtWidgets.QApplication.primaryScreen().geometry()
-        self.resize(520, 240)
+        self._preferred_overlay_size = (520, 240)
+        self.resize(*self._preferred_overlay_size)
         self.move(screen.width() // 2 - self.width() // 2,
                     screen.height() - self.height() - 80)
         self.update_timer = QtCore.QTimer()
@@ -557,8 +558,19 @@ class NoteOverlayWindow(QtWidgets.QWidget):
 
             left, top, right, bottom = state.bounds
             margin = 14
-            own_width = self.width()
-            own_height = self.height()
+            available_width = max(0, right - left - 2 * margin)
+            available_height = max(0, bottom - top - 2 * margin)
+            if available_width < 200 or available_height < 140:
+                # A floating panel that cannot fit should stay hidden rather
+                # than cover unrelated windows outside the selected target.
+                self.hide()
+                return
+
+            preferred_width, preferred_height = self._preferred_overlay_size
+            own_width = min(preferred_width, available_width)
+            own_height = min(preferred_height, available_height)
+            if self.width() != own_width or self.height() != own_height:
+                self.resize(own_width, own_height)
             if self.target_anchor == "top-left":
                 x, y = left + margin, top + margin
             elif self.target_anchor == "bottom-left":
