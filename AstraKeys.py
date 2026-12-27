@@ -726,6 +726,7 @@ class RobloxPianoBot(QtCore.QObject):
             AudioNotePlayer() if HAS_AUDIO else None
         )
         self.audio_enabled = False
+        self._active_audio_notes = set()
         self.audio_volume = 0.7
         self.auto_play_no_pedal = True
         self.pedal_keys = set(DEFAULT_PEDAL_KEYS)
@@ -964,6 +965,20 @@ class RobloxPianoBot(QtCore.QObject):
     def _midi_note_off(self, note):
         self.midi_service.note_off(note)
 
+    def set_audio_enabled(self, enabled: bool) -> None:
+        """Toggle audio monitoring and release voices immediately when disabled."""
+        enabled = bool(enabled)
+        if self.audio_enabled and not enabled and self.audio_player:
+            try:
+                self.audio_player.all_notes_off()
+            except Exception:
+                # Keep per-note state so later key-up events can still attempt
+                # to release any voice that the device failed to stop here.
+                logger.exception("Could not stop audio while disabling monitoring")
+            else:
+                self._active_audio_notes.clear()
+        self.audio_enabled = enabled
+
     def set_overlay_window(self, win):
         self.overlay_window = win
 
@@ -1145,6 +1160,7 @@ class RobloxPianoBot(QtCore.QObject):
                 try:
                     self.audio_player.note_on(midi_note)
                     audio_started = True
+                    self._active_audio_notes.add(key)
                 except Exception as exc:
                     logger.error(f"Audio note-on error: {exc}")
 
@@ -1154,6 +1170,8 @@ class RobloxPianoBot(QtCore.QObject):
                         self.audio_player.note_off(midi_note)
                     except Exception as exc:
                         logger.error(f"Audio note-off rollback error: {exc}")
+                    else:
+                        self._active_audio_notes.discard(key)
                 if midi_note is not None:
                     self._active_midi_notes.pop(key, None)
 
@@ -1482,7 +1500,11 @@ class RobloxPianoBot(QtCore.QObject):
         """Release a note through the same output backend that pressed it."""
         midi_note = self._active_midi_notes.get(key, key_to_midi(key))
         with self.lock:
-            if self.audio_enabled and self.audio_player and midi_note is not None:
+            audio_keys = getattr(self, "_active_audio_notes", None)
+            audio_active = (
+                key in audio_keys if audio_keys is not None else self.audio_enabled
+            )
+            if audio_active and self.audio_player and midi_note is not None:
                 try:
                     self.audio_player.note_off(midi_note)
                 except Exception as exc:
@@ -1490,6 +1512,9 @@ class RobloxPianoBot(QtCore.QObject):
                     # keyboard or MIDI backend; stuck notes are worse than
                     # a dropped monitoring sound.
                     logger.error("Audio note-off failed for %s: %s", midi_note, exc)
+                else:
+                    if audio_keys is not None:
+                        audio_keys.discard(key)
 
             # New application instances track routes explicitly. Do not infer
             # the output backend from settings that may have changed mid-note.
@@ -1552,11 +1577,17 @@ class RobloxPianoBot(QtCore.QObject):
                 t.cancel()
             except Exception:
                 pass
-        if self.audio_enabled and self.audio_player:
+        audio_keys = getattr(self, "_active_audio_notes", None)
+        if self.audio_player and (
+            self.audio_enabled or (audio_keys is not None and audio_keys)
+        ):
             try:
                 self.audio_player.all_notes_off()
             except Exception:
                 logger.exception("Could not stop all audio notes")
+            else:
+                if audio_keys is not None:
+                    audio_keys.clear()
 
         # Keep the same lock order as key-down/key-up handlers:
         # mistake state first, playback/output state second.
@@ -3130,7 +3161,7 @@ class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
             QtWidgets.QMessageBox.warning(self, tr('audio.warn_title'), tr('audio.warn_text'))
             self.audio_enable_check.setChecked(False)
             return
-        self.bot.audio_enabled = e; self.bot.save_app_settings()
+        self.bot.set_audio_enabled(e); self.bot.save_app_settings()
 
     def _on_auto_play_toggled(self, checked):
         self.bot.auto_play_no_pedal = bool(checked)

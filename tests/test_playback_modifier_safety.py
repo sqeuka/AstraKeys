@@ -603,3 +603,88 @@ def test_audio_note_off_failure_does_not_block_keyboard_or_midi_release():
     assert bot._active_midi_output_keys == set()
     assert bot._active_midi_notes == {}
 
+def test_disabling_audio_monitoring_releases_active_voices():
+    bot = _bare_bot()
+    bot.audio_enabled = True
+    bot._active_audio_notes = {"q", "w"}
+    calls = []
+
+    class Audio:
+        def all_notes_off(self):
+            calls.append("all_notes_off")
+
+    bot.audio_player = Audio()
+
+    bot.set_audio_enabled(False)
+
+    assert calls == ["all_notes_off"]
+    assert bot.audio_enabled is False
+    assert bot._active_audio_notes == set()
+
+
+def test_audio_key_up_is_still_attempted_after_disable_cleanup_fails():
+    bot = _bare_bot()
+    bot.lock = RLock()
+    bot.audio_enabled = False
+    bot._active_audio_notes = {"q"}
+    bot.audio_player = None
+    bot.active_keys = {"q": True}
+    bot._active_keyboard_keys = {"q"}
+    bot._active_midi_output_keys = set()
+    bot._active_midi_notes = {"q": 53}
+    releases = []
+
+    class Audio:
+        def note_off(self, note):
+            releases.append(note)
+
+    class Keyboard:
+        def release(self, key):
+            releases.append(key)
+
+    bot.audio_player = Audio()
+    bot.keyboard = Keyboard()
+
+    bot._release_key_direct("q")
+
+    assert releases == [53, "q"]
+    assert bot._active_audio_notes == set()
+    assert bot.active_keys["q"] is False
+
+
+def test_release_all_stops_audio_voices_even_after_audio_setting_was_disabled():
+    from threading import Lock
+
+    bot = _bare_bot()
+    bot._ctrl_active = False
+    bot._ctrl_pending = False
+    audio_calls = []
+
+    class Audio:
+        def all_notes_off(self):
+            audio_calls.append("all_notes_off")
+
+    bot.audio_player = Audio()
+    bot.audio_enabled = False
+    bot._active_audio_notes = {"q"}
+    bot.keyboard = None
+    bot._active_keyboard_keys = set()
+    bot._active_midi_output_keys = set()
+    bot._active_midi_notes = {"q": 53}
+    bot.active_keys = {"q": True}
+    bot._mistake_key_map = {}
+    bot._mistake_key_ref_counts = {}
+    bot._mistake_stale_releases = {}
+    bot._mistake_lock = RLock()
+    bot._timers_lock = Lock()
+    bot.pending_timers = []
+    bot.midi_out_enabled = False
+    bot.midi_service = SimpleNamespace(available=False, port=None)
+    bot.lock = RLock()
+
+    bot.release_all()
+
+    assert audio_calls == ["all_notes_off"]
+    assert bot._active_audio_notes == set()
+    assert bot.active_keys == {}
+
