@@ -36,6 +36,7 @@
 - [ ] Проверить аппаратные гонки listener, playback, stop и физического key-up на реальной Windows-сессии.
 
 ### 3. Плеер и управление транспортом
+- [x] При исключении в середине chord construction запускать общий release_all, даже если current_chord ещё не присвоен.
 - [ ] Проверить переходы stopped/playing/paused/frozen/restarting.
 - [ ] Согласовать состояние курсора при pause/resume/restart/skip/seek/next song.
 - [ ] Проверить аккорды Ctrl → Ctrl+Shift → Shift → обычные клавиши.
@@ -196,6 +197,7 @@
 ## Выполнено в текущей итерации
 
 - KeyboardInputRouter игнорирует unmatched/duplicate key-up, чтобы не записывать orphan release и педальные edge.
+- SongPlaybackService выполняет полный emergency release при исключении до присвоения current_chord.
 - Preview запись не обходит Roblox focus guard, если доступна физическая клавиатура или MIDI; исключение только для audio-only preview.
 - MIDI output switching теперь транзакционный: не закрывает старый порт, если новый недоступен или старые ноты не удалось освободить.
 - MIDI close/retry возвращает результат закрытия; фасад бота не очищает note routes при неудаче.
