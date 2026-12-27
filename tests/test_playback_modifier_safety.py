@@ -1,0 +1,124 @@
+from __future__ import annotations
+
+from types import SimpleNamespace
+
+import AstraKeys
+
+
+def _bare_bot():
+    return AstraKeys.RobloxPianoBot.__new__(AstraKeys.RobloxPianoBot)
+
+
+def test_instant_chord_presses_ctrl_group_before_plain_group():
+    bot = _bare_bot()
+    bot.mode = 1
+    bot.keyboard = None
+    bot._ctrl_active = False
+    calls = []
+
+    bot._press_chord = lambda keys: calls.append(
+        ("press", tuple(keys), bot._ctrl_active)
+    )
+    bot._release_ctrl = lambda: setattr(bot, "_ctrl_active", False)
+
+    bot._press_chord_groups(["a"], ["b"], pedal_bound=False)
+
+    assert calls == [
+        ("press", ("b",), True),
+        ("press", ("a",), False),
+    ]
+
+
+def test_delayed_chord_schedules_ctrl_group_before_plain_group(monkeypatch):
+    bot = _bare_bot()
+    bot.mode = 2
+    bot.keyboard = None
+    bot.min_note_delay = 0
+    bot.max_note_delay = 0
+    bot.hold_star = False
+    bot._pedal_generation = 0
+    bot._pedal_pressed_at = None
+    bot.playing = True
+    bot.restart = False
+    bot.freeze_note = False
+    bot._force_release_all = False
+    bot._ctrl_active = False
+
+    calls = []
+    clock = [10.0]
+
+    def deterministic_schedule(notes, _minimum, _maximum):
+        return [(note, 0.0) for note in notes]
+
+    monkeypatch.setattr(
+        AstraKeys,
+        "build_note_delay_schedule",
+        deterministic_schedule,
+    )
+    monkeypatch.setattr(
+        AstraKeys.time,
+        "perf_counter",
+        lambda: clock[0],
+    )
+
+    def wait_until(deadline, cancelled):
+        if cancelled():
+            return False
+        clock[0] = max(clock[0], deadline)
+        return True
+
+    bot._wait_until = wait_until
+    bot._release_ctrl = lambda: setattr(bot, "_ctrl_active", False)
+    bot.press_key = lambda key: calls.append((key, bot._ctrl_active))
+    bot._record_event = lambda chord, action, ctrl=False: None
+
+    bot._press_chord_groups(
+        ["a"],
+        ["b"],
+        pedal_bound=False,
+        cancel_fn=lambda: False,
+    )
+
+    assert calls == [("b", True), ("a", False)]
+
+
+def test_transpose_records_only_successfully_sent_key_presses(monkeypatch):
+    bot = _bare_bot()
+    bot.current_transpose = 0
+    bot.keyboard_backend = SimpleNamespace(
+        key=SimpleNamespace(up="UP", down="DOWN")
+    )
+    bot._gui_update = lambda: None
+
+    class FailOnSecondPress:
+        def __init__(self):
+            self.press_count = 0
+            self.releases = []
+
+        def press(self, key):
+            self.press_count += 1
+            if self.press_count == 2:
+                raise OSError("simulated keyboard output failure")
+
+        def release(self, key):
+            self.releases.append(key)
+
+    keyboard = FailOnSecondPress()
+    bot.keyboard = keyboard
+    monkeypatch.setattr(AstraKeys.time, "sleep", lambda _seconds: None)
+
+    bot._handle_transpose(4)
+
+    assert bot.current_transpose == 1
+    assert keyboard.releases == ["UP"]
+
+
+def test_transpose_does_not_claim_success_when_keyboard_is_unavailable():
+    bot = _bare_bot()
+    bot.current_transpose = 2
+    bot.keyboard = None
+    bot._gui_update = lambda: None
+
+    bot._handle_transpose(5)
+
+    assert bot.current_transpose == 2
