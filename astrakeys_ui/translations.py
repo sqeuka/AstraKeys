@@ -441,6 +441,8 @@ LANGUAGES = {
         'playlist.save_failed': 'Could not save the local playlist.',
         'shutdown.save_failed_title': 'Some data could not be saved',
         'shutdown.save_failed': 'Some data remains unsaved. Keep the application open and try closing again after resolving the problem.',
+        'shutdown.release_failed_title': 'Output devices could not be safely stopped',
+        'shutdown.release_failed': 'One or more output devices did not confirm a safe stop. Keep the application open, restore the device connection, and try closing again.',
         'shutdown.recording': 'Current recording',
         'shutdown.settings': 'Application settings',
         'shutdown.recordings_index': 'Recordings index',
