@@ -170,6 +170,8 @@ def test_update_batch_waits_for_current_pid_and_gui_ready_before_deleting_backup
 
     assert 'set "CURRENT_PID=321"' in script
     assert 'PID eq %CURRENT_PID%' in script
+    assert "goto abort_busy" in script
+    assert "rem The original process never exited" in script
     assert "--update-ready-file" in script
     assert ":rollback_current" in script
     assert script.index(":wait_for_new_ready") < script.index(":commit_replacement")
