@@ -59,13 +59,29 @@ class TimedPlaybackService:
         # held until their final matching note-off.
         active_note_refs: dict[str, int] = {}
 
-        def finish_playback() -> None:
+        def flush_active_notes() -> bool:
             try:
-                host.release_all()
+                result = host.release_all()
             except Exception:
                 logger.exception("Could not release all keys after timed playback")
-            finally:
-                active_note_refs.clear()
+                result = False
+            if result is False:
+                report_failure = getattr(
+                    host, "_report_output_release_failure", None
+                )
+                if callable(report_failure):
+                    try:
+                        report_failure()
+                    except Exception:
+                        logger.exception(
+                            "Could not report an output release failure"
+                        )
+                return False
+            active_note_refs.clear()
+            return True
+
+        def finish_playback() -> None:
+            flush_active_notes()
 
             host.is_playback = False
             host.playback_paused = False
@@ -111,8 +127,9 @@ class TimedPlaybackService:
             while event_index < len(scheduled_events) and not host.playback_stop:
                 consume_restart = getattr(host, "_consume_restart_request", None)
                 if callable(consume_restart) and consume_restart():
-                    host.release_all()
-                    active_note_refs.clear()
+                    if not flush_active_notes():
+                        host.playback_stop = True
+                        break
                     host.playback_elapsed = 0.0
                     start = time.perf_counter()
                     event_index = 0
@@ -129,8 +146,9 @@ class TimedPlaybackService:
 
                 while not host.playback_stop:
                     if callable(consume_restart) and consume_restart():
-                        host.release_all()
-                        active_note_refs.clear()
+                        if not flush_active_notes():
+                            host.playback_stop = True
+                            break
                         host.playback_elapsed = 0.0
                         start = time.perf_counter()
                         event_index = 0
@@ -224,8 +242,9 @@ class TimedPlaybackService:
                                     active_note_refs.get(key, 0) + 1
                                 )
                         if callable(consume_restart) and consume_restart():
-                            host.release_all()
-                            active_note_refs.clear()
+                            if not flush_active_notes():
+                                host.playback_stop = True
+                                continue
                             host.playback_elapsed = 0.0
                             start = time.perf_counter()
                             event_index = 0
