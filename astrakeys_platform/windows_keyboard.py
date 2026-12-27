@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ctypes
 import os
+from collections.abc import Mapping
 from typing import Any, ClassVar
 
 
@@ -68,7 +69,7 @@ class WindowsScanCodeKeyboardController:
 
     name = "windows-scan-code"
 
-    _CHAR_SCANCODES: ClassVar[dict[str, int]] = {
+    _CHAR_SCANCODES: ClassVar[Mapping[str, int]] = {
         "1": 0x02,
         "2": 0x03,
         "3": 0x04,
@@ -118,7 +119,7 @@ class WindowsScanCodeKeyboardController:
         "/": 0x35,
     }
 
-    _SPECIAL_SCANCODES: ClassVar[dict[str, tuple[int, bool]]] = {
+    _SPECIAL_SCANCODES: ClassVar[Mapping[str, tuple[int, bool]]] = {
         "esc": (0x01, False),
         "escape": (0x01, False),
         "backspace": (0x0E, False),
