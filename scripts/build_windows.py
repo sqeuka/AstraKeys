@@ -224,7 +224,7 @@ def _build_command(
 
 
 def _smoke_test(exe_file: Path, flavor: str, build_dir: Path) -> dict:
-    """Quickly verify the package without delaying manual GUI testing."""
+    """Verify capabilities and exercise the real packaged Qt GUI."""
     with exe_file.open("rb") as stream:
         if stream.read(2) != b"MZ":
             raise SystemExit(
@@ -237,17 +237,22 @@ def _smoke_test(exe_file: Path, flavor: str, build_dir: Path) -> dict:
         )
 
     report_file = build_dir / "packaged-self-test.json"
+    screenshot_dir = build_dir / "gui-smoke-screenshots"
     report_file.unlink(missing_ok=True)
-    print(f"Running the packaged {flavor} capability self-test...")
+    shutil.rmtree(screenshot_dir, ignore_errors=True)
+
+    print(f"Running the packaged {flavor} capability and GUI integration tests...")
     result = subprocess.run(
         [
             str(exe_file),
-            "--self-test",
+            "--self-test-gui",
             "--self-test-report",
             str(report_file),
+            "--self-test-screenshot-dir",
+            str(screenshot_dir),
         ],
         cwd=ROOT,
-        timeout=120,
+        timeout=240,
         check=False,
     )
     report: dict = {}
@@ -256,15 +261,23 @@ def _smoke_test(exe_file: Path, flavor: str, build_dir: Path) -> dict:
             report = json.loads(report_file.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError):
             report = {}
+
+    screenshots = report.get("gui_screenshots", [])
+    gui_ok = (
+        report.get("gui_startup") is True
+        and isinstance(screenshots, list)
+        and len(screenshots) >= 6
+    )
     if (
         result.returncode != 0
         or not report.get("ok")
         or report.get("flavor") != flavor
+        or not gui_ok
     ):
         details = json.dumps(report, ensure_ascii=False, indent=2)
         raise SystemExit(
-            f"Packaged {flavor} capability self-test failed.\n"
-            f"Exit code: {result.returncode}\n"
+            f"Packaged {flavor} capability/GUI self-test failed.\\n"
+            f"Exit code: {result.returncode}\\n"
             f"{details or 'No self-test report was created.'}"
         )
     return report
