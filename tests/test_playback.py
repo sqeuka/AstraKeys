@@ -466,8 +466,8 @@ def test_timed_playback_limit_is_speed_adjusted_after_selected_origin(monkeypatc
         events,
         speed=2.0,
         start_index=1,
-        limit_seconds=4.0,
+        limit_seconds=5.0,
     )
 
     assert [item.key for item in schedule] == ["w", "e"]
-    assert [item.deadline_seconds for item in schedule] == [0.0, 5.0][:len(schedule)]
+    assert [item.deadline_seconds for item in schedule] == [0.0, 5.0]
