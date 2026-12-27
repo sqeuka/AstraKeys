@@ -148,6 +148,9 @@ def test_overlay_rejects_out_of_range_geometry_and_untrusted_style_values(tmp_pa
         window_backend=FakeWindowBackend(),
     )
     overlay.update_timer.stop()
+    # Re-read after the theme provider has initialized the normal palette,
+    # so the assertions exercise settings validation rather than theme reset.
+    overlay.load_settings()
 
     assert overlay.opacity == 0.92
     assert overlay.font_size == 18
