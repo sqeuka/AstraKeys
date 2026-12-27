@@ -66,8 +66,7 @@ def normalize_delay_range(
         minimum=0,
         maximum=500,
     )
-    if maximum < minimum:
-        maximum = minimum
+    maximum = max(maximum, minimum)
     return minimum, maximum
 
 
