@@ -218,6 +218,29 @@ class WindowsKeyStateBackend:
         "\\": 0xDC,
         "`": 0xC0,
     }
+    _SHIFTED_VK: ClassVar[dict[str, tuple[int, int]]] = {
+        "!": (0x31, 0x01),
+        "@": (0x32, 0x01),
+        "#": (0x33, 0x01),
+        "$": (0x34, 0x01),
+        "%": (0x35, 0x01),
+        "^": (0x36, 0x01),
+        "&": (0x37, 0x01),
+        "*": (0x38, 0x01),
+        "(": (0x39, 0x01),
+        ")": (0x30, 0x01),
+        "_": (0xBD, 0x01),
+        "+": (0xBB, 0x01),
+        "{": (0xDB, 0x01),
+        "}": (0xDD, 0x01),
+        ":": (0xBA, 0x01),
+        '"': (0xDE, 0x01),
+        "<": (0xBC, 0x01),
+        ">": (0xBE, 0x01),
+        "?": (0xBF, 0x01),
+        "|": (0xDC, 0x01),
+        "~": (0xC0, 0x01),
+    }
 
     def __init__(
         self,
@@ -247,8 +270,17 @@ class WindowsKeyStateBackend:
         """Map one configured character to (VK, required VkKeyScan modifier bits)."""
         if key in self._KNOWN_VK:
             return self._KNOWN_VK[key], 0
+        if key in self._SHIFTED_VK:
+            return self._SHIFTED_VK[key]
         if len(key) != 1:
             return None
+        # The Roblox piano's A-Z keys are physical QWERTY positions. Resolve
+        # them directly from VK_A..VK_Z so Russian/other active layouts cannot
+        # redirect the pedal watchdog to a different character mapping.
+        if "a" <= key <= "z":
+            return ord(key.upper()), 0
+        if "A" <= key <= "Z":
+            return ord(key), 0x01
 
         try:
             # VkKeyScanW returns the virtual key in the low byte and modifier
