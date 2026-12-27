@@ -171,7 +171,9 @@ class AudioNotePlayer:
         with self._voices_lock:
             references = self._voice_refs.get(note_number, 0)
             voice = self._voices.get(note_number)
-            if references <= 0 and voice is None:
+            if references <= 0 and (
+                voice is None or voice["release_frame"] is not None
+            ):
                 return True
             if not self.ok:
                 return False
