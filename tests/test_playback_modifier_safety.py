@@ -1475,3 +1475,43 @@ def test_release_all_returns_false_and_preserves_audio_route_when_flush_is_rejec
     assert bot._active_midi_notes == {"q": 53}
     assert bot.active_keys == {"q": True}
 
+
+def test_rejected_audio_note_off_retains_audio_route_for_retry():
+    bot = _bare_bot()
+    bot.lock = RLock()
+    bot.audio_enabled = True
+    bot._active_audio_notes = {"q"}
+    bot._active_midi_output_keys = set()
+    bot._active_keyboard_keys = {"q"}
+    bot._active_midi_notes = {"q": 53}
+    bot.active_keys = {"q": True}
+
+    class RejectedAudio:
+        def __init__(self):
+            self.calls = []
+
+        def note_off(self, note):
+            self.calls.append(note)
+            return False
+
+    class Keyboard:
+        def __init__(self):
+            self.released = []
+
+        def release(self, key):
+            self.released.append(key)
+
+    audio = RejectedAudio()
+    keyboard = Keyboard()
+    bot.audio_player = audio
+    bot.keyboard = keyboard
+
+    bot._release_key_direct("q")
+
+    assert audio.calls == [53]
+    assert keyboard.released == ["q"]
+    assert bot._active_audio_notes == {"q"}
+    assert bot._active_keyboard_keys == set()
+    assert bot.active_keys == {"q": True}
+    assert bot._active_midi_notes == {"q": 53}
+
