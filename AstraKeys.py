@@ -2212,11 +2212,24 @@ class RobloxPianoBot(QtCore.QObject):
         if command_lock is None:
             command_lock = threading.RLock()
             self._transport_command_lock = command_lock
-        with command_lock:
+        if not command_lock.acquire(blocking=False):
+            callback = getattr(self, "playback_status_callback", None)
+            if callable(callback):
+                message = (
+                    tr("trainer.playback_active")
+                    if getattr(self, "_trainer_active", False)
+                    else tr("player.previous_playback_stopping")
+                )
+                callback(message)
+            self._gui_update()
+            return False
+        try:
             return self._start_playback_transaction(
                 limit_seconds=limit_seconds,
                 start_index=start_index,
             )
+        finally:
+            command_lock.release()
 
     def _start_playback_transaction(self, limit_seconds=0, start_index=0):
         """Serialize concurrent UI/hotkey starts of the timed playback worker."""
