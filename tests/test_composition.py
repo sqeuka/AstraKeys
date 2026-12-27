@@ -59,6 +59,39 @@ def test_serialize_composition_rejects_invalid_note_and_timing():
         serialize_composition([{"key": "q", "start": float("nan")}], bpm=120)
 
 
+def test_serialize_composition_rejects_overlapping_same_key_notes():
+    notes = [
+        {"key": "q", "start": 0.0, "duration": 1.0},
+        {"key": "q", "start": 0.5, "duration": 1.0},
+    ]
+    with pytest.raises(ValueError, match="overlaps another note"):
+        serialize_composition(notes, bpm=120)
+    with pytest.raises(ValueError, match="overlaps another note"):
+        composition_to_midi_notes(notes)
+
+
+def test_serialize_composition_allows_adjacent_same_key_notes():
+    result = serialize_composition(
+        [
+            {"key": "q", "start": 0.0, "duration": 1.0},
+            {"key": "q", "start": 1.0, "duration": 0.5},
+        ],
+        bpm=120,
+    )
+    parsed = parse_timed_note_text(result[len(TIMED_MARKER):])
+    assert parsed is not None
+    assert [
+        (event["time"], event["action"])
+        for event in parsed
+        if event["key"] == "q"
+    ] == [
+        (0.0, "press"),
+        (0.5, "release"),
+        (0.5, "press"),
+        (0.75, "release"),
+    ]
+
+
 def test_serialize_composition_returns_empty_text_for_no_notes():
     assert serialize_composition([], bpm=120) == ""
 
