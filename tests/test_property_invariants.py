@@ -10,6 +10,7 @@ from astrakeys_core.composition import composition_to_midi_notes, serialize_comp
 from astrakeys_core.notes import (
     MAX_TIMED_EVENT_MS,
     ROBLOX_KEYS,
+    SHIFT_SYMBOL_MAP,
     TIMED_MARKER,
     key_to_midi,
     parse_timed_note_text,
@@ -27,7 +28,7 @@ NOTE_SPECS = st.lists(
     ),
     min_size=1,
     max_size=20,
-    unique_by=lambda item: item[0],
+    unique_by=lambda item: SHIFT_SYMBOL_MAP.get(item[0], item[0].lower()),
 )
 
 
