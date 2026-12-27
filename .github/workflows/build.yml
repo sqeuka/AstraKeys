@@ -418,6 +418,8 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     steps:
       - name: Download Windows Full edition
         uses: actions/download-artifact@v7
@@ -430,6 +432,16 @@ jobs:
         with:
           name: AstraKeys-windows-x64-lite
           path: release
+
+      - name: Generate Full edition build provenance
+        uses: actions/attest@v4
+        with:
+          subject-path: release/AstraKeys-full.exe
+
+      - name: Generate Lite edition build provenance
+        uses: actions/attest@v4
+        with:
+          subject-path: release/AstraKeys-lite.exe
 
       - name: Remove previous release before a requested replacement
         if: ${{ needs.prepare_release.outputs.rebuild_release == 'true' }}
@@ -484,10 +496,12 @@ jobs:
       - name: Clear the one-time rebuild marker
         if: ${{ needs.prepare_release.outputs.rebuild_release == 'true' }}
         shell: bash
+        env:
+          RELEASE_TAG: ${{ needs.prepare_release.outputs.release_tag }}
         run: |
           git pull --ff-only origin main
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git rm .release-rebuild
-          git commit -m "chore: clear v1.4.7 rebuild marker"
+          git commit -m "chore: clear ${RELEASE_TAG} rebuild marker"
           git push origin HEAD:main
