@@ -106,9 +106,10 @@ jobs:
 
 
   package-windows:
-    name: Build Windows EXE (PR/branch verification)
-    # Validate Full/Lite on feature-branch pushes as well as pull requests.
-    if: github.event_name == 'pull_request' || github.ref != 'refs/heads/main'
+    name: Build Windows EXE (PR verification)
+    # A feature-branch push also emits a pull_request run when a PR is open.
+    # Run the expensive Full/Lite packaging and GUI smoke-test once, in the PR run.
+    if: github.event_name == 'pull_request'
     runs-on: windows-latest
     timeout-minutes: 60
     steps:
