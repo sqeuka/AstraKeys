@@ -752,3 +752,37 @@ def test_timed_pedal_restart_clears_delayed_press_refs_before_replay(monkeypatch
     assert released == ["q"]
     assert host.is_playback is False
 
+
+def test_timed_playback_start_is_rejected_while_trainer_owns_transport():
+    from threading import Lock, RLock
+
+    bot = RobloxPianoBot.__new__(RobloxPianoBot)
+    AstraKeys.QtCore.QObject.__init__(bot)
+    bot._transport_command_lock = RLock()
+    bot._playback_start_lock = Lock()
+    bot._trainer_active = True
+    bot.is_playback = False
+    bot.playback_events = [{"time": 0.0, "key": "q", "action": "press"}]
+    messages = []
+    bot.playback_status_callback = messages.append
+    bot._gui_update = lambda: None
+
+    assert bot.start_playback() is False
+    assert bot.is_playback is False
+    assert messages == [AstraKeys.tr("trainer.playback_active")]
+
+
+def test_text_and_timed_play_commands_are_rejected_while_trainer_is_active():
+    from threading import RLock
+
+    bot = RobloxPianoBot.__new__(RobloxPianoBot)
+    AstraKeys.QtCore.QObject.__init__(bot)
+    bot._transport_command_lock = RLock()
+    bot._trainer_active = True
+    messages = []
+    bot.playback_status_callback = messages.append
+    bot._gui_update = lambda: None
+
+    assert bot.toggle_play() is False
+    assert messages == [AstraKeys.tr("trainer.playback_active")]
+
