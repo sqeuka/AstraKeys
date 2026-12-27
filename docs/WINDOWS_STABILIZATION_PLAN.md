@@ -239,7 +239,7 @@
 - MIDI close/retry возвращает результат закрытия; фасад бота не очищает note routes при неудаче.
 - AudioNotePlayer сериализует `note_on()` с `close()`, закрывает неудачно запустившийся stream candidate, валидирует note/velocity и безопасно нормализует NaN/Inf volume.
 - Windows window discovery требует точный процесс `RobloxPlayerBeta.exe`; title-only fallback удалён.
-- Windows scan-code output ведёт учёт синтетически нажатых клавиш, игнорирует unmatched key-up и повторяет неудачные key-up при emergency release.
+- Windows scan-code output ведёт учёт синтетически нажатых клавиш, поддерживает ref-count перекрывающихся владельцев, игнорирует unmatched key-up и повторяет неудачные key-up при emergency release.
 - Self-updater запрещает замену Full на Lite и Lite на Full.
 - Windows Full/Lite package job запускается не только в pull_request, но и при push в рабочую ветку.
 
