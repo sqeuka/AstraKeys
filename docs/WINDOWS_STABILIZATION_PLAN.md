@@ -79,6 +79,8 @@
 
 ### 7. Audio output
 - [x] Сериализовать start/close lifecycle stream и создание голосов.
+- [x] Возвращать явный bool из `note_off()`/`all_notes_off()` и сохранять маршруты при отказе освобождения.
+- [x] Сохранять stream handle при отказе close, включая неудачный первоначальный start.
 - [ ] Проверить ref-count одинаковых pitch от нескольких источников.
 - [ ] Проверить voice cap, stealing policy и освобождение старого голоса.
 - [ ] Проверить callback errors, stream start failure и fallback renderer.
@@ -219,6 +221,9 @@
 - SongPlaybackService выполняет полный emergency release при исключении до присвоения current_chord.
 - Pedal-up использует route-aware release_all, не отправляет keyboard key-up для MIDI-only нот и сохраняет source→target retry mapping после частичного отказа.
 - ApplicationRuntime закрывает общие устройства только после успешного route release; повторные stop повторяют освобождение и повторяют закрытие ресурсов, если backend вернул failure. Окно предлагает безопасный выбор, если маршруты не удалось освободить.
+- AudioNotePlayer сохраняет stream handle при false/exception от close и при провале cleanup после stream.start failure.
+- Audio note-off/all-notes-off сообщают явный результат; release/rollback/disable-monitoring не очищают audio route при отказе.
+- PrecisionWaiter сохраняет handle, если CloseHandle вернул failure; повторная runtime cleanup может освободить его.
 - PrecisionWaiter сохраняет native handle до успешного CloseHandle, чтобы failed close оставался повторяемым.
 - При аварийном сбросе поздний физический key-up поглощается для уже освобождённых target keys, а не перенаправляется на исходную клавишу.
 - TimedPlaybackService пропускает Ctrl-группу, если физический Ctrl не удалось нажать; неверные обычные клавиши не отправляются.
