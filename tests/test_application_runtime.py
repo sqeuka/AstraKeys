@@ -282,3 +282,68 @@ def test_runtime_serializes_concurrent_stop_attempts():
     assert calls == ["release", "release", "release"]
     assert runtime.shutdown_complete is True
 
+
+def test_runtime_retries_resource_close_when_device_close_fails_once():
+    class CloseFailsOnceHost(FakeRuntimeHost):
+        def __init__(self):
+            super().__init__()
+            self.close_results = [False, True]
+
+        def close_runtime_resources(self):
+            self.resource_close_calls += 1
+            return self.close_results.pop(0)
+
+    host = CloseFailsOnceHost()
+    runtime = ApplicationRuntime(host, join_timeout=0.1)
+
+    runtime.stop()
+
+    assert host.release_calls == 1
+    assert host.resource_close_calls == 1
+    assert runtime.shutdown_complete is False
+
+    runtime.stop()
+
+    assert host.release_calls == 2
+    assert host.resource_close_calls == 2
+    assert runtime.shutdown_complete is True
+
+
+def test_runtime_auto_retries_resource_close_when_last_worker_finishes():
+    class CloseFailsOnceHost(FakeRuntimeHost):
+        def __init__(self):
+            super().__init__()
+            self.close_results = [False, True]
+
+        def close_runtime_resources(self):
+            self.resource_close_calls += 1
+            result = self.close_results.pop(0)
+            if result:
+                self.resources_closed.set()
+            return result
+
+    host = CloseFailsOnceHost()
+    runtime = ApplicationRuntime(host, join_timeout=0.01)
+    started = Event()
+    release = Event()
+
+    def slow_worker():
+        started.set()
+        release.wait(2)
+
+    worker = runtime.start_task("slow-device-user", slow_worker)
+    assert worker is not None
+    assert started.wait(1)
+
+    runtime.stop()
+    assert worker.is_alive()
+    assert host.resource_close_calls == 0
+
+    release.set()
+    assert host.resources_closed.wait(1)
+    worker.join(1)
+
+    assert not worker.is_alive()
+    assert host.resource_close_calls == 2
+    assert runtime.shutdown_complete is True
+
