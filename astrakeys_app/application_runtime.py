@@ -250,10 +250,10 @@ class ApplicationRuntime:
                     "Could not release all keys during application shutdown"
                 )
 
-        # Do not let a fast worker close MIDI/audio while shutdown still needs
-        # release_all(). Deferred cleanup is safe only after this phase finishes.
-        with self._lock:
-            self._shutdown_finalization_ready = True
+            # Do not let a fast worker close MIDI/audio while shutdown still
+            # needs release_all(). Only the first stop caller owns this phase.
+            with self._lock:
+                self._shutdown_finalization_ready = True
 
         # If workers outlive the join timeout, their completion handlers perform
         # this cleanup once the active-worker set becomes empty.
