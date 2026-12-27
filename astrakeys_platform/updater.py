@@ -232,8 +232,19 @@ def build_update_batch_script(
         raise ValueError("The current executable filename is not supported.")
     if not is_valid_update_target_name(target_name):
         raise ValueError("The update target filename is not supported.")
-    if not re.fullmatch(r"\.AstraKeys-(?:full|lite)-[0-9]+-update\.exe", new_name):
-        raise ValueError("The temporary update filename is invalid.")
+    expected_flavor = (
+        "full"
+        if target_name.casefold() == "astrakeys-full.exe"
+        else "lite"
+    )
+    if not re.fullmatch(
+        rf"\.AstraKeys-{expected_flavor}-[0-9]+-update\.exe",
+        new_name,
+        re.IGNORECASE,
+    ):
+        raise ValueError(
+            "The temporary update file does not match the target Full/Lite edition."
+        )
     for name in (backup_name, target_backup_name, ready_name):
         if not re.fullmatch(r"[A-Za-z0-9._-]+", name):
             raise ValueError("An update transaction filename is invalid.")
