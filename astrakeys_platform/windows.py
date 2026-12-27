@@ -130,16 +130,16 @@ class WindowsWindowBackend:
         for title, handle in self.list_visible_windows():
             normalized_title = title.casefold()
             process_name = self._process_name(handle)
-            is_player_process = process_name == "robloxplayerbeta.exe"
-            if process_name is not None and not is_player_process:
-                # A browser tab, Studio, or unrelated window can contain "Roblox"
-                # in its title. A readable process identity takes precedence.
+            # Window titles are user-controlled and browsers can display
+            # "Roblox" in a tab title. Never infer a game process from a title:
+            # if process identity is unavailable, fail closed and send no input.
+            if process_name != "robloxplayerbeta.exe":
                 continue
             title_matches = (
                 "roblox" in normalized_title
                 and "studio" not in normalized_title
             )
-            if not is_player_process and not title_matches:
+            if not title_matches:
                 continue
             try:
                 is_foreground = (
