@@ -4,8 +4,8 @@ from AstraKeys import TIMED_MARKER, RobloxPianoBot
 
 
 def test_roblox_activation_requires_a_found_and_focused_player_window(monkeypatch):
-    import AstraKeys
     from types import SimpleNamespace
+    import AstraKeys
 
     backend = SimpleNamespace(
         find_roblox_window=lambda: None,
