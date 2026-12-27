@@ -207,3 +207,21 @@ def test_home_cards_are_the_only_section_navigation():
     assert host.calls[-1][0] == "_apply_theme"
     assert host.calls[-1][1] == ("graphite",)
     assert host.theme_menu_actions["graphite"].isCheckable()
+
+
+def test_lite_build_exposes_the_same_three_official_palettes():
+    _app()
+    host = BuilderHost()
+
+    _build(host, flavor="lite")
+
+    assert tuple(host.theme_menu_actions) == ("gold", "graphite", "light")
+    assert all(
+        action.isCheckable()
+        for action in host.theme_menu_actions.values()
+    )
+    assert "custom" not in host.theme_menu_actions
+    assert "cycle" not in host.theme_menu_actions
+
+    host.deleteLater()
+
