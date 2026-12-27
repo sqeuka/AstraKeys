@@ -20,7 +20,7 @@ def _safe_archive_filename(value, extension):
         or any(ord(char) < 32 for char in value)
         or any(char in '<>:"/\\\\|?*' for char in value)
     ):
-        raise ValueError("Archive paths or Windows-invalid filename characters are not allowed")
+        raise ValueError("Archive paths are not allowed; Windows-invalid filename characters are not allowed")
     if os.path.basename(value) != value:
         raise ValueError("Archive paths are not allowed")
     if not isinstance(extension, str) or not extension.startswith("."):
