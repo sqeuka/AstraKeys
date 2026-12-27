@@ -26,6 +26,58 @@ def test_roblox_activation_requires_a_found_and_focused_player_window(monkeypatc
     assert calls == [123, 123]
 
 
+def test_regular_playback_refuses_audio_only_when_no_game_output_exists(monkeypatch):
+    monkeypatch.setattr(AstraKeys, "os", SimpleNamespace(name="nt"))
+    focused = []
+    monkeypatch.setattr(
+        AstraKeys, "activate_roblox_window", lambda: focused.append(True) or True
+    )
+
+    bot = RobloxPianoBot.__new__(RobloxPianoBot)
+    AstraKeys.QtCore.QObject.__init__(bot)
+    bot.song = "q w e"
+    bot.is_playback = False
+    bot._transport_state = SimpleNamespace(playing=False)
+    bot.keyboard = None
+    bot.midi_out_enabled = False
+    bot.midi_service = SimpleNamespace(available=False, port=None)
+    bot.audio_enabled = True
+    bot.audio_player = object()
+    messages = []
+    bot.playback_status_callback = messages.append
+    bot._gui_update = lambda: None
+
+    assert bot.toggle_play() is False
+    assert bot.playing is False
+    assert focused == []
+    assert messages == [AstraKeys.tr("player.output_unavailable")]
+
+
+def test_midi_output_is_accepted_when_keyboard_output_is_unavailable():
+    bot = RobloxPianoBot.__new__(RobloxPianoBot)
+    AstraKeys.QtCore.QObject.__init__(bot)
+    bot.keyboard = None
+    bot.midi_out_enabled = True
+    bot.midi_service = SimpleNamespace(available=True, port=object())
+    bot.audio_enabled = False
+    bot.audio_player = None
+
+    assert bot._has_playback_output() is True
+
+
+def test_audio_output_is_only_accepted_for_local_preview():
+    bot = RobloxPianoBot.__new__(RobloxPianoBot)
+    AstraKeys.QtCore.QObject.__init__(bot)
+    bot.keyboard = None
+    bot.midi_out_enabled = False
+    bot.midi_service = SimpleNamespace(available=False, port=None)
+    bot.audio_enabled = True
+    bot.audio_player = object()
+
+    assert bot._has_playback_output() is False
+    assert bot._has_playback_output(allow_audio_preview=True) is True
+
+
 def test_regular_playback_does_not_start_without_roblox_focus(monkeypatch):
     monkeypatch.setattr(AstraKeys, "os", SimpleNamespace(name="nt"))
     monkeypatch.setattr(AstraKeys, "activate_roblox_window", lambda: False)
@@ -35,6 +87,7 @@ def test_regular_playback_does_not_start_without_roblox_focus(monkeypatch):
     bot.song = "q w e"
     bot.is_playback = False
     bot._transport_state = SimpleNamespace(playing=False)
+    bot.keyboard = object()
     messages = []
     bot.playback_status_callback = messages.append
     bot._gui_update = lambda: None
@@ -53,6 +106,7 @@ def test_start_playback_reports_roblox_focus_failure_to_status_callback(monkeypa
     bot.is_playback = False
     bot.playback_events = [{"time": 0.0, "key": "q", "action": "press"}]
     bot._preview_active = False
+    bot.keyboard = object()
     messages = []
     bot.playback_status_callback = messages.append
     bot._gui_update = lambda: None
@@ -126,6 +180,7 @@ def test_start_playback_returns_false_when_the_runtime_cannot_start_worker():
     bot.is_playback = False
     bot.playback_events = [{"time": 0.0, "key": "q", "action": "press"}]
     bot._preview_active = True
+    bot.keyboard = object()
     bot.application_runtime = SimpleNamespace(
         start_task=lambda _name, _target: None
     )
