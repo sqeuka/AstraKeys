@@ -241,6 +241,7 @@
 - Playlist Save теперь проверяет bool результата persistence и не показывает ложное сообщение об успехе.
 - SettingsStore сохраняет backup повреждённого JSON до восстановления; при отказе чтения/backup блокирует перезапись исходного файла.
 - Overlay settings валидируются до применения к Qt style/геометрии и записываются атомарно; размер окна ограничивается границами target app.
+- Desktop theme registry и menu используют ровно Original/Graphite/Light; legacy saved keys мигрируются в память без активации старых custom palettes.
 - RecordingIndexStore не перезаписывает повреждённый индекс без успешного backup, RecordingFileStore чистит partial MIDI export при исключениях, ZIP filename validator отклоняет CON/NUL/COM/LPT и Windows-invalid symbols.
 - Updater дополнительно связывает временный binary с Full/Lite target и проверяет regular-file type и допустимый размер до запуска Windows replacement batch.
 - Preview запись не обходит Roblox focus guard, если доступна физическая клавиатура или MIDI; исключение только для audio-only preview.
