@@ -43,6 +43,7 @@ from astrakeys_platform.updater import (
     is_self_update_supported,
     sha256_file,
     wait_for_update_resume as _wait_for_update_resume,
+    write_update_ready_marker,
 )
 from astrakeys_ui.update_selection import UpdateSelectionDialog as _UpdateSelectionDialog
 from astrakeys_app.keyboard_input import KeyboardInputRouter
@@ -3574,6 +3575,14 @@ def main(argv=None):
     
 
     arguments = list(sys.argv[1:] if argv is None else argv)
+    update_ready_file = None
+    if "--update-ready-file" in arguments:
+        marker_index = arguments.index("--update-ready-file")
+        if marker_index + 1 >= len(arguments):
+            raise SystemExit("--update-ready-file requires a file path")
+        update_ready_file = arguments[marker_index + 1]
+        del arguments[marker_index:marker_index + 2]
+
     if "--version" in arguments:
         if sys.stdout is not None:
             sys.stdout.write(f"AstraKeys v{CURRENT_VERSION}\n")
@@ -3603,6 +3612,7 @@ def main(argv=None):
     # Пустой плейлист по умолчанию — никаких демок, Play на пустой песне ничего не делает.
     default_playlist = []
     startup_stage = "load user preferences"
+    runtime = None
 
     try:
         try:
@@ -3641,9 +3651,22 @@ def main(argv=None):
         startup_stage = "show main window"
         logger.info("Startup stage: %s", startup_stage)
         gui.show()
+        app.processEvents()
+        if not gui.isVisible():
+            raise RuntimeError("The main window did not become visible")
+
+        if update_ready_file:
+            write_update_ready_marker(update_ready_file)
+            logger.info("Self-update GUI-ready marker created")
+
         logger.info("Application started")
         return app.exec()
     except Exception:
+        if runtime is not None:
+            try:
+                runtime.stop()
+            except Exception:
+                logger.exception("Could not stop runtime after startup failure")
         logger.exception("Application startup failed during stage: %s", startup_stage)
         return 1
 
