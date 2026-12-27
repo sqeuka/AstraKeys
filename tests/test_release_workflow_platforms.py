@@ -53,7 +53,8 @@ def test_pr_verification_workflow_packages_only_windows_full_and_lite():
     workflow_path = repository_root / ".github" / "workflows" / "tests.yml"
     workflow = workflow_path.read_text(encoding="utf-8")
 
-    assert "Build Windows EXE (PR/branch verification)" in workflow
+    assert "Build Windows EXE (PR verification)" in workflow
+    assert "if: github.event_name == 'pull_request'" in workflow
     assert "Upload PR verification Windows Full" in workflow
     assert "Upload PR verification Windows Lite" in workflow
     assert "name: AstraKeys-windows-x64-full" in workflow
