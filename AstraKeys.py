@@ -1876,7 +1876,10 @@ class RobloxPianoBot(QtCore.QObject):
         logger.info("pedal watchdog started")
         while stop_event is None or not stop_event.is_set():
             try:
-                if not self.playing:
+                # The watchdog must protect both the continuous text
+                # player and the separate timed-recording playback worker.
+                # Timed playback sets is_playback without setting playing.
+                if not (self.playing or getattr(self, "is_playback", False)):
                     time.sleep(0.05)
                     continue
 
