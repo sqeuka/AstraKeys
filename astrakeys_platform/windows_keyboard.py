@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import ctypes
 import os
-from typing import Any
+import typing
 
 
 INPUT_KEYBOARD = 1
@@ -68,7 +68,7 @@ class WindowsScanCodeKeyboardController:
 
     name = "windows-scan-code"
 
-    _CHAR_SCANCODES = {
+    _CHAR_SCANCODES: typing.ClassVar[dict[str, int]] = {
         "1": 0x02,
         "2": 0x03,
         "3": 0x04,
@@ -118,7 +118,7 @@ class WindowsScanCodeKeyboardController:
         "/": 0x35,
     }
 
-    _SPECIAL_SCANCODES = {
+    _SPECIAL_SCANCODES: typing.ClassVar[dict[str, tuple[int, bool]]] = {
         "esc": (0x01, False),
         "escape": (0x01, False),
         "backspace": (0x0E, False),
@@ -160,7 +160,7 @@ class WindowsScanCodeKeyboardController:
         "delete": (0x53, True),
     }
 
-    def __init__(self, *, user32: Any | None = None, platform_name: str | None = None):
+    def __init__(self, *, user32: typing.Any | None = None, platform_name: str | None = None):
         platform = os.name if platform_name is None else platform_name
         if user32 is None and platform != "nt":
             raise OSError("Windows scan-code output is available only on Windows")
@@ -183,11 +183,8 @@ class WindowsScanCodeKeyboardController:
 
         rendered = str(key).strip().casefold()
         for prefix in ("key.", "<key.", "<"):
-            if rendered.startswith(prefix):
-                rendered = rendered[len(prefix):]
-        if rendered.endswith(">"):
-            rendered = rendered[:-1]
-        return rendered or None
+            rendered = rendered.removeprefix(prefix)
+        return rendered.removesuffix(">") or None
 
     @classmethod
     def _resolve_key(cls, key: object) -> tuple[int, bool]:
