@@ -38,6 +38,7 @@
 - [ ] Проверить аппаратные гонки listener, playback, stop и физического key-up на реальной Windows-сессии.
 
 ### 3. Плеер и управление транспортом
+- [x] Сериализовать полные play/stop transitions из UI и global hotkeys одним re-entrant command lock.
 - [x] При исключении в середине chord construction запускать общий release_all, даже если current_chord ещё не присвоен.
 - [x] Сериализовать timed start/stop через одну блокировку и не допускать гонку stop между валидацией и созданием worker.
 - [x] Повторять `release_all()` при каждом shutdown retry; не закрывать MIDI/audio resources до подтверждённого освобождения всех routes.
@@ -223,6 +224,7 @@
 - Повторные старты timed playback защищены отдельной блокировкой; ещё живой previous worker не переиспользуется.
 - README больше не советует безусловно запускать AstraKeys от администратора; требуются одинаковые привилегии только когда Roblox уже повышен.
 - Windows physical pedal watchdog теперь наблюдает timed playback (`is_playback=True`) и не пропускает pedal-up при неактивном text player.
+- Play/stop commands текстового и timed transport сериализованы; concurrent hotkey и UI stop не могут перезаписать друг другу состояние.
 - Composition timed/MIDI export использует общий validator, отклоняет overlap на одной физической клавише/алиасе и ограничивает конечный timestamp.
 - Playlist Save теперь проверяет bool результата persistence и не показывает ложное сообщение об успехе.
 - SettingsStore сохраняет backup повреждённого JSON до восстановления; при отказе чтения/backup блокирует перезапись исходного файла.
