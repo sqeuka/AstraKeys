@@ -111,6 +111,11 @@ def test_window_backend_finds_roblox_player_but_not_studio():
     backend = WindowsWindowBackend(
         win32gui=gui,
         win32con=SimpleNamespace(SW_RESTORE=9),
+        process_name_lookup=lambda handle: {
+            1: "RobloxPlayerBeta.exe",
+            2: "RobloxStudioBeta.exe",
+            3: "AstraKeys.exe",
+        }.get(handle),
         platform_name="Windows",
     )
 
@@ -281,7 +286,7 @@ def test_window_backend_prefers_currently_focused_roblox_player_instance():
     assert backend.find_roblox_window() == 7
 
 
-def test_window_backend_uses_title_fallback_when_process_query_is_denied():
+def test_window_backend_fails_closed_when_process_identity_is_unavailable():
     gui = FakeWin32Gui()
     backend = WindowsWindowBackend(
         win32gui=gui,
@@ -290,4 +295,27 @@ def test_window_backend_uses_title_fallback_when_process_query_is_denied():
         platform_name="Windows",
     )
 
-    assert backend.find_roblox_window() == 1
+    # A browser can show a Roblox page title; title text is not proof of process.
+    assert backend.find_roblox_window() is None
+
+
+def test_window_backend_requires_exact_roblox_player_process_name():
+    gui = FakeWin32Gui()
+    gui.windows[7] = {
+        "title": "Roblox",
+        "visible": True,
+        "minimized": False,
+        "bounds": (0, 0, 1000, 700),
+        "class": "Browser",
+    }
+    backend = WindowsWindowBackend(
+        win32gui=gui,
+        win32con=SimpleNamespace(SW_RESTORE=9),
+        process_name_lookup=lambda handle: {
+            1: "chrome.exe",
+            7: "RobloxPlayerBeta.exe",
+        }.get(handle),
+        platform_name="Windows",
+    )
+
+    assert backend.find_roblox_window() == 7
