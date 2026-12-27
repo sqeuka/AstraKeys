@@ -11,6 +11,8 @@ def _bare_bot():
     # RobloxPianoBot is a PyQt QObject. Initialise the native QObject base
     # before tests access Python attributes on the partially built instance.
     AstraKeys.QtCore.QObject.__init__(bot)
+    bot._active_audio_notes = set()
+    bot.midi_service = SimpleNamespace(available=False, port=None)
     return bot
 
 
@@ -1127,7 +1129,6 @@ def test_emergency_release_retries_backend_owned_modifier_keys():
     bot.audio_player = None
     bot.audio_enabled = False
     bot.midi_out_enabled = False
-    bot.midi_port = None
     bot.midi_service = SimpleNamespace(available=False, port=None)
 
     bot.release_all()
@@ -1225,7 +1226,6 @@ def test_pedal_up_uses_route_aware_release_without_keying_up_midi_only_notes():
     bot.audio_enabled = False
     bot.audio_player = None
     bot.midi_out_enabled = True
-    bot.midi_port = object()
     bot.midi_service = SimpleNamespace(
         available=True,
         port=bot.midi_port,
@@ -1267,7 +1267,6 @@ def test_emergency_release_preserves_mistake_source_mapping_for_failed_route_ret
     bot.audio_enabled = False
     bot.audio_player = None
     bot.midi_out_enabled = True
-    bot.midi_port = object()
     bot.midi_service = SimpleNamespace(
         available=True,
         port=bot.midi_port,
@@ -1315,7 +1314,6 @@ def test_emergency_release_swallows_late_keyup_for_already_released_mistake_targ
     bot.audio_enabled = False
     bot.audio_player = None
     bot.midi_out_enabled = True
-    bot.midi_port = object()
     bot.midi_service = SimpleNamespace(
         available=True,
         port=bot.midi_port,
@@ -1522,7 +1520,6 @@ def test_midi_press_rollback_preserves_audio_route_when_audio_note_off_fails():
     bot.keyboard = None
     bot.midi_out_enabled = True
     bot.midi_service = SimpleNamespace(available=True, port=object())
-    bot.midi_port = bot.midi_service.port
     bot.midi_out_enabled = True
     bot._midi_note_on = lambda _note, velocity=100: False
     bot.audio_enabled = True
