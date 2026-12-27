@@ -228,7 +228,8 @@ def test_chord_skips_shifted_notes_when_shift_press_fails():
     bot.keyboard = ShiftFailure()
     bot._press_key_raw = lambda key: events.append(("note_press", key))
 
-    bot._press_chord(["a", "J", "G"])
+    sent = bot._press_chord(["a", "J", "G"])
+    assert sent == ("a",)
 
     # The unmodified key is still valid, but no black key may be sent without
     # the Shift state that gives it its intended physical piano position.
@@ -253,7 +254,8 @@ def test_chord_releases_shift_after_sending_shifted_notes():
     bot.keyboard = Keyboard()
     bot._press_key_raw = lambda key: events.append(("note", key))
 
-    bot._press_chord(["J", "G"])
+    sent = bot._press_chord(["J", "G"])
+    assert sent == ("J", "G")
 
     assert events == [
         ("press", "SHIFT"),
@@ -261,4 +263,84 @@ def test_chord_releases_shift_after_sending_shifted_notes():
         ("note", "G"),
         ("release", "SHIFT"),
     ]
+
+def test_instant_chord_skips_ctrl_group_when_ctrl_press_fails():
+    bot = _bare_bot()
+    bot.mode = 1
+    bot.keyboard_backend = SimpleNamespace(key=SimpleNamespace(ctrl_l="CTRL"))
+    bot._ctrl_active = False
+    events = []
+
+    class Keyboard:
+        def press(self, key):
+            events.append(("modifier_press", key))
+            raise OSError("simulated SendInput failure")
+
+        def release(self, key):
+            events.append(("modifier_release", key))
+
+    bot.keyboard = Keyboard()
+    bot._press_chord = lambda keys: events.append(
+        ("notes", tuple(keys), bot._ctrl_active)
+    )
+
+    pressed = bot._press_chord_groups(["a"], ["s"], pedal_bound=False)
+
+    assert events == [
+        ("modifier_press", "CTRL"),
+        ("notes", ("a",), False),
+    ]
+    assert pressed == {"a": 0.0}
+
+
+def test_delayed_chord_skips_ctrl_note_when_ctrl_press_fails(monkeypatch):
+    bot = _bare_bot()
+    bot.mode = 2
+    bot.keyboard_backend = SimpleNamespace(key=SimpleNamespace(ctrl_l="CTRL"))
+    bot.keyboard = SimpleNamespace(
+        press=lambda _key: (_ for _ in ()).throw(OSError("simulated failure")),
+        release=lambda _key: None,
+    )
+    bot.min_note_delay = 0
+    bot.max_note_delay = 0
+    bot.hold_star = False
+    bot._pedal_generation = 0
+    bot._pedal_pressed_at = None
+    bot._transport_state = SimpleNamespace(
+        playing=True,
+        restart=False,
+        note_index=0,
+        skip_notes=0,
+    )
+    bot.freeze_note = False
+    bot._force_release_all = False
+    bot._ctrl_active = False
+    calls = []
+    clock = [10.0]
+
+    monkeypatch.setattr(
+        AstraKeys,
+        "build_note_delay_schedule",
+        lambda notes, _minimum, _maximum: [
+            (note, 0.0) for note in notes
+        ],
+    )
+    monkeypatch.setattr(AstraKeys.time, "perf_counter", lambda: clock[0])
+
+    def wait_until(deadline, cancelled):
+        if cancelled():
+            return False
+        clock[0] = max(clock[0], deadline)
+        return True
+
+    bot._wait_until = wait_until
+    bot.press_key = lambda key: calls.append((key, bot._ctrl_active))
+    bot._record_event = lambda *args, **kwargs: None
+
+    delays = bot._press_chord_with_delays(
+        ["a"], ["s"], pedal_bound=False, cancel_fn=lambda: False
+    )
+
+    assert calls == [("a", False)]
+    assert delays == {"a": 0.0}
 

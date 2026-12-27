@@ -1153,9 +1153,9 @@ class RobloxPianoBot(QtCore.QObject):
                         pass
 
     def _press_chord(self, keys):
-        """Press a group immediately, without artificial timing gaps."""
+        """Press a group immediately and return the keys that were sent."""
         if not keys:
-            return
+            return ()
         whites, blacks = [], []
         for key in keys:
             if not key or len(key) != 1:
@@ -1163,8 +1163,10 @@ class RobloxPianoBot(QtCore.QObject):
             _, needs_shift = get_keyboard_parts(key)
             (blacks if needs_shift else whites).append(key)
 
+        pressed = []
         for key in whites:
             self._press_key_raw(key)
+            pressed.append(key)
 
         if blacks and self.keyboard:
             try:
@@ -1173,11 +1175,12 @@ class RobloxPianoBot(QtCore.QObject):
                 # A shifted note sent without Shift becomes a different piano
                 # key. Do not silently downgrade the chord to natural notes.
                 logger.error(f"Shift press error; skipping shifted chord group: {exc}")
-                return
+                return tuple(pressed)
 
             try:
                 for key in blacks:
                     self._press_key_raw(key)
+                    pressed.append(key)
             finally:
                 try:
                     self.keyboard.release(self.keyboard_backend.key.shift)
@@ -1186,6 +1189,9 @@ class RobloxPianoBot(QtCore.QObject):
         else:
             for key in blacks:
                 self._press_key_raw(key)
+                pressed.append(key)
+
+        return tuple(pressed)
 
     def _press_chord_with_delays(
         self, no_ctrl, with_ctrl, pedal_bound=None, press_origin=None,
@@ -1292,8 +1298,9 @@ class RobloxPianoBot(QtCore.QObject):
                         self.keyboard.press(self.keyboard_backend.key.ctrl_l)
                         self._ctrl_active = True
                     except Exception as exc:
-                        logger.error(f"Ctrl press error: {exc}")
+                        logger.error(f"Ctrl press error; skipping Ctrl note: {exc}")
                         self._ctrl_active = False
+                        continue
                 else:
                     self._ctrl_active = True
             else:
@@ -1350,21 +1357,29 @@ class RobloxPianoBot(QtCore.QObject):
                 cancel_fn=cancel_fn,
             )
 
+        pressed_keys = []
         if with_ctrl:
+            ctrl_ready = False
             if self.keyboard:
                 try:
                     self.keyboard.press(self.keyboard_backend.key.ctrl_l)
                     self._ctrl_active = True
+                    ctrl_ready = True
                     logger.info(f"CTRL↓ for '{''.join(with_ctrl)}'")
                 except Exception as exc:
-                    logger.error(f"Ctrl press error: {exc}")
+                    logger.error(f"Ctrl press error; skipping Ctrl chord group: {exc}")
                     self._ctrl_active = False
             else:
                 self._ctrl_active = True
-            try:
-                self._press_chord(with_ctrl)
-            finally:
-                self._release_ctrl()
+                ctrl_ready = True
+            if ctrl_ready:
+                try:
+                    group_pressed = self._press_chord(with_ctrl)
+                    pressed_keys.extend(
+                        with_ctrl if group_pressed is None else group_pressed
+                    )
+                finally:
+                    self._release_ctrl()
 
         shift_only = []
         plain = []
@@ -1372,10 +1387,14 @@ class RobloxPianoBot(QtCore.QObject):
             _base_key, needs_shift = get_keyboard_parts(key)
             (shift_only if needs_shift else plain).append(key)
         if shift_only:
-            self._press_chord(shift_only)
+            group_pressed = self._press_chord(shift_only)
+            pressed_keys.extend(
+                shift_only if group_pressed is None else group_pressed
+            )
         if plain:
-            self._press_chord(plain)
-        return {key: 0.0 for key in [*with_ctrl, *no_ctrl]}
+            group_pressed = self._press_chord(plain)
+            pressed_keys.extend(plain if group_pressed is None else group_pressed)
+        return {key: 0.0 for key in pressed_keys}
 
     def release_key(self, key):
         if not key or not isinstance(key, str) or len(key) != 1:
