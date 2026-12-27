@@ -3,6 +3,8 @@ from __future__ import annotations
 import hashlib
 import threading
 
+import pytest
+
 from astrakeys_platform import updater
 
 
