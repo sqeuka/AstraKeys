@@ -438,8 +438,14 @@ def perform_replacement_and_restart(
     script_name = f"AstraKeys-update-{process_id}.bat"
     script_path = os.path.join(temporary_dir, script_name)
 
-    if not os.path.isfile(new_file_path):
-        raise RuntimeError("The temporary update file does not exist.")
+    if os.path.islink(new_file_path) or not os.path.isfile(new_file_path):
+        raise RuntimeError("The temporary update file is missing or is not a regular file.")
+    try:
+        temporary_size = os.path.getsize(new_file_path)
+    except OSError as exc:
+        raise RuntimeError("The temporary update file cannot be inspected safely.") from exc
+    if not 0 < temporary_size <= MAX_UPDATE_ASSET_BYTES:
+        raise RuntimeError("The temporary update file has an invalid or excessive size.")
 
     script = build_update_batch_script(
         install_dir=install_dir,
