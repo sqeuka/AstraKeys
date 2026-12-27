@@ -161,31 +161,41 @@ class AudioNotePlayer:
                 self._voice_refs[note_number] = 1
             return True
 
-    def note_off(self, note: int | None) -> None:
-        if not self.ok or note is None:
-            return
+    def note_off(self, note: int | None) -> bool:
+        if note is None:
+            return False
         try:
             note_number = int(note)
         except (TypeError, ValueError, OverflowError):
-            return
+            return False
         with self._voices_lock:
             references = self._voice_refs.get(note_number, 0)
+            voice = self._voices.get(note_number)
+            if references <= 0 and voice is None:
+                return True
+            if not self.ok:
+                return False
             if references > 1:
                 self._voice_refs[note_number] = references - 1
-                return
+                return True
             self._voice_refs.pop(note_number, None)
-            voice = self._voices.get(note_number)
             if voice and voice["release_frame"] is None:
                 voice["release_frame"] = self._frame
+            return True
 
-    def all_notes_off(self) -> None:
-        if not self.ok:
-            return
+    def all_notes_off(self) -> bool:
         with self._voices_lock:
+            has_active_voices = any(
+                voice["release_frame"] is None
+                for voice in self._voices.values()
+            )
+            if has_active_voices and not self.ok:
+                return False
             for voice in self._voices.values():
                 if voice["release_frame"] is None:
                     voice["release_frame"] = self._frame
             self._voice_refs.clear()
+            return True
 
     def close(self) -> bool:
         # Keep note_on outside the close window. Retain the stream handle when
