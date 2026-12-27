@@ -35,15 +35,12 @@ def validate_no_same_key_overlaps(
     for key, key_intervals in intervals.items():
         key_intervals.sort(key=lambda item: (item[0], item[1], item[2]))
         previous_end = -math.inf
-        previous_index = -1
-        for start, end, index in key_intervals:
+        for start, end, _index in key_intervals:
             if start < previous_end - 1e-9:
                 raise ValueError(
                     f"note {key!r} overlaps another note on the same key"
                 )
-            if end > previous_end:
-                previous_end = end
-                previous_index = index
+            previous_end = max(previous_end, end)
 
 
 def serialize_composition(
