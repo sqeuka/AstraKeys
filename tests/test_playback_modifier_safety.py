@@ -1515,3 +1515,32 @@ def test_rejected_audio_note_off_retains_audio_route_for_retry():
     assert bot.active_keys == {"q": True}
     assert bot._active_midi_notes == {"q": 53}
 
+
+def test_midi_press_rollback_preserves_audio_route_when_audio_note_off_fails():
+    bot = _bare_bot()
+    bot.lock = RLock()
+    bot.keyboard = None
+    bot.midi_out_enabled = True
+    bot.midi_service = SimpleNamespace(available=True, port=object())
+    bot.midi_port = bot.midi_service.port
+    bot.midi_out_enabled = True
+    bot._midi_note_on = lambda _note, velocity=100: False
+    bot.audio_enabled = True
+    bot.audio_player = SimpleNamespace(
+        ok=True,
+        note_on=lambda _note: True,
+        note_off=lambda _note: False,
+    )
+    bot._ctrl_active = False
+    bot.active_keys = {}
+    bot._active_midi_notes = {}
+    bot._active_midi_output_keys = set()
+    bot._active_keyboard_keys = set()
+    bot._active_audio_notes = set()
+
+    assert bot._press_key_direct("q") is False
+    assert bot._active_audio_notes == {"q"}
+    assert bot._active_midi_notes == {"q": AstraKeys.key_to_midi("q")}
+    assert bot._active_midi_output_keys == set()
+    assert bot.active_keys == {}
+
