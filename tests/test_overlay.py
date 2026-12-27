@@ -119,3 +119,69 @@ def test_overlay_save_settings_reports_write_failure(tmp_path):
 
     overlay.close()
     app.processEvents()
+
+
+def test_overlay_rejects_out_of_range_geometry_and_untrusted_style_values(tmp_path):
+    app = _get_application()
+    settings_path = tmp_path / "overlay.json"
+    settings_path.write_text(
+        json.dumps(
+            {
+                "opacity": 4.0,
+                "font_size": 10000,
+                "lines": -5,
+                "chars_per_line": 1,
+                "bg_color": "#ffffff; background-image: url(file:///secret)",
+                "text_color": "red; QWidget { color: red }",
+                "highlight_bg": "rgba(255,0,0,100)",
+                "accent_color": "not-a-color",
+                "target_title": "x" * 1000,
+                "target_anchor": "outside-window",
+            }
+        ),
+        encoding="utf-8",
+    )
+    overlay = NoteOverlayWindow(
+        translate=_translate,
+        theme_provider=_theme,
+        settings_path=settings_path,
+        window_backend=FakeWindowBackend(),
+    )
+    overlay.update_timer.stop()
+
+    assert overlay.opacity == 0.92
+    assert overlay.font_size == 18
+    assert overlay.lines == 4
+    assert overlay.chars_per_line == 50
+    assert overlay.bg_color == "#121212"
+    assert overlay.text_color == "#eeeeee"
+    assert overlay.highlight_bg == "rgba(68,170,255,0.25)"
+    assert overlay.accent_color == "#44aaff"
+    assert overlay.target_title == ""
+    assert overlay.target_anchor == "top-right"
+
+    overlay.close()
+    app.processEvents()
+
+
+def test_overlay_atomic_save_preserves_previous_file_on_invalid_state(tmp_path):
+    app = _get_application()
+    settings_path = tmp_path / "overlay.json"
+    original = {"font_size": 20, "lines": 5}
+    settings_path.write_text(json.dumps(original), encoding="utf-8")
+    overlay = NoteOverlayWindow(
+        translate=_translate,
+        theme_provider=_theme,
+        settings_path=settings_path,
+        window_backend=FakeWindowBackend(),
+    )
+    overlay.update_timer.stop()
+
+    overlay.opacity = float("nan")
+    assert overlay.save_settings() is False
+    assert json.loads(settings_path.read_text(encoding="utf-8")) == original
+    assert not list(tmp_path.glob(".overlay.json.*.tmp"))
+
+    overlay.close()
+    app.processEvents()
+
