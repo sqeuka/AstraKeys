@@ -61,6 +61,19 @@ class ApplicationRuntime:
         with self._lock:
             return dict(self._workers)
 
+    @property
+    def shutdown_complete(self) -> bool:
+        """Whether every worker and shared output device has shut down."""
+        with self._lock:
+            return bool(
+                self._stopped
+                and self._shutdown_finalization_ready
+                and not self._stop_in_progress
+                and not self._resources_closing
+                and self._resources_closed
+                and not self._active_workers
+            )
+
     def start_task(self, name: str, target) -> Thread | None:
         """Start a transient worker under runtime ownership.
 
