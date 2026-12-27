@@ -196,6 +196,20 @@ def test_physical_key_backend_maps_uppercase_pedal_key_with_shift_requirement():
     assert backend.any_pressed({"A"}) is True
 
 
+def test_physical_key_backend_does_not_match_unshifted_letter_with_shift_held():
+    user32 = FakeUser32(pressed={ord("A"), 0x10})
+    backend = WindowsKeyStateBackend(user32=user32, platform_name="Windows")
+
+    assert backend.any_pressed({"a"}) is False
+
+
+def test_physical_key_backend_rejects_extra_ctrl_when_shift_symbol_is_configured():
+    user32 = FakeUser32(pressed={ord("1"), 0x10, 0x11})
+    backend = WindowsKeyStateBackend(user32=user32, platform_name="Windows")
+
+    assert backend.any_pressed({"!"}) is False
+
+
 def test_physical_key_backend_keeps_unshifted_punctuation_independent_of_shift():
     user32 = FakeUser32(pressed={0xBD})
     backend = WindowsKeyStateBackend(user32=user32, platform_name="Windows")
