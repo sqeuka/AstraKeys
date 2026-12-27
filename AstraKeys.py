@@ -99,6 +99,13 @@ from astrakeys_core.playback import (
     should_show_bpm_controls,
 )
 from astrakeys_core.audio import synthesize_audio_block
+from astrakeys_core.settings_validation import (
+    bounded_int,
+    normalize_audio_volume,
+    normalize_delay_range,
+    normalize_mode,
+    normalize_speed,
+)
 from astrakeys_core.vp_sheets import VP_SHEETS_URL
 from astrakeys_platform.audio import AUDIO_AVAILABLE as HAS_AUDIO, AudioNotePlayer
 from astrakeys_core.converter import convert_notes
@@ -784,22 +791,27 @@ class RobloxPianoBot(QtCore.QObject):
     def load_app_settings(self):
         try:
             settings = self.settings_store.load()
-            if not settings:
+            if not isinstance(settings, dict) or not settings:
                 return
-            self.mode = int(settings.get("mode", 1))
-            self.min_note_delay = int(settings.get("min_delay", 0))
-            self.max_note_delay = int(settings.get("max_delay", 10))
+
+            self.mode = normalize_mode(
+                settings.get("mode", self.mode),
+                default=self.mode,
+            )
+            self.min_note_delay, self.max_note_delay = normalize_delay_range(
+                settings.get("min_delay", self.min_note_delay),
+                settings.get("max_delay", self.max_note_delay),
+                minimum_default=self.min_note_delay,
+                maximum_default=self.max_note_delay,
+            )
             self.game_mistakes_enabled = _to_bool(
                 settings.get("game_mistakes_enabled"), False
             )
-            try:
-                self.game_mistake_percent = int(
-                    settings.get("game_mistake_percent", 0)
-                )
-            except (TypeError, ValueError):
-                self.game_mistake_percent = 0
-            self.game_mistake_percent = max(
-                0, min(100, self.game_mistake_percent)
+            self.game_mistake_percent = bounded_int(
+                settings.get("game_mistake_percent", 0),
+                default=0,
+                minimum=0,
+                maximum=100,
             )
             self.check_updates_on_start = _to_bool(
                 settings.get("check_updates_on_start"), False
@@ -807,17 +819,20 @@ class RobloxPianoBot(QtCore.QObject):
             self.midi_out_enabled = _to_bool(
                 settings.get("midi_out_enabled"), False
             )
-            self.midi_port_name = settings.get("midi_port_name", "")
+            port_name = settings.get("midi_port_name", "")
+            self.midi_port_name = port_name.strip() if isinstance(port_name, str) else ""
             self.audio_enabled = (
                 _to_bool(settings.get("audio_enabled"), False) and HAS_AUDIO
             )
-            self.audio_volume = float(settings.get("audio_volume", 0.7))
+            self.audio_volume = normalize_audio_volume(
+                settings.get("audio_volume", 0.7)
+            )
             self.auto_play_no_pedal = _to_bool(
                 settings.get("auto_play_no_pedal"), default=True
             )
             self.initial_transpose = 0
             self.bpm = normalize_bpm(settings.get("bpm", 120))
-            self.speed = float(settings.get("speed", 1.0))
+            self.speed = normalize_speed(settings.get("speed", 1.0))
             if self.audio_player:
                 self.audio_player.set_volume(self.audio_volume)
         except Exception as e:
@@ -1529,11 +1544,11 @@ class RobloxPianoBot(QtCore.QObject):
     def _apply_song_profile(self):
         p = self.song_profiles.get(self.song_name)
         self.initial_transpose = 0
-        if not p:
+        if not isinstance(p, dict) or not p:
             return
-        self.mode = int(p.get("mode", self.mode))
+        self.mode = normalize_mode(p.get("mode", self.mode), default=self.mode)
         self.bpm = normalize_bpm(p.get("bpm", self.bpm))
-        self.speed = float(p.get("speed", self.speed))
+        self.speed = normalize_speed(p.get("speed", self.speed), default=self.speed)
         # Не трогаем current_transpose — он отражает состояние игры
         
     def _play_latest_recording(self):
