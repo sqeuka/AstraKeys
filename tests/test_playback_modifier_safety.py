@@ -374,8 +374,7 @@ def test_timed_shift_note_failure_is_not_recorded_or_released(monkeypatch):
     bot.audio_enabled = False
     bot.audio_player = None
     bot.midi_out_enabled = False
-    bot.midi_service = SimpleNamespace(available=False)
-    bot.midi_port = None
+    bot.midi_service = SimpleNamespace(available=False, port=None)
     bot._ctrl_active = False
     bot.min_note_delay = 0
     bot.max_note_delay = 0
@@ -438,8 +437,7 @@ def test_single_shifted_note_failure_releases_shift_only_after_successful_down()
     bot.audio_enabled = False
     bot.audio_player = None
     bot.midi_out_enabled = False
-    bot.midi_service = SimpleNamespace(available=False)
-    bot.midi_port = None
+    bot.midi_service = SimpleNamespace(available=False, port=None)
 
     assert bot._press_key_direct("J") is False
     assert events == [
