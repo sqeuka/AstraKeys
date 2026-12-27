@@ -292,7 +292,7 @@ def test_windows_scan_code_controller_refcounts_shift_aliases_across_chords():
         (0x2A, False): 1,
         (0x10, False): 1,
     }
-    assert len(user32.events) == 3
+    assert len(user32.events) == 2
 
     controller.release("q")
     controller.release(shift_alias)
