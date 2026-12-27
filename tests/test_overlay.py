@@ -188,3 +188,81 @@ def test_overlay_atomic_save_preserves_previous_file_on_invalid_state(tmp_path):
     overlay.close()
     app.processEvents()
 
+
+def test_overlay_resizes_to_fit_target_window_and_restores_preferred_size(tmp_path):
+    from types import SimpleNamespace
+
+    app = _get_application()
+    settings_path = tmp_path / "overlay.json"
+    backend = FakeWindowBackend()
+    backend.get_window_state = lambda _handle: SimpleNamespace(
+        title="Sample Window",
+        visible=True,
+        minimized=False,
+        bounds=(100, 100, 400, 300),
+    )
+    overlay = NoteOverlayWindow(
+        translate=_translate,
+        theme_provider=_theme,
+        settings_path=settings_path,
+        window_backend=backend,
+    )
+    overlay.update_timer.stop()
+    overlay.target_title = "Sample Window"
+    overlay.target_hwnd = 42
+    overlay.target_anchor = "bottom-right"
+
+    overlay._track_target_window()
+
+    assert overlay.width() == 272
+    assert overlay.height() == 172
+    assert overlay.x() >= 114
+    assert overlay.y() >= 114
+    assert overlay.x() + overlay.width() <= 386
+    assert overlay.y() + overlay.height() <= 286
+    assert overlay.isVisible()
+
+    backend.get_window_state = lambda _handle: SimpleNamespace(
+        title="Sample Window",
+        visible=True,
+        minimized=False,
+        bounds=(100, 100, 900, 700),
+    )
+    overlay._track_target_window()
+
+    assert overlay.width() == 520
+    assert overlay.height() == 240
+    assert overlay.isVisible()
+
+    overlay.close()
+    app.processEvents()
+
+
+def test_overlay_hides_when_target_window_is_too_small_to_contain_it(tmp_path):
+    from types import SimpleNamespace
+
+    app = _get_application()
+    backend = FakeWindowBackend()
+    backend.get_window_state = lambda _handle: SimpleNamespace(
+        title="Sample Window",
+        visible=True,
+        minimized=False,
+        bounds=(100, 100, 260, 220),
+    )
+    overlay = NoteOverlayWindow(
+        translate=_translate,
+        theme_provider=_theme,
+        settings_path=tmp_path / "overlay.json",
+        window_backend=backend,
+    )
+    overlay.update_timer.stop()
+    overlay.target_title = "Sample Window"
+    overlay.target_hwnd = 42
+
+    overlay._track_target_window()
+
+    assert not overlay.isVisible()
+
+    overlay.close()
+    app.processEvents()
+
