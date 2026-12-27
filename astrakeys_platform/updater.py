@@ -223,6 +223,7 @@ def build_update_batch_script(
     backup_name: str,
     target_backup_name: str,
     ready_name: str,
+    process_id: int,
 ) -> str:
     """Render a bounded, rollback-capable Windows replacement script."""
     if current_name.casefold() not in {
@@ -236,6 +237,8 @@ def build_update_batch_script(
     for name in (backup_name, target_backup_name, ready_name):
         if not re.fullmatch(r"[A-Za-z0-9._-]+", name):
             raise ValueError("An update transaction filename is invalid.")
+    if not isinstance(process_id, int) or process_id <= 0:
+        raise ValueError("The updater process ID is invalid.")
 
     app_dir = _batch_assignment(os.path.abspath(install_dir))
     temp_dir = _batch_assignment(os.path.abspath(temporary_dir))
@@ -244,6 +247,7 @@ setlocal EnableExtensions
 set "APP_DIR={app_dir}"
 set "UPDATE_TEMP_DIR={temp_dir}"
 set "CURRENT={current_name}"
+set "CURRENT_PID={process_id}"
 set "TARGET={target_name}"
 set "NEW_FILE={new_name}"
 set "BACKUP={backup_name}"
@@ -253,7 +257,7 @@ set "WAIT_COUNT=0"
 cd /d "%APP_DIR%"
 
 :wait_for_current_exit
-tasklist /FI "IMAGENAME eq %CURRENT%" 2>nul | findstr /I /C:"%CURRENT%" >nul
+tasklist /FI "PID eq %CURRENT_PID%" /FI "IMAGENAME eq %CURRENT%" 2>nul | findstr /I /C:"%CURRENT%" >nul
 if errorlevel 1 goto prepare_replacement
 set /a WAIT_COUNT+=1
 if %WAIT_COUNT% GEQ 60 goto abort_without_changes
@@ -422,6 +426,7 @@ def perform_replacement_and_restart(
         backup_name=backup_name,
         target_backup_name=target_backup_name,
         ready_name=ready_name,
+        process_id=process_id,
     )
     try:
         with open(script_path, "w", encoding="utf-8", newline="\r\n") as output:
