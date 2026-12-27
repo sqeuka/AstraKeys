@@ -1244,3 +1244,91 @@ def test_pedal_up_uses_route_aware_release_without_keying_up_midi_only_notes():
     assert bot._active_midi_notes == {}
     assert bot.active_keys == {}
 
+
+def test_emergency_release_preserves_mistake_source_mapping_for_failed_route_retry():
+    from threading import Lock
+
+    bot = _bare_bot()
+    bot._ctrl_active = False
+    bot._ctrl_pending = False
+    bot._mistake_lock = RLock()
+    bot._mistake_key_map = {"q": ("w",)}
+    bot._mistake_key_ref_counts = {"w": 1}
+    bot._mistake_stale_releases = {}
+    bot._timers_lock = Lock()
+    bot.pending_timers = []
+    bot.lock = RLock()
+    bot.keyboard = None
+    bot.active_keys = {"w": True}
+    bot._active_keyboard_keys = set()
+    bot._active_midi_output_keys = {"w"}
+    bot._active_audio_notes = set()
+    bot._active_midi_notes = {"w": 53}
+    bot.audio_enabled = False
+    bot.audio_player = None
+    bot.midi_out_enabled = True
+    bot.midi_port = object()
+    bot.midi_service = SimpleNamespace(
+        available=True,
+        port=bot.midi_port,
+        all_notes_off=lambda: False,
+    )
+    note_off_calls = []
+    bot._midi_note_off = lambda note: note_off_calls.append(note) or True
+
+    bot._force_release_everything()
+
+    # The route failed to flush, so the physical source still maps to the
+    # actual output target. A later source key-up must retry that target.
+    assert bot._active_midi_output_keys == {"w"}
+    assert bot._mistake_key_map == {"q": ("w",)}
+    assert bot._mistake_key_ref_counts == {"w": 1}
+
+    bot.release_key("q")
+
+    assert note_off_calls == [53]
+    assert bot._active_midi_output_keys == set()
+    assert bot._mistake_key_map == {}
+    assert bot._mistake_key_ref_counts == {}
+    assert bot.active_keys == {"w": False}
+
+
+def test_emergency_release_swallows_late_keyup_for_already_released_mistake_target():
+    from threading import Lock
+
+    bot = _bare_bot()
+    bot._ctrl_active = False
+    bot._ctrl_pending = False
+    bot._mistake_lock = RLock()
+    bot._mistake_key_map = {"q": ("w",)}
+    bot._mistake_key_ref_counts = {"w": 1}
+    bot._mistake_stale_releases = {}
+    bot._timers_lock = Lock()
+    bot.pending_timers = []
+    bot.lock = RLock()
+    bot.keyboard = None
+    bot.active_keys = {"w": True}
+    bot._active_keyboard_keys = set()
+    bot._active_midi_output_keys = {"w"}
+    bot._active_audio_notes = set()
+    bot._active_midi_notes = {"w": 53}
+    bot.audio_enabled = False
+    bot.audio_player = None
+    bot.midi_out_enabled = True
+    bot.midi_port = object()
+    bot.midi_service = SimpleNamespace(
+        available=True,
+        port=bot.midi_port,
+        all_notes_off=lambda: True,
+    )
+    note_off_calls = []
+    bot._midi_note_off = lambda note: note_off_calls.append(note) or True
+
+    bot._force_release_everything()
+    bot.release_key("q")
+
+    assert note_off_calls == []
+    assert bot._active_midi_output_keys == set()
+    assert bot._mistake_key_map == {}
+    assert bot.active_keys == {}
+
