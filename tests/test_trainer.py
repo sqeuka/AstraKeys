@@ -231,11 +231,11 @@ def test_timed_practice_rejects_a_note_held_shorter_than_85_percent():
     )
 
     assert session.press("q", timestamp=10.0) == "awaiting_release"
-    assert session.release("q", timestamp=10.16) == "correct"
+    assert session.release("q", timestamp=10.18) == "correct"
     assert session.correct == 1
 
     assert session.press("w", timestamp=10.3) == "awaiting_release"
-    assert session.release("w", timestamp=10.46) == "completed"
+    assert session.release("w", timestamp=10.48) == "completed"
     assert session.duration_accuracy == 90
 
 
@@ -284,3 +284,17 @@ def test_stopping_trainer_discards_an_incomplete_hold_attempt():
     session.cancel_pending()
     assert session.release("q", timestamp=1.2) == "ignored"
     assert session.correct == 0
+
+
+
+def test_timed_practice_rejects_a_note_held_too_long():
+    session = TrainerSession(
+        extract_practice_notes(
+            TIMED_MARKER + "q {0ms press} q {200ms release}"
+        )
+    )
+
+    assert session.press("q", timestamp=1.0) == "awaiting_release"
+    assert session.release("q", timestamp=1.24) == "wrong_duration"
+    assert session.wrong == 1
+    assert session.duration_accuracy == 80
