@@ -80,7 +80,7 @@
 - [ ] Проверить voice cap, stealing policy и освобождение старого голоса.
 - [ ] Проверить callback errors, stream start failure и fallback renderer.
 - [ ] Проверить all-notes-off/close в гонке с note-on и callback.
-- [x] Ограничить и валидировать note/velocity values; volume остаётся отдельной проверкой.
+- [x] Ограничить и валидировать note/velocity values и нормализовать volume с отбрасыванием NaN/Inf.
 
 ### 8. Тренажёр
 - [x] Проверять duration по физическим key-up событиям с порогом 85%.
@@ -232,7 +232,7 @@
 - Preview запись не обходит Roblox focus guard, если доступна физическая клавиатура или MIDI; исключение только для audio-only preview.
 - MIDI output switching теперь транзакционный: не закрывает старый порт, если новый недоступен или старые ноты не удалось освободить.
 - MIDI close/retry возвращает результат закрытия; фасад бота не очищает note routes при неудаче.
-- AudioNotePlayer сериализует `note_on()` с `close()`, закрывает неудачно запустившийся stream candidate и валидирует note/velocity.
+- AudioNotePlayer сериализует `note_on()` с `close()`, закрывает неудачно запустившийся stream candidate, валидирует note/velocity и безопасно нормализует NaN/Inf volume.
 - Windows window discovery требует точный процесс `RobloxPlayerBeta.exe`; title-only fallback удалён.
 - Windows scan-code output ведёт учёт синтетически нажатых клавиш, игнорирует unmatched key-up и повторяет неудачные key-up при emergency release.
 - Self-updater запрещает замену Full на Lite и Lite на Full.
