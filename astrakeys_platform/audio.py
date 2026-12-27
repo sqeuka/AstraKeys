@@ -85,25 +85,26 @@ class AudioNotePlayer:
     def set_volume(self, volume: float) -> None:
         self.volume = max(0.0, min(1.0, float(volume)))
 
-    def note_on(self, note: int | None, velocity: int = 100) -> None:
+    def note_on(self, note: int | None, velocity: int = 100) -> bool:
+        """Start or reference an audio voice; return False when output is unavailable."""
         if not self.ok or note is None:
-            return
+            return False
         try:
             note_number = int(note)
+            normalized_velocity = max(0.0, min(127.0, float(velocity))) / 127.0
         except (TypeError, ValueError, OverflowError):
-            return
+            return False
         if not self._ensure_stream():
-            return
+            return False
 
         frequency = 440.0 * (2.0 ** ((note_number - 69) / 12.0))
-        normalized_velocity = max(0.0, min(127.0, float(velocity))) / 127.0
         with self._voices_lock:
             current_voice = self._voices.get(note_number)
             if current_voice is not None and current_voice["release_frame"] is None:
                 self._voice_refs[note_number] = (
                     self._voice_refs.get(note_number, 1) + 1
                 )
-                return
+                return True
 
             if len(self._voices) >= self.MAX_VOICES and note_number not in self._voices:
                 oldest = min(
@@ -119,6 +120,7 @@ class AudioNotePlayer:
                 "velocity": normalized_velocity,
             }
             self._voice_refs[note_number] = 1
+        return True
 
     def note_off(self, note: int | None) -> None:
         if not self.ok or note is None:
