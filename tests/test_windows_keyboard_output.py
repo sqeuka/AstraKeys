@@ -129,3 +129,40 @@ def test_windows_scan_code_controller_reports_sendinput_failure():
 def test_windows_scan_code_controller_requires_windows_without_injected_api():
     with pytest.raises(OSError, match="only on Windows"):
         WindowsScanCodeKeyboardController(platform_name="Linux")
+
+
+def test_windows_scan_code_controller_retries_failed_key_up_during_release_all():
+    controller, user32 = _controller()
+
+    controller.press(SimpleNamespace(name="shift"))
+    controller.press("q")
+    assert controller._held_scan_codes == {(0x2A, False), (0x10, False)}
+
+    user32.inserted = 0
+    assert controller.release_all() is False
+    assert controller._held_scan_codes == {(0x2A, False), (0x10, False)}
+
+    user32.inserted = 1
+    assert controller.release_all() is True
+    assert controller._held_scan_codes == set()
+    assert [event["flags"] for event in user32.events[-2:]] == [
+        KEYEVENTF_SCANCODE | KEYEVENTF_KEYUP,
+        KEYEVENTF_SCANCODE | KEYEVENTF_KEYUP,
+    ]
+
+
+def test_windows_scan_code_controller_releases_only_keys_still_owned():
+    controller, user32 = _controller()
+
+    controller.press("q")
+    controller.press("w")
+    controller.release("q")
+
+    assert controller._held_scan_codes == {(0x11, False)}
+    assert controller.release_all() is True
+    assert controller._held_scan_codes == set()
+    assert [(event["scan"], event["flags"]) for event in user32.events[-2:]] == [
+        (0x11, KEYEVENTF_SCANCODE | KEYEVENTF_KEYUP),
+        (0x11, KEYEVENTF_SCANCODE | KEYEVENTF_KEYUP),
+    ]
+
