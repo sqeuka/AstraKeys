@@ -2132,7 +2132,26 @@ class RobloxPianoBot(QtCore.QObject):
         if not self._has_playback_output(allow_audio_preview=preview_active):
             self._report_playback_output_unavailable()
             return False
-        if not preview_active and os.name == "nt":
+        midi_service = getattr(self, "midi_service", None)
+        midi_output_active = bool(
+            getattr(self, "midi_out_enabled", False)
+            and midi_service is not None
+            and getattr(midi_service, "available", False)
+            and getattr(midi_service, "port", None) is not None
+        )
+        audio_player = getattr(self, "audio_player", None)
+        audio_only_preview = bool(
+            preview_active
+            and getattr(self, "keyboard", None) is None
+            and not midi_output_active
+            and getattr(self, "audio_enabled", False)
+            and audio_player is not None
+            and bool(getattr(audio_player, "ok", True))
+        )
+        # A local audio-only preview needs no target window. Every playback
+        # path capable of sending physical keys or MIDI must still prove that
+        # the real Roblox Player process owns foreground focus on Windows.
+        if os.name == "nt" and not audio_only_preview:
             if not activate_roblox_window():
                 callback = getattr(self, "playback_status_callback", None)
                 if callable(callback):
