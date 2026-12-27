@@ -8,7 +8,6 @@ from PyQt6 import QtCore, QtGui, QtWidgets
 
 from astrakeys_core.trainer import TrainerSession, extract_practice_notes
 
-
 _LOGGER = logging.getLogger(__name__)
 _FEEDBACK_MODES = (
     ("flash", "trainer.feedback_flash"),
