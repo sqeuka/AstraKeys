@@ -202,8 +202,10 @@
 - KeyboardInputRouter игнорирует unmatched/duplicate key-up, чтобы не записывать orphan release и педальные edge.
 - SongPlaybackService выполняет полный emergency release при исключении до присвоения current_chord.
 - Pedal-up использует route-aware release_all, не отправляет keyboard key-up для MIDI-only нот и сохраняет source→target retry mapping после частичного отказа.
+- При аварийном сбросе поздний физический key-up поглощается для уже освобождённых target keys, а не перенаправляется на исходную клавишу.
 - TimedPlaybackService пропускает Ctrl-группу, если физический Ctrl не удалось нажать; неверные обычные клавиши не отправляются.
 - TimedPlaybackService хранит временные ref-count для отправленных нажатий: orphan release игнорируется, overlapping same-key hold освобождается после последнего события.
+- Delayed pedal press возвращает реально нажатые ноты в тот же ref-count; restart очищает их после emergency release.
 - Повторные старты timed playback защищены отдельной блокировкой; ещё живой previous worker не переиспользуется.
 - README больше не советует безусловно запускать AstraKeys от администратора; требуются одинаковые привилегии только когда Roblox уже повышен.
 - Preview запись не обходит Roblox focus guard, если доступна физическая клавиатура или MIDI; исключение только для audio-only preview.
