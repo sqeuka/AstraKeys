@@ -3266,38 +3266,6 @@ class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
 
     def closeEvent(self, event):
         try:
-            self.bot.note_input_callback = None
-            self.trainer_panel.deactivate()
-
-            # Stop and join owned workers before closing MIDI/audio resources.
-            # aboutToQuit may call stop() again; ApplicationRuntime.stop is idempotent.
-            runtime = getattr(self.bot, "application_runtime", None)
-            if runtime is not None:
-                # The runtime closes shared output devices only after every
-                # managed worker has exited. aboutToQuit can retry outstanding joins.
-                runtime.stop()
-                workers_stopped = all(
-                    not worker.is_alive() for worker in runtime.workers.values()
-                )
-            else:
-                self.bot.stop_playback()
-                self.bot.release_all()
-                workers_stopped = True
-
-            if runtime is not None and not workers_stopped:
-                # Keep the application alive while a worker still owns input or
-                # output devices. A follow-up close retries the bounded joins.
-                logger.warning(
-                    "Deferring window close until all background workers stop"
-                )
-                if not self._close_retry_scheduled:
-                    self._close_retry_scheduled = True
-                    QtCore.QTimer.singleShot(
-                        250, self._retry_close_after_runtime
-                    )
-                event.ignore()
-                return
-
             self.bot._log_play_end()
             save_failures = []
             if not self.bot.stop_recording():
@@ -3312,6 +3280,12 @@ class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
                 save_failures.append(tr("shutdown.window_state"))
             if not self._autosave_draft():
                 save_failures.append(tr("shutdown.draft"))
+            try:
+                if self.overlay_window.save_settings() is False:
+                    save_failures.append(tr("shutdown.overlay"))
+            except Exception:
+                logger.exception("Could not save overlay settings")
+                save_failures.append(tr("shutdown.overlay"))
 
             if save_failures:
                 message = QtWidgets.QMessageBox(self)
@@ -3334,8 +3308,34 @@ class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
                     event.ignore()
                     return
 
+            # Only disable inputs and stop the runtime after the user has chosen
+            # to close or all important user data has been saved successfully.
+            self.bot.note_input_callback = None
+            self.trainer_panel.deactivate()
+            runtime = getattr(self.bot, "application_runtime", None)
+            if runtime is not None:
+                runtime.stop()
+                workers_stopped = all(
+                    not worker.is_alive() for worker in runtime.workers.values()
+                )
+            else:
+                self.bot.stop_playback()
+                self.bot.release_all()
+                workers_stopped = True
+
+            if runtime is not None and not workers_stopped:
+                logger.warning(
+                    "Deferring window close until all background workers stop"
+                )
+                if not self._close_retry_scheduled:
+                    self._close_retry_scheduled = True
+                    QtCore.QTimer.singleShot(
+                        250, self._retry_close_after_runtime
+                    )
+                event.ignore()
+                return
+
             if runtime is None:
-                # Compatibility fallback for test/legacy hosts without a runtime.
                 try:
                     self.bot.close_midi_port()
                 except Exception:
@@ -3346,9 +3346,9 @@ class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
                 except Exception:
                     logger.exception("Could not close audio output")
             try:
-                self.overlay_window.save_settings()
                 self.overlay_window.close()
-            except Exception: pass
+            except Exception:
+                logger.exception("Could not close overlay window")
         except Exception:
             logger.exception("Could not complete the application shutdown sequence")
             event.ignore()
