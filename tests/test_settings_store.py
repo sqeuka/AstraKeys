@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
 import pytest
 
@@ -123,6 +124,7 @@ def test_store_blocks_updates_when_existing_file_cannot_be_read(tmp_path, monkey
     assert store.load() == {}
     with pytest.raises(RuntimeError, match="could not be backed up safely"):
         store.update({"lang": "en"})
+    monkeypatch.undo()
     assert settings_file.read_text(encoding="utf-8") == '{"lang": "ru"}'
 
 
