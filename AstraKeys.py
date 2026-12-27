@@ -2225,6 +2225,15 @@ class RobloxPianoBot(QtCore.QObject):
         return True
 
     def stop_playback(self):
+        """Serialize timed playback stop against start requests."""
+        start_lock = getattr(self, "_playback_start_lock", None)
+        if start_lock is None:
+            start_lock = threading.Lock()
+            self._playback_start_lock = start_lock
+        with start_lock:
+            return self._stop_playback_locked()
+
+    def _stop_playback_locked(self):
         worker = self.playback_thread
         if not self.is_playback and not (worker and worker.is_alive()):
             return
