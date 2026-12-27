@@ -93,3 +93,18 @@ def test_readme_advertises_only_windows_public_release_downloads():
     assert "not included in current public releases" in android_section
     assert "Windows x64 Full/Lite EXEs only" in release_section
     assert "Linux x86_64 Full/Lite tarballs" not in release_section
+
+def test_closed_branch_cleanup_only_runs_for_explicit_cleanup_commit():
+    from pathlib import Path
+
+    repository_root = Path(__file__).resolve().parents[1]
+    workflow = (
+        repository_root / ".github" / "workflows" / "tests.yml"
+    ).read_text(encoding="utf-8")
+
+    assert "cleanup-closed-abandoned-pr-branches:" in workflow
+    assert (
+        "github.event.head_commit.message == "
+        "'chore(repo): run SHA-guarded cleanup of abandoned closed PR branches'"
+    ) in workflow
+

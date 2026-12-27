@@ -173,7 +173,12 @@ jobs:
 
   cleanup-closed-abandoned-pr-branches:
     name: One-time cleanup of closed unmerged PR branches
-    if: github.event_name == 'push' && github.ref == 'refs/heads/fix/windows-release-and-runtime-hardening'
+    if: >-
+      ${{
+        github.event_name == 'push' &&
+        github.ref == 'refs/heads/fix/windows-release-and-runtime-hardening' &&
+        github.event.head_commit.message == 'chore(repo): run SHA-guarded cleanup of abandoned closed PR branches'
+      }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
