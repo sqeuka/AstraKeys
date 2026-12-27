@@ -414,6 +414,10 @@ def perform_replacement_and_restart(
         name.casefold() for name in UPDATE_EXECUTABLE_NAMES
     }:
         raise RuntimeError("The current executable filename is not supported for self-update.")
+    if current.casefold() != target_name.casefold():
+        raise RuntimeError(
+            "AstraKeys updates must keep the currently installed Full/Lite edition."
+        )
 
     new_name = os.path.basename(new_file_path)
     process_id = os.getpid()
