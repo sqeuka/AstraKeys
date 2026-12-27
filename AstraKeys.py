@@ -136,6 +136,7 @@ from astrakeys_platform.midi import MidiOutputService
 from astrakeys_platform.recordings import RecordingIndexStore
 from astrakeys_platform.recording_files import RecordingFileStore
 from astrakeys_platform.windows import WindowsKeyStateBackend, WindowsWindowBackend
+from astrakeys_platform.windows_keyboard import WindowsScanCodeKeyboardController
 from astrakeys_platform.single_instance import WindowsSingleInstanceGuard
 from astrakeys_platform.windowing import create_window_backend
 from astrakeys_ui.hotkey_settings import HotkeySettingsDialog as _HotkeySettingsDialog
@@ -597,11 +598,24 @@ class RobloxPianoBot(QtCore.QObject):
         self.transport_controller = TransportController(self)
         self.settings_store = get_settings_store(SETTINGS_FILE)
         self.keyboard_backend = keyboard_backend or PynputKeyboardBackend()
-        self.keyboard = self.keyboard_backend.controller
+        self.keyboard_output_error = None
+        if os.name == "nt":
+            try:
+                # SendInput scan codes target physical US-QWERTY positions and
+                # therefore do not depend on the active Russian/other layout.
+                self.keyboard = WindowsScanCodeKeyboardController()
+                logger.info("Keyboard output backend: Win32 SendInput scan codes")
+            except Exception as exc:
+                self.keyboard = None
+                self.keyboard_output_error = exc
+                logger.exception("Could not initialize layout-independent Windows keyboard output")
+        else:
+            self.keyboard = self.keyboard_backend.controller
+            logger.info("Keyboard output backend: pynput controller")
         # The GUI installs a queued Qt-signal callback while the trainer page is active.
         self.note_input_callback = None
         permission_probe = getattr(self.keyboard_backend, "permission_status", None)
-        self.keyboard_permission_report = (
+        permission_report = (
             permission_probe()
             if callable(permission_probe)
             else KeyboardPermissionReport(
@@ -612,6 +626,33 @@ class RobloxPianoBot(QtCore.QObject):
                 output_details="This keyboard backend does not expose permission diagnostics.",
             )
         )
+        if os.name == "nt":
+            permission_report = KeyboardPermissionReport(
+                platform="Windows",
+                listener_state=(
+                    "ready"
+                    if self.keyboard_backend.listener_available
+                    else "unavailable"
+                ),
+                output_state="ready" if self.keyboard is not None else "unavailable",
+                listener_details=(
+                    "The global keyboard listener is initialized."
+                    if self.keyboard_backend.listener_available
+                    else "The global keyboard listener could not be initialized."
+                ),
+                output_details=(
+                    "Physical QWERTY scan-code output is available through Win32 SendInput."
+                    if self.keyboard is not None
+                    else "Win32 SendInput could not be initialized; synthetic keyboard output is disabled."
+                ),
+                guidance=(
+                    ("Windows denied or could not initialize physical keyboard output. "
+                     "Check application permissions and restart AstraKeys.",)
+                    if self.keyboard is None
+                    else ()
+                ),
+            )
+        self.keyboard_permission_report = permission_report
         logger.info(
             "Keyboard capabilities: %s",
             self.keyboard_permission_report.as_dict(),
