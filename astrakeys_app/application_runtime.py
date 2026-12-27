@@ -73,6 +73,10 @@ class ApplicationRuntime:
                 target()
             except Exception:
                 logger.exception("Background worker %s failed", task_name)
+            finally:
+                # A worker may outlive stop()'s bounded join timeout. Let its
+                # exit path finish deferred device/resource cleanup automatically.
+                self._close_resources_if_stopped(finishing_worker=True)
 
         with self._lock:
             if self._stopped or self._stop_event.is_set():
@@ -114,6 +118,34 @@ class ApplicationRuntime:
             logger.debug("Skipped join for unstarted worker %s", worker.name)
             return True
         return not worker.is_alive()
+
+    def _close_resources_if_stopped(self, *, finishing_worker: bool = False) -> bool:
+        """Close shared resources once shutdown is complete and no worker uses them."""
+        current = current_thread()
+        with self._lock:
+            if not self._stopped or self._resources_closed:
+                return False
+            workers = list(self._workers.values())
+            workers_still_running = any(
+                worker.is_alive()
+                and not (finishing_worker and worker is current)
+                for worker in workers
+            )
+            if workers_still_running:
+                return False
+            self._resources_closed = True
+
+        close_resources = getattr(
+            self.host, "close_runtime_resources", None
+        )
+        if callable(close_resources):
+            try:
+                close_resources()
+            except Exception:
+                logger.exception(
+                    "Could not close platform resources during application shutdown"
+                )
+        return True
 
     def _start_worker(self, name: str, target) -> None:
         worker = self.start_task(name, target)
@@ -212,24 +244,6 @@ class ApplicationRuntime:
                     "Could not release all keys during application shutdown"
                 )
 
-        # A native timer or other platform resource must not be closed while a
-        # managed playback worker can still be using it. stop() is retryable,
-        # so a later call performs cleanup after an over-time worker exits.
-        with self._lock:
-            resources_can_close = (
-                not self._resources_closed
-                and all(not worker.is_alive() for worker in self._workers.values())
-            )
-            if resources_can_close:
-                self._resources_closed = True
-        if resources_can_close:
-            close_resources = getattr(
-                self.host, "close_runtime_resources", None
-            )
-            if callable(close_resources):
-                try:
-                    close_resources()
-                except Exception:
-                    logger.exception(
-                        "Could not close platform resources during shutdown"
-                    )
+        # If all workers exited within the join timeout, close now. Otherwise
+        # their wrapper calls this same helper when the last one eventually exits.
+        self._close_resources_if_stopped()
