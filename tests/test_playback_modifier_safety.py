@@ -1363,96 +1363,39 @@ def test_pedal_watchdog_monitors_timed_playback_when_text_player_is_idle():
     assert bot.hold_star is False
 
 
-def test_windows_keyboard_output_stops_when_roblox_loses_foreground_focus(
-    monkeypatch,
-):
+def test_windows_focus_guard_reports_loss_once_and_resets_after_focus_returns():
     bot = _bare_bot()
-    bot.lock = RLock()
-    bot.keyboard_backend = SimpleNamespace(
-        key=SimpleNamespace(shift="SHIFT")
-    )
-
-    class Keyboard:
-        def __init__(self):
-            self.pressed = []
-            self.released = []
-
-        def press(self, key):
-            self.pressed.append(key)
-
-        def release(self, key):
-            self.released.append(key)
-
-    keyboard = Keyboard()
-    bot.keyboard = keyboard
-    bot.active_keys = {}
-    bot._active_keyboard_keys = set()
-    bot._active_midi_output_keys = set()
-    bot._active_audio_notes = set()
-    bot._active_midi_notes = {}
-    bot._ctrl_active = False
-    bot.audio_enabled = False
-    bot.audio_player = None
-    bot.midi_out_enabled = False
-    bot.midi_service = SimpleNamespace(available=False, port=None)
-    bot._focus_warning_active = False
+    focused = {"value": False}
     status = []
     bot.playback_status_callback = status.append
-
-    monkeypatch.setattr(AstraKeys, "os", SimpleNamespace(name="nt"))
-    monkeypatch.setattr(
-        AstraKeys,
-        "WINDOW_BACKEND",
-        SimpleNamespace(is_roblox_foreground=lambda: False),
+    bot._focus_warning_active = False
+    AstraKeys.WINDOW_BACKEND = SimpleNamespace(
+        is_roblox_foreground=lambda: focused["value"]
     )
 
-    assert bot._press_key_direct("q") is False
-    assert keyboard.pressed == []
-    assert keyboard.released == []
-    assert bot.active_keys == {}
-    assert bot._active_keyboard_keys == set()
-    assert bot._active_midi_notes == {}
-    assert bot._focus_warning_active is True
+    assert bot._roblox_focus_guard() is False
+    assert bot._roblox_focus_guard() is False
     assert status == [AstraKeys.tr("player.roblox_focus_required")]
 
-    monkeypatch.setattr(
-        AstraKeys,
-        "WINDOW_BACKEND",
-        SimpleNamespace(is_roblox_foreground=lambda: True),
-    )
-    assert bot._press_key_direct("q") is True
-    assert keyboard.pressed == ["q"]
-    assert bot.active_keys == {"q": True}
-    assert bot._active_keyboard_keys == {"q"}
+    focused["value"] = True
+    assert bot._roblox_focus_guard() is True
     assert bot._focus_warning_active is False
 
+    focused["value"] = False
+    assert bot._roblox_focus_guard() is False
+    assert status == [
+        AstraKeys.tr("player.roblox_focus_required"),
+        AstraKeys.tr("player.roblox_focus_required"),
+    ]
 
-def test_windows_keyboard_output_fails_closed_without_foreground_verifier(
-    monkeypatch,
-):
+
+def test_windows_focus_guard_fails_closed_when_process_verifier_is_missing():
     bot = _bare_bot()
-    bot.lock = RLock()
-    bot.keyboard_backend = SimpleNamespace(
-        key=SimpleNamespace(shift="SHIFT")
-    )
-    presses = []
-    bot.keyboard = SimpleNamespace(press=presses.append, release=lambda _key: None)
-    bot.active_keys = {}
-    bot._active_keyboard_keys = set()
-    bot._active_midi_output_keys = set()
-    bot._active_audio_notes = set()
-    bot._active_midi_notes = {}
-    bot._ctrl_active = False
-    bot.audio_enabled = False
-    bot.audio_player = None
-    bot.midi_out_enabled = False
-    bot.midi_service = SimpleNamespace(available=False, port=None)
-    bot.playback_status_callback = lambda _message: None
+    status = []
+    bot.playback_status_callback = status.append
+    bot._focus_warning_active = False
+    AstraKeys.WINDOW_BACKEND = SimpleNamespace()
 
-    monkeypatch.setattr(AstraKeys, "os", SimpleNamespace(name="nt"))
-    monkeypatch.setattr(AstraKeys, "WINDOW_BACKEND", SimpleNamespace())
-
-    assert bot._press_key_direct("q") is False
-    assert presses == []
-    assert bot.active_keys == {}
-
+    assert bot._roblox_focus_guard() is False
+    assert bot._focus_warning_active is True
+    assert status == [AstraKeys.tr("player.roblox_focus_required")]
