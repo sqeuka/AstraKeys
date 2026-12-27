@@ -37,11 +37,17 @@ class WindowsSingleInstanceGuard:
         create_mutex = kernel32.CreateMutexW
         close_handle = kernel32.CloseHandle
         if hasattr(create_mutex, "argtypes"):
-            create_mutex.argtypes = [ctypes.c_void_p, ctypes.c_bool, ctypes.c_wchar_p]
+            create_mutex.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_wchar_p]
             create_mutex.restype = ctypes.c_void_p
+
+        release_mutex = getattr(kernel32, "ReleaseMutex", None)
+        if hasattr(release_mutex, "argtypes"):
+            release_mutex.argtypes = [ctypes.c_void_p]
+            release_mutex.restype = ctypes.c_int
+
         if hasattr(close_handle, "argtypes"):
             close_handle.argtypes = [ctypes.c_void_p]
-            close_handle.restype = ctypes.c_bool
+            close_handle.restype = ctypes.c_int
 
         if last_error is None:
             if kernel32 is not None and hasattr(kernel32, "GetLastError"):
