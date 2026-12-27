@@ -89,11 +89,23 @@ class AudioNotePlayer:
                     try:
                         candidate.stop()
                     except Exception:
-                        logger.debug("Failed audio stream stop after start error", exc_info=True)
+                        logger.debug(
+                            "Failed audio stream stop after start error",
+                            exc_info=True,
+                        )
+                    cleanup_succeeded = True
                     try:
-                        candidate.close()
+                        close_result = candidate.close()
+                        cleanup_succeeded = close_result is not False
                     except Exception:
-                        logger.debug("Failed audio stream close after start error", exc_info=True)
+                        cleanup_succeeded = False
+                        logger.exception(
+                            "Failed audio stream close after start error; retaining handle"
+                        )
+                    if not cleanup_succeeded:
+                        # Keep ownership so runtime shutdown can retry close().
+                        self._stream = candidate
+                        self._stream_close_pending = True
                 self.ok = False
                 return False
 
@@ -196,7 +208,12 @@ class AudioNotePlayer:
                 # underlying device handle.
                 logger.debug("Audio stream stop failed", exc_info=True)
             try:
-                stream.close()
+                close_result = stream.close()
+                if close_result is False:
+                    logger.error(
+                        "Audio stream close was rejected; retaining handle for retry"
+                    )
+                    return False
             except Exception:
                 logger.exception(
                     "Audio stream close failed; retaining handle for retry"
