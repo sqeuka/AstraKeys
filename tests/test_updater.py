@@ -294,7 +294,7 @@ def test_self_update_rejects_switching_between_full_and_lite(tmp_path, monkeypat
 def test_update_batch_rejects_temporary_executable_from_other_edition(
     target_name, temporary_name
 ):
-    with pytest.raises(ValueError, match="does not match the target Full/Lite edition"):
+    with pytest.raises(ValueError, match="keep the currently installed Full/Lite edition"):
         updater.build_update_batch_script(
             install_dir=r"C:\\AstraKeys",
             temporary_dir=r"C:\\Users\\User\\AppData\\Local\\Temp",
