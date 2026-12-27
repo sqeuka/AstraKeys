@@ -3,6 +3,29 @@ from __future__ import annotations
 from AstraKeys import TIMED_MARKER, RobloxPianoBot
 
 
+def test_roblox_activation_requires_a_found_and_focused_player_window(monkeypatch):
+    from types import SimpleNamespace
+    import AstraKeys
+
+    backend = SimpleNamespace(
+        find_roblox_window=lambda: None,
+        activate_window=lambda _handle: True,
+    )
+    monkeypatch.setattr(AstraKeys, "WINDOW_BACKEND", backend)
+
+    assert AstraKeys.activate_roblox_window() is False
+
+    calls = []
+    backend.find_roblox_window = lambda: 123
+    backend.activate_window = lambda handle: calls.append(handle) or False
+    assert AstraKeys.activate_roblox_window() is False
+    assert calls == [123]
+
+    backend.activate_window = lambda handle: calls.append(handle) or True
+    assert AstraKeys.activate_roblox_window() is True
+    assert calls == [123, 123]
+
+
 def test_timed_playback_scopes_ctrl_to_the_matching_key_press():
     class FakePlayer:
         playback_stop = False
