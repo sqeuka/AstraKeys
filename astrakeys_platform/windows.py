@@ -145,7 +145,7 @@ class WindowsWindowBackend:
                 is_foreground = (
                     self._win32gui.GetForegroundWindow() == handle
                 )
-            except Exception:
+            except Exception:  # noqa: BLE001 - HWND can disappear during focus inspection
                 is_foreground = False
             priority = 0 if is_foreground else (1 if is_player_process else 2)
             candidates.append((priority, handle))
