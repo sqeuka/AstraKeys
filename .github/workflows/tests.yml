@@ -169,3 +169,106 @@ jobs:
             dist/AstraKeys-lite-build.json
           if-no-files-found: error
           retention-days: 30
+
+
+  cleanup-closed-abandoned-pr-branches:
+    name: One-time cleanup of closed unmerged PR branches
+    if: github.event_name == 'push' && github.ref == 'refs/heads/fix/windows-release-and-runtime-hardening'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Delete only unchanged heads of closed unmerged pull requests
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          python - <<'PY'
+          import json
+          import os
+          import urllib.parse
+          import urllib.request
+
+          REPOSITORY = "sqeuka/AstraKeys"
+          API = f"https://api.github.com/repos/{REPOSITORY}"
+          EXPECTED = {
+            "feat/cross-platform-desktop": "fcaa12907caee792fa0d9ff46f053602f4f657ac",
+            "feature/cross-platform-desktop": "4d7e360d9d726ba82e352b98aecab9c8b0cf61ff",
+            "feat/rust-midi-conversion-phase2": "60f8bc1f3aad49d815ffcb593fa1a0efa9e679ca",
+            "feat/rust-windows-key-normalization-phase3": "ff21619394b271ae951a6cc88e9a7e8e605ae7f2",
+            "feat/safe-in-app-feedback-logs": "c7c854eae86afd292f551f091e6c9deb40bbd183",
+            "fix/auto-merge-workflow-syntax": "1772eee139e813894ec8e1da5b83e423642e45be",
+            "fix/russian-layout-keyboard-input": "d6f47d8e1147cc698d5aefcdcbd5de5cccbd4e2d",
+            "improve/recordings-ui-feedback-final": "351758058b81ab697b6755b9724e2ee9dba96864",
+            "improve/recordings-ui-feedback-i18n": "803a74591ab45357503675b0bb6cd6011350128d"
+          }
+          CURRENT_REF = os.environ.get("GITHUB_REF_NAME", "")
+
+          headers = {
+              "Accept": "application/vnd.github+json",
+              "Authorization": f"Bearer {os.environ['GH_TOKEN']}",
+              "X-GitHub-Api-Version": "2022-11-28",
+          }
+
+          def api(path, method="GET"):
+              request = urllib.request.Request(
+                  API + path,
+                  headers=headers,
+                  method=method,
+              )
+              with urllib.request.urlopen(request, timeout=30) as response:
+                  payload = response.read()
+                  if not payload:
+                      return response.status, None
+                  return response.status, json.loads(payload)
+
+          _, branch_items = api("/branches?per_page=100")
+          _, open_prs = api("/pulls?state=open&per_page=100")
+          _, closed_prs = api("/pulls?state=closed&per_page=100")
+
+          open_heads = {
+              item["head"]["ref"]
+              for item in open_prs
+              if item.get("head", {}).get("repo", {}).get("full_name") == REPOSITORY
+          }
+          closed_unmerged_heads = {
+              item["head"]["ref"]
+              for item in closed_prs
+              if item.get("merged_at") is None
+              and item.get("head", {}).get("repo", {}).get("full_name") == REPOSITORY
+          }
+          branches = {item["name"]: item for item in branch_items}
+          deleted = []
+          skipped = []
+
+          for name, expected_sha in EXPECTED.items():
+              if name in {"main", CURRENT_REF} or name in open_heads:
+                  skipped.append((name, "protected current/default/open PR ref"))
+                  continue
+              if name not in closed_unmerged_heads:
+                  skipped.append((name, "no longer a closed unmerged PR head"))
+                  continue
+              item = branches.get(name)
+              if item is None:
+                  skipped.append((name, "already absent"))
+                  continue
+              if item.get("protected"):
+                  skipped.append((name, "branch protection enabled"))
+                  continue
+              actual_sha = item.get("commit", {}).get("sha")
+              if actual_sha != expected_sha:
+                  skipped.append((name, f"SHA changed: {actual_sha}"))
+                  continue
+
+              ref_path = "/git/refs/heads/" + urllib.parse.quote(name, safe="")
+              status, _ = api(ref_path, method="DELETE")
+              if status != 204:
+                  raise RuntimeError(f"Unexpected delete status {status} for {name}")
+              deleted.append(name)
+
+          print("Deleted closed unmerged PR branches:")
+          print("\\n".join(f"  - {name}" for name in deleted) or "  (none)")
+          print(f"Deleted {len(deleted)} of {len(EXPECTED)} reviewed refs.")
+          print("Skipped:")
+          print("\\n".join(f"  - {name}: {reason}" for name, reason in skipped) or "  (none)")
+          PY
