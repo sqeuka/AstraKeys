@@ -90,7 +90,7 @@ def test_application_runtime_can_stop_before_starting_workers():
     runtime.stop()
 
     assert runtime.stop_event.is_set()
-    assert host.release_calls == 1
+    assert host.release_calls == 2
     assert runtime.start() is False
 
 
@@ -178,7 +178,7 @@ def test_runtime_stop_can_retry_join_after_worker_exceeds_first_timeout():
     runtime.stop()
 
     assert not worker.is_alive()
-    assert host.release_calls == 1
+    assert host.release_calls == 2
 
 
 def test_runtime_closes_host_resources_only_after_all_workers_exit():
@@ -233,3 +233,52 @@ def test_runtime_auto_closes_resources_when_overdue_worker_eventually_exits():
 
     assert not worker.is_alive()
     assert host.resource_close_calls == 1
+
+
+def test_runtime_retries_failed_output_release_before_closing_devices():
+    class RetryReleaseHost(FakeRuntimeHost):
+        def release_all(self):
+            self.release_calls += 1
+            return self.release_calls > 1
+
+    host = RetryReleaseHost()
+    runtime = ApplicationRuntime(host, join_timeout=0.1)
+
+    runtime.stop()
+
+    assert host.release_calls == 1
+    assert host.resource_close_calls == 0
+    assert runtime.shutdown_complete is False
+
+    runtime.stop()
+
+    assert host.release_calls == 2
+    assert host.resource_close_calls == 1
+    assert runtime.shutdown_complete is True
+
+
+def test_runtime_serializes_concurrent_stop_attempts():
+    from threading import Lock, Thread
+
+    host = FakeRuntimeHost()
+    runtime = ApplicationRuntime(host)
+    original_release = host.release_all
+    calls = []
+    release_lock = Lock()
+
+    def tracked_release():
+        with release_lock:
+            calls.append("release")
+        return original_release()
+
+    host.release_all = tracked_release
+    threads = [Thread(target=runtime.stop) for _ in range(3)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(1)
+
+    assert all(not thread.is_alive() for thread in threads)
+    assert calls == ["release", "release", "release"]
+    assert runtime.shutdown_complete is True
+
