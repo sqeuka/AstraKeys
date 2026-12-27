@@ -2,9 +2,24 @@
 
 from __future__ import annotations
 
-from PyQt6 import QtCore, QtWidgets
+import logging
+
+from PyQt6 import QtCore, QtGui, QtWidgets
 
 from astrakeys_core.trainer import TrainerSession, extract_practice_notes
+
+
+_LOGGER = logging.getLogger(__name__)
+_FEEDBACK_MODES = (
+    ("flash", "trainer.feedback_flash"),
+    ("sound_text", "trainer.feedback_sound_text"),
+    ("none", "trainer.feedback_none"),
+)
+_DEFAULT_FEEDBACK_MODE = "sound_text"
+_DEFAULT_FEEDBACK_COLOR = "#e06b6b"
+_ALLOWED_FEEDBACK_MODES = frozenset(
+    mode for mode, _translation_key in _FEEDBACK_MODES
+)
 
 
 class TrainerNotesOverlay(QtWidgets.QWidget):
@@ -157,6 +172,12 @@ class TrainerPanel(QtWidgets.QWidget):
         self._tr = translate
         self._session: TrainerSession | None = None
         self._active = False
+        self._feedback_mode = _DEFAULT_FEEDBACK_MODE
+        self._feedback_color = _DEFAULT_FEEDBACK_COLOR
+        self._feedback_flash = None
+        self._feedback_flash_effect = None
+        self._feedback_flash_animation = None
+        self._load_feedback_preferences()
         self._build_ui()
         self.notes_overlay = TrainerNotesOverlay(self, translate=translate)
         self.refresh_songs()
@@ -198,6 +219,26 @@ class TrainerPanel(QtWidgets.QWidget):
         self.count_spin.setValue(16)
         self.count_spin.setFixedWidth(78)
         setup_layout.addWidget(self.count_spin, 1, 3)
+
+        self.feedback_mode_caption = QtWidgets.QLabel(
+            self._tr("trainer.feedback_mode")
+        )
+        setup_layout.addWidget(self.feedback_mode_caption, 2, 0)
+        self.feedback_mode_combo = QtWidgets.QComboBox()
+        for mode, translation_key in _FEEDBACK_MODES:
+            self.feedback_mode_combo.addItem(self._tr(translation_key), mode)
+        self.feedback_mode_combo.setCurrentIndex(
+            self.feedback_mode_combo.findData(self._feedback_mode)
+        )
+        self.feedback_mode_combo.currentIndexChanged.connect(
+            self._on_feedback_mode_changed
+        )
+        setup_layout.addWidget(self.feedback_mode_combo, 2, 1, 1, 2)
+
+        self.feedback_color_button = QtWidgets.QPushButton()
+        self.feedback_color_button.clicked.connect(self._choose_feedback_color)
+        setup_layout.addWidget(self.feedback_color_button, 2, 3)
+        self._update_feedback_color_control()
         root.addWidget(setup)
 
         target_card = QtWidgets.QFrame()
@@ -286,11 +327,151 @@ class TrainerPanel(QtWidgets.QWidget):
 
         self.setStyleSheet(
             "#trainer_card { border: 1px solid palette(mid); border-radius: 10px; }"
-            "#trainer_target { border: 1px solid palette(highlight); border-radius: 14px; }"
+            "#trainer_target { border: 1px solid palette(highlight); "
+            "border-radius: 14px;}"
             "#trainer_target_note { font-size: 30pt; font-weight: 700; }"
             "#status_success { color: #43b581; font-weight: 600; }"
             "#status_error { color: #e06b6b; font-weight: 600; }"
         )
+
+    def _load_feedback_preferences(self) -> None:
+        """Load validated trainer feedback preferences."""
+        store = getattr(self.bot, "settings_store", None)
+        try:
+            settings = store.load() if store is not None else {}
+        except Exception:
+            _LOGGER.exception("Could not load trainer feedback preferences")
+            settings = {}
+
+        if not isinstance(settings, dict):
+            settings = {}
+        mode = settings.get("trainer_feedback_mode", _DEFAULT_FEEDBACK_MODE)
+        self._feedback_mode = (
+            mode
+            if isinstance(mode, str) and mode in _ALLOWED_FEEDBACK_MODES
+            else _DEFAULT_FEEDBACK_MODE
+        )
+
+        stored_color = settings.get(
+            "trainer_feedback_color", _DEFAULT_FEEDBACK_COLOR
+        )
+        color = (
+            QtGui.QColor(stored_color)
+            if isinstance(stored_color, str)
+            else QtGui.QColor()
+        )
+        self._feedback_color = (
+            color.name() if color.isValid() else _DEFAULT_FEEDBACK_COLOR
+        )
+
+    def _save_feedback_preferences(self) -> None:
+        store = getattr(self.bot, "settings_store", None)
+        if store is None:
+            return
+        try:
+            store.update(
+                {
+                    "trainer_feedback_mode": self._feedback_mode,
+                    "trainer_feedback_color": self._feedback_color,
+                }
+            )
+        except Exception:
+            _LOGGER.exception("Could not save trainer feedback preferences")
+
+    def _update_feedback_color_control(self) -> None:
+        color = QtGui.QColor(self._feedback_color)
+        foreground = "#171717" if color.lightness() >= 145 else "#ffffff"
+        self.feedback_color_button.setText(self._feedback_color.upper())
+        self.feedback_color_button.setToolTip(
+            self._tr("trainer.feedback_color_tooltip")
+        )
+        self.feedback_color_button.setStyleSheet(
+            "QPushButton {"
+            f"background-color: {color.name()}; color: {foreground}; "
+            "border: 1px solid palette(mid); border-radius: 6px; "
+            "padding: 4px 8px; font-weight: 600;}"
+        )
+        self.feedback_color_button.setVisible(self._feedback_mode == "flash")
+
+    def _on_feedback_mode_changed(self, _index: int = -1) -> None:
+        mode = self.feedback_mode_combo.currentData()
+        self._feedback_mode = (
+            mode
+            if isinstance(mode, str) and mode in _ALLOWED_FEEDBACK_MODES
+            else _DEFAULT_FEEDBACK_MODE
+        )
+        self._update_feedback_color_control()
+        self._save_feedback_preferences()
+
+    def _set_feedback_color(self, color: QtGui.QColor) -> bool:
+        selected = QtGui.QColor(color)
+        if not selected.isValid():
+            return False
+        self._feedback_color = selected.name()
+        self._update_feedback_color_control()
+        self._save_feedback_preferences()
+        return True
+
+    def _choose_feedback_color(self) -> None:
+        selected = QtWidgets.QColorDialog.getColor(
+            QtGui.QColor(self._feedback_color),
+            self,
+            self._tr("trainer.feedback_color_dialog_title"),
+        )
+        if selected.isValid():
+            self._set_feedback_color(selected)
+
+    def _play_feedback_sound(self) -> None:
+        if QtWidgets.QApplication.instance() is not None:
+            QtWidgets.QApplication.beep()
+
+    def _trigger_feedback_flash(self) -> None:
+        if self._feedback_flash is None:
+            flash = QtWidgets.QFrame(self)
+            flash.setObjectName("trainer_feedback_flash")
+            flash.setAttribute(
+                QtCore.Qt.WidgetAttribute.WA_TransparentForMouseEvents, True
+            )
+            effect = QtWidgets.QGraphicsOpacityEffect(flash)
+            effect.setOpacity(0.0)
+            flash.setGraphicsEffect(effect)
+
+            animation = QtCore.QPropertyAnimation(effect, b"opacity", self)
+            animation.setDuration(300)
+            animation.setStartValue(0.0)
+            animation.setKeyValueAt(0.18, 0.62)
+            animation.setEndValue(0.0)
+            animation.setEasingCurve(QtCore.QEasingCurve.Type.OutCubic)
+            animation.finished.connect(flash.hide)
+
+            self._feedback_flash = flash
+            self._feedback_flash_effect = effect
+            self._feedback_flash_animation = animation
+
+        color = QtGui.QColor(self._feedback_color)
+        red, green, blue = color.red(), color.green(), color.blue()
+        self._feedback_flash.setStyleSheet(
+            "QFrame#trainer_feedback_flash {"
+            f"background-color: rgba({red}, {green}, {blue}, 76);"
+            f"border: 2px solid rgba({red}, {green}, {blue}, 185);"
+            "border-radius: 12px;}"
+        )
+        self._feedback_flash_animation.stop()
+        self._feedback_flash.setGeometry(self.rect())
+        self._feedback_flash_effect.setOpacity(0.0)
+        self._feedback_flash.show()
+        self._feedback_flash.raise_()
+        self._feedback_flash_animation.start()
+
+    def _show_mismatch_feedback(self, message: str) -> None:
+        if self._feedback_mode == "flash":
+            self.feedback_label.clear()
+            self._trigger_feedback_flash()
+        elif self._feedback_mode == "sound_text":
+            self.feedback_label.setText(message)
+            self._play_feedback_sound()
+        else:
+            self.feedback_label.clear()
 
     def refresh_songs(self):
         selected = self.song_combo.currentData()
@@ -421,12 +602,12 @@ class TrainerPanel(QtWidgets.QWidget):
             self.partial_label.setText(self._tr("trainer.await_release"))
         elif result == "wrong":
             self.partial_label.clear()
-            self.feedback_label.setText(
+            self._show_mismatch_feedback(
                 self._tr("trainer.wrong", key=key)
             )
         elif result == "wrong_duration":
             self.partial_label.clear()
-            self.feedback_label.setText(
+            self._show_mismatch_feedback(
                 self._tr(
                     "trainer.wrong_duration",
                     actual_ms=round(self._session.last_duration_actual_ms or 0),
@@ -449,6 +630,14 @@ class TrainerPanel(QtWidgets.QWidget):
         self.song_caption.setText(self._tr("trainer.song"))
         self.start_caption.setText(self._tr("trainer.start_note"))
         self.count_caption.setText(self._tr("trainer.notes_count"))
+        self.feedback_mode_caption.setText(self._tr("trainer.feedback_mode"))
+        for mode, translation_key in _FEEDBACK_MODES:
+            index = self.feedback_mode_combo.findData(mode)
+            if index >= 0:
+                self.feedback_mode_combo.setItemText(
+                    index, self._tr(translation_key)
+                )
+        self._update_feedback_color_control()
         self.target_caption.setText(self._tr("trainer.target_now"))
         self.upcoming_title.setText(self._tr("trainer.next_notes"))
         self.rhythm_label.setText(
@@ -474,8 +663,17 @@ class TrainerPanel(QtWidgets.QWidget):
             self._selection_changed()
         self._render_session() if self._session is not None else None
 
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if self._feedback_flash is not None:
+            self._feedback_flash.setGeometry(self.rect())
+
     def closeEvent(self, event):
         self.notes_overlay.hide()
+        if self._feedback_flash_animation is not None:
+            self._feedback_flash_animation.stop()
+        if self._feedback_flash is not None:
+            self._feedback_flash.hide()
         super().closeEvent(event)
 
     def _render_session(self):
