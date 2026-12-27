@@ -14,10 +14,30 @@ import zipfile
 def _safe_archive_filename(value, extension):
     if not isinstance(value, str) or not value or len(value) > 180:
         raise ValueError("Invalid recording filename in archive")
-    if value in (".", "..") or "/" in value or "\\" in value or ":" in value:
+    if (
+        value in (".", "..")
+        or value.endswith((".", " "))
+        or any(ord(char) < 32 for char in value)
+        or any(char in '<>:"/\\\\|?*' for char in value)
+    ):
+        raise ValueError("Archive paths or Windows-invalid filename characters are not allowed")
+    if os.path.basename(value) != value:
         raise ValueError("Archive paths are not allowed")
-    if os.path.basename(value) != value or not value.lower().endswith(extension):
+    if not isinstance(extension, str) or not extension.startswith("."):
+        raise ValueError("Invalid recording file extension")
+    if not value.casefold().endswith(extension.casefold()):
         raise ValueError("Unexpected recording file type in archive")
+
+    # Windows reserves these device names even when they have an extension
+    # (for example CON.json or LPT1.mid).
+    device_stem = value.split(".", 1)[0].rstrip(" .").casefold()
+    reserved_names = {
+        "con", "prn", "aux", "nul",
+        *(f"com{number}" for number in range(1, 10)),
+        *(f"lpt{number}" for number in range(1, 10)),
+    }
+    if device_stem in reserved_names:
+        raise ValueError("Windows device filenames are not allowed in recordings")
     return value
 
 
