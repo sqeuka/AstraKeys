@@ -1075,17 +1075,35 @@ class RobloxPianoBot(QtCore.QObject):
         return self._precision_waiter.wait_until(deadline, cancel_fn=cancel_fn)
 
     def close_runtime_resources(self):
-        """Close timing, MIDI and audio resources after all workers have stopped."""
-        self._precision_waiter.close()
+        """Close timing, MIDI and audio resources after all workers have stopped.
+
+        Return False while any device still owns a handle so ApplicationRuntime
+        can retry cleanup instead of declaring shutdown complete prematurely.
+        """
+        succeeded = True
         try:
-            self.close_midi_port()
+            self._precision_waiter.close()
         except Exception:
+            succeeded = False
+            logger.exception("Could not close the precision timer during runtime cleanup")
+
+        try:
+            if self.close_midi_port() is False:
+                succeeded = False
+                logger.warning("MIDI output port remains open after runtime cleanup")
+        except Exception:
+            succeeded = False
             logger.exception("Could not close MIDI output during runtime cleanup")
+
         try:
-            if self.audio_player:
-                self.audio_player.close()
+            if self.audio_player and self.audio_player.close() is False:
+                succeeded = False
+                logger.warning("Audio output stream remains open after runtime cleanup")
         except Exception:
+            succeeded = False
             logger.exception("Could not close audio output during runtime cleanup")
+
+        return succeeded
 
     def _handle_transpose(self, target):
         if target is None:
