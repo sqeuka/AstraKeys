@@ -56,6 +56,7 @@
 
 ### 5. Педаль и режимы воспроизведения
 - [ ] Проверить физический VK mapping с точным Shift/Ctrl/Alt state.
+- [x] Запускать pedal watchdog при text playback и timed playback, не только при `playing=True`.
 - [ ] Проверить polling + keyboard hook race и однократную обработку edge.
 - [ ] В pedal mode игнорировать временные метки и соблюдать физическое удержание педали.
 - [ ] В no-pedal mode соблюдать BPM и короткий key-down независимо от длительности доли.
@@ -218,6 +219,7 @@
 - Delayed pedal press возвращает реально нажатые ноты в тот же ref-count; restart очищает их после emergency release.
 - Повторные старты timed playback защищены отдельной блокировкой; ещё живой previous worker не переиспользуется.
 - README больше не советует безусловно запускать AstraKeys от администратора; требуются одинаковые привилегии только когда Roblox уже повышен.
+- Windows physical pedal watchdog теперь наблюдает timed playback (`is_playback=True`) и не пропускает pedal-up при неактивном text player.
 - Composition timed/MIDI export использует общий validator, отклоняет overlap на одной физической клавише/алиасе и ограничивает конечный timestamp.
 - Playlist Save теперь проверяет bool результата persistence и не показывает ложное сообщение об успехе.
 - SettingsStore сохраняет backup повреждённого JSON до восстановления; при отказе чтения/backup блокирует перезапись исходного файла.
