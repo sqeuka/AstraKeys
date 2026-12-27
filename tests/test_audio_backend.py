@@ -403,9 +403,9 @@ def test_audio_player_retains_failed_start_candidate_when_cleanup_close_fails():
 
     sounddevice = BrokenStartupSoundDevice()
     player = AudioNotePlayer(sounddevice_module=sounddevice)
-    stream = sounddevice.streams[0]
 
     assert player.note_on(60) is False
+    stream = sounddevice.streams[0]
     assert player.ok is False
     assert player._stream is stream
     assert player._stream_close_pending is True
