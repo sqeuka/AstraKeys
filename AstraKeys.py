@@ -662,6 +662,7 @@ class RobloxPianoBot(QtCore.QObject):
             for guidance_item in self.keyboard_permission_report.guidance:
                 logger.warning("Keyboard setup: %s", guidance_item)
         self.lock = threading.Lock()
+        self._playback_start_lock = threading.Lock()
         self.playlist = []
         for name, song in playlist_with_names:
             sanitized = self.sanitize_song(song)
@@ -2126,6 +2127,26 @@ class RobloxPianoBot(QtCore.QObject):
         self._gui_update()
 
     def start_playback(self, limit_seconds=0, start_index=0):
+        """Serialize concurrent UI/hotkey starts of the timed playback worker."""
+        start_lock = getattr(self, "_playback_start_lock", None)
+        if start_lock is None:
+            start_lock = threading.Lock()
+            self._playback_start_lock = start_lock
+        if not start_lock.acquire(blocking=False):
+            callback = getattr(self, "playback_status_callback", None)
+            if callable(callback):
+                callback(tr("player.previous_playback_stopping"))
+            self._gui_update()
+            return False
+        try:
+            return self._start_playback_locked(
+                limit_seconds=limit_seconds,
+                start_index=start_index,
+            )
+        finally:
+            start_lock.release()
+
+    def _start_playback_locked(self, limit_seconds=0, start_index=0):
         if self.is_playback or not self.playback_events:
             return False
 
