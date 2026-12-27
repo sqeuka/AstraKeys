@@ -3,7 +3,7 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import AstraKeys
-from AstraKeys import TIMED_MARKER, RobloxPianoBot
+from AstraKeys import BotGUI, TIMED_MARKER, RobloxPianoBot
 
 
 def test_roblox_activation_requires_a_found_and_focused_player_window(monkeypatch):
@@ -24,6 +24,70 @@ def test_roblox_activation_requires_a_found_and_focused_player_window(monkeypatc
     backend.activate_window = lambda handle: calls.append(handle) or True
     assert AstraKeys.activate_roblox_window() is True
     assert calls == [123, 123]
+
+
+def test_start_playback_reports_roblox_focus_failure_to_status_callback(monkeypatch):
+    monkeypatch.setattr(AstraKeys, "os", SimpleNamespace(name="nt"))
+    monkeypatch.setattr(AstraKeys, "activate_roblox_window", lambda: False)
+
+    bot = RobloxPianoBot.__new__(RobloxPianoBot)
+    AstraKeys.QtCore.QObject.__init__(bot)
+    bot.is_playback = False
+    bot.playback_events = [{"time": 0.0, "key": "q", "action": "press"}]
+    bot._preview_active = False
+    messages = []
+    bot.playback_status_callback = messages.append
+    bot._gui_update = lambda: None
+
+    assert bot.start_playback() is False
+    assert messages == [AstraKeys.tr("player.roblox_focus_required")]
+
+
+def test_bot_gui_status_override_survives_refresh_and_expires():
+    class FakeLabel:
+        def __init__(self):
+            self.value = ""
+
+        def setText(self, value):
+            self.value = value
+
+    class FakeTimer:
+        def __init__(self):
+            self.started = []
+            self.stopped = 0
+
+        def start(self, milliseconds):
+            self.started.append(milliseconds)
+
+        def stop(self):
+            self.stopped += 1
+
+    label = FakeLabel()
+    timer = FakeTimer()
+    rendered = []
+    gui = SimpleNamespace(
+        status_label=label,
+        _status_clear_timer=timer,
+        _status_override=None,
+        refresh=lambda: (
+            rendered.append("idle"),
+            label.setText("idle"),
+        ),
+    )
+
+    BotGUI.show_status_message(gui, "Open Roblox Player and try again.")
+    assert label.value == "Open Roblox Player and try again."
+    assert timer.started == [6000]
+
+    # Normal state refresh should not overwrite the temporary warning.
+    if gui._status_override:
+        label.setText(gui._status_override)
+    assert label.value == "Open Roblox Player and try again."
+
+    BotGUI._clear_status_override(gui)
+    assert gui._status_override is None
+    assert label.value == "idle"
+    assert rendered == ["idle"]
 
 
 def test_preview_recording_returns_false_if_worker_cannot_start():
