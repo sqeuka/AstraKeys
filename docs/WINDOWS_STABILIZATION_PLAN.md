@@ -120,7 +120,7 @@
 
 ### 11. Overlay
 - [x] Выбирать только настоящий Roblox Player по точному имени процесса; не доверять одному заголовку окна.
-- [x] Повторно проверять foreground process `RobloxPlayerBeta.exe` непосредственно перед каждым Windows synthetic key-down; block SendInput после Alt+Tab и fail closed при недоступном verifier.
+- [x] Проверять foreground PID перед каждым Windows synthetic key-down без повторного OpenProcess/GetModuleFileNameEx на каждый key; имя EXE подтверждается при выборе окна, PID сравнивается на каждом событии.
 - [ ] Проверить координаты, размеры, DPI scaling, docking и исчезновение окна.
 - [ ] Проверить прозрачность, click-through, topmost и сохранение настроек.
 - [ ] Проверить корректное закрытие и отсутствие orphan window.
@@ -243,6 +243,7 @@
 - MIDI output switching теперь транзакционный: не закрывает старый порт, если новый недоступен или старые ноты не удалось освободить.
 - MIDI close/retry возвращает результат закрытия; фасад бота не очищает note routes при неудаче.
 - AudioNotePlayer сериализует `note_on()` с `close()`, закрывает неудачно запустившийся stream candidate, валидирует note/velocity и безопасно нормализует NaN/Inf volume.
+- `_release_key_direct()` сохраняет аудиомаршрут, если `note_off()` вернул `False` без исключения; физическая клавиатура и MIDI при этом освобождаются независимо.
 - Windows window discovery требует точный процесс `RobloxPlayerBeta.exe`; title-only fallback удалён.
 - Windows scan-code output ведёт учёт синтетически нажатых клавиш, поддерживает ref-count перекрывающихся владельцев, игнорирует unmatched key-up и повторяет неудачные key-up при emergency release.
 - Self-updater запрещает замену Full на Lite и Lite на Full.
