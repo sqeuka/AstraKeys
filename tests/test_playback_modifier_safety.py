@@ -567,3 +567,39 @@ def test_key_release_keeps_keyboard_route_after_midi_setting_changes():
     assert bot.active_keys["q"] is False
     assert bot._active_keyboard_keys == set()
 
+def test_audio_note_off_failure_does_not_block_keyboard_or_midi_release():
+    bot = _bare_bot()
+    bot.lock = RLock()
+    bot.audio_enabled = True
+
+    class BrokenAudio:
+        def note_off(self, _note):
+            raise OSError("simulated audio device failure")
+
+    class Keyboard:
+        def __init__(self):
+            self.released = []
+
+        def release(self, key):
+            self.released.append(key)
+
+    keyboard = Keyboard()
+    midi_released = []
+    bot.audio_player = BrokenAudio()
+    bot.keyboard = keyboard
+    bot.midi_service = SimpleNamespace(note_off=midi_released.append)
+    bot.active_keys = {"q": True, "w": True}
+    bot._active_keyboard_keys = {"q"}
+    bot._active_midi_output_keys = {"w"}
+    bot._active_midi_notes = {"q": 53, "w": 55}
+
+    bot._release_key_direct("q")
+    bot._release_key_direct("w")
+
+    assert keyboard.released == ["q"]
+    assert midi_released == [55]
+    assert bot.active_keys == {"q": False, "w": False}
+    assert bot._active_keyboard_keys == set()
+    assert bot._active_midi_output_keys == set()
+    assert bot._active_midi_notes == {}
+

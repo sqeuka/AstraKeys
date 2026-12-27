@@ -1483,7 +1483,13 @@ class RobloxPianoBot(QtCore.QObject):
         midi_note = self._active_midi_notes.get(key, key_to_midi(key))
         with self.lock:
             if self.audio_enabled and self.audio_player and midi_note is not None:
-                self.audio_player.note_off(midi_note)
+                try:
+                    self.audio_player.note_off(midi_note)
+                except Exception as exc:
+                    # An audio-device failure must not block key-up on the
+                    # keyboard or MIDI backend; stuck notes are worse than
+                    # a dropped monitoring sound.
+                    logger.error("Audio note-off failed for %s: %s", midi_note, exc)
 
             # New application instances track routes explicitly. Do not infer
             # the output backend from settings that may have changed mid-note.
