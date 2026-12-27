@@ -593,3 +593,57 @@ def test_start_playback_serializes_concurrent_hotkey_and_gui_starts():
     assert not first.is_alive()
     assert first_results == [True]
 
+
+def test_stop_playback_waits_for_an_in_progress_start_transaction():
+    from threading import Event, Lock, Thread
+
+    start_entered = Event()
+    allow_start_to_finish = Event()
+    stop_started = Event()
+    stop_finished = Event()
+    start_results = []
+    stop_results = []
+
+    bot = RobloxPianoBot.__new__(RobloxPianoBot)
+    AstraKeys.QtCore.QObject.__init__(bot)
+    bot._playback_start_lock = Lock()
+    bot.playback_status_callback = lambda _message: None
+    bot._gui_update = lambda: None
+
+    def blocking_start(**_kwargs):
+        start_entered.set()
+        assert allow_start_to_finish.wait(2.0)
+        return True
+
+    def stop_action():
+        stop_results.append("stopped")
+        stop_finished.set()
+        return True
+
+    bot._start_playback_locked = blocking_start
+    bot._stop_playback_locked = stop_action
+
+    starter = Thread(
+        target=lambda: start_results.append(bot.start_playback())
+    )
+    starter.start()
+    assert start_entered.wait(1.0)
+
+    def invoke_stop():
+        stop_started.set()
+        bot.stop_playback()
+
+    stopper = Thread(target=invoke_stop)
+    stopper.start()
+    assert stop_started.wait(1.0)
+    assert not stop_finished.wait(0.05)
+
+    allow_start_to_finish.set()
+    starter.join(2.0)
+    stopper.join(2.0)
+
+    assert not starter.is_alive()
+    assert not stopper.is_alive()
+    assert start_results == [True]
+    assert stop_results == ["stopped"]
+
