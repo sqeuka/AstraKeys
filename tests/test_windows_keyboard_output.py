@@ -340,12 +340,16 @@ def test_windows_scan_code_controller_retains_all_owners_when_final_key_up_fails
 
     controller.press(SimpleNamespace(name="shift_l"))
     controller.press(SimpleNamespace(name="shift"))
+    # First owner releases its reference without sending key-up. The final
+    # owner triggers the physical key-up, which is deliberately made to fail.
+    controller.release(SimpleNamespace(name="shift_l"))
+    assert controller._held_scan_code_refs == {(0x2A, False): 1}
+
     user32.inserted = 0
-
     with pytest.raises(OSError):
-        controller.release(SimpleNamespace(name="shift_l"))
+        controller.release(SimpleNamespace(name="shift"))
 
-    assert controller._held_scan_code_refs == {(0x2A, False): 2}
+    assert controller._held_scan_code_refs == {(0x2A, False): 1}
     assert controller._held_scan_codes == {(0x2A, False)}
 
     user32.inserted = 1
