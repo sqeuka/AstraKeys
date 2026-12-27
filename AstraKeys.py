@@ -1270,6 +1270,26 @@ class RobloxPianoBot(QtCore.QObject):
                 )
                 return False
 
+            if os.name == "nt":
+                # Focus can change after the playback start check (Alt+Tab,
+                # notifications, another app). SendInput targets the current
+                # foreground window, so verify the actual process before each
+                # synthetic note rather than typing into an unrelated app.
+                focus_check = getattr(WINDOW_BACKEND, "is_roblox_foreground", None)
+                if not callable(focus_check) or not focus_check():
+                    if not getattr(self, "_focus_warning_active", False):
+                        callback = getattr(self, "playback_status_callback", None)
+                        if callable(callback):
+                            callback(tr("player.roblox_focus_required"))
+                        else:
+                            logger.warning(
+                                "Roblox Player lost foreground focus; synthetic input was blocked."
+                            )
+                    self._focus_warning_active = True
+                    rollback_auxiliary_note()
+                    return False
+                self._focus_warning_active = False
+
             base_key, needs_shift = get_keyboard_parts(key)
             if base_key is None:
                 rollback_auxiliary_note()
