@@ -29,6 +29,32 @@ def test_instant_chord_presses_ctrl_group_before_plain_group():
     ]
 
 
+def test_instant_mixed_chord_matches_trainer_modifier_group_order():
+    bot = _bare_bot()
+    bot.mode = 1
+    bot.keyboard = None
+    bot._ctrl_active = False
+    calls = []
+
+    bot._press_chord = lambda keys: calls.append(
+        (tuple(keys), bot._ctrl_active)
+    )
+    bot._release_ctrl = lambda: setattr(bot, "_ctrl_active", False)
+
+    # Source order starts with Shift+J, but Ctrl must be executed first.
+    bot._press_chord_groups(
+        ["d", "J", "G"],
+        ["s"],
+        pedal_bound=False,
+    )
+
+    assert calls == [
+        (("s",), True),
+        (("J", "G"), False),
+        (("d",), False),
+    ]
+
+
 def test_delayed_chord_schedules_ctrl_group_before_plain_group(monkeypatch):
     bot = _bare_bot()
     bot.mode = 2
@@ -126,3 +152,62 @@ def test_transpose_does_not_claim_success_when_keyboard_is_unavailable():
     bot._handle_transpose(5)
 
     assert bot.current_transpose == 2
+
+
+
+def test_delayed_mixed_chord_matches_trainer_modifier_group_order(monkeypatch):
+    bot = _bare_bot()
+    bot.mode = 2
+    bot.keyboard = None
+    bot.min_note_delay = 0
+    bot.max_note_delay = 0
+    bot.hold_star = False
+    bot._pedal_generation = 0
+    bot._pedal_pressed_at = None
+    bot._transport_state = SimpleNamespace(
+        playing=True,
+        restart=False,
+        note_index=0,
+        skip_notes=0,
+    )
+    bot.freeze_note = False
+    bot._force_release_all = False
+    bot._ctrl_active = False
+
+    calls = []
+    clock = [10.0]
+
+    def deterministic_schedule(notes, _minimum, _maximum):
+        return [(note, 0.0) for note in notes]
+
+    monkeypatch.setattr(
+        AstraKeys,
+        "build_note_delay_schedule",
+        deterministic_schedule,
+    )
+    monkeypatch.setattr(AstraKeys.time, "perf_counter", lambda: clock[0])
+
+    def wait_until(deadline, cancelled):
+        if cancelled():
+            return False
+        clock[0] = max(clock[0], deadline)
+        return True
+
+    bot._wait_until = wait_until
+    bot._release_ctrl = lambda: setattr(bot, "_ctrl_active", False)
+    bot.press_key = lambda key: calls.append((key, bot._ctrl_active))
+    bot._record_event = lambda chord, action, ctrl=False: None
+
+    bot._press_chord_groups(
+        ["d", "J", "G"],
+        ["s"],
+        pedal_bound=False,
+        cancel_fn=lambda: False,
+    )
+
+    assert calls == [
+        ("s", True),
+        ("J", False),
+        ("G", False),
+        ("d", False),
+    ]
