@@ -277,6 +277,7 @@ if not exist "%UPDATE_TEMP_DIR%\\%NEW_FILE%" goto rollback_current
 move /y "%UPDATE_TEMP_DIR%\\%NEW_FILE%" "%APP_DIR%\\%TARGET%" >nul
 if errorlevel 1 goto rollback_current
 if not exist "%APP_DIR%\\%TARGET%" goto rollback_current
+if exist "%UPDATE_TEMP_DIR%\\%READY_FILE%" del /f /q "%UPDATE_TEMP_DIR%\\%READY_FILE%" >nul 2>&1
 
 start "" "%APP_DIR%\\%TARGET%" --update-ready-file "%UPDATE_TEMP_DIR%\\%READY_FILE%"
 set "READY_WAIT=0"
@@ -291,6 +292,10 @@ timeout /t 1 /nobreak >nul
 goto wait_for_new_ready
 
 :commit_replacement
+rem Require the new process to remain alive briefly after the GUI-ready marker.
+timeout /t 2 /nobreak >nul
+tasklist /FI "IMAGENAME eq %TARGET%" 2>nul | findstr /I /C:"%TARGET%" >nul
+if errorlevel 1 goto rollback_current
 if exist "%APP_DIR%\\%BACKUP%" del /f /q "%APP_DIR%\\%BACKUP%" >nul 2>&1
 if exist "%APP_DIR%\\%TARGET_BACKUP%" del /f /q "%APP_DIR%\\%TARGET_BACKUP%" >nul 2>&1
 goto cleanup
