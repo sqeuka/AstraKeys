@@ -413,8 +413,17 @@ def find_roblox_window():
 
 
 def activate_roblox_window():
-    """Restore and focus the Roblox player window when supported."""
-    return WINDOW_BACKEND.activate_window(WINDOW_BACKEND.find_roblox_window())
+    """Focus the Roblox Player process and verify that Windows accepted it."""
+    handle = WINDOW_BACKEND.find_roblox_window()
+    if handle is None:
+        logger.warning("Roblox Player window was not found; playback was not started.")
+        return False
+    if not WINDOW_BACKEND.activate_window(handle):
+        logger.warning(
+            "Windows did not grant foreground focus to Roblox Player; playback was not started."
+        )
+        return False
+    return True
 
 
 def version_tuple(v):
@@ -1770,7 +1779,11 @@ class RobloxPianoBot(QtCore.QObject):
 
     def start_playback(self, limit_seconds=0, start_index=0):
         if self.is_playback or not self.playback_events:
-            return
+            return False
+        if not self._preview_active and os.name == "nt":
+            if not activate_roblox_window():
+                self._gui_update()
+                return False
         try:
             requested_start = int(start_index)
         except (TypeError, ValueError):
@@ -1784,8 +1797,6 @@ class RobloxPianoBot(QtCore.QObject):
         self.playback_elapsed = 0
         self.playback_limit = limit_seconds
         self.release_all()
-        if not self._preview_active:
-            activate_roblox_window()
         self.playback_thread = self.application_runtime.start_task(
             "timed-playback",
             self._playback_worker,
@@ -1796,6 +1807,7 @@ class RobloxPianoBot(QtCore.QObject):
             self._preview_active = False
             return
         self._gui_update()
+        return True
 
     def stop_playback(self):
         worker = self.playback_thread
