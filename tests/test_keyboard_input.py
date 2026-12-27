@@ -110,7 +110,7 @@ def test_keyboard_router_ignores_key_repeat_until_release():
     hotkeys = []
     router = KeyboardInputRouter(
         backend=SimpleNamespace(key=None),
-        get_hotkeys=lambda: {},
+        get_hotkeys=dict,
         get_pedal_keys=lambda: (),
         on_hotkey=hotkeys.append,
         on_pedal_state=lambda state: None,
