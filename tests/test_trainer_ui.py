@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from threading import RLock
+
 from PyQt6 import QtGui, QtWidgets
 
 from astrakeys_ui.trainer import TrainerPanel
@@ -34,6 +36,8 @@ class FakeBot:
         ]
         self.playing = False
         self.is_playback = False
+        self._trainer_active = False
+        self._transport_command_lock = RLock()
         self.settings_store = FakeSettingsStore(settings)
 
 
@@ -428,6 +432,80 @@ def test_trainer_restart_is_blocked_until_previous_playback_worker_stops():
     assert panel._session.index == previous_index
     assert panel._active is False
     assert panel.feedback_label.text() == "trainer.playback_active"
+
+    _dispose(panel)
+
+
+def test_trainer_owns_and_releases_the_shared_transport_mode():
+    panel = _panel()
+
+    assert panel.bot._trainer_active is False
+
+    panel.toggle_training()
+    assert panel._active is True
+    assert panel.bot._trainer_active is True
+
+    panel.stop_training()
+    assert panel._active is False
+    assert panel.bot._trainer_active is False
+
+    panel.restart_training()
+    assert panel._active is True
+    assert panel.bot._trainer_active is True
+
+    panel.deactivate()
+    assert panel.bot._trainer_active is False
+
+    _dispose(panel)
+
+
+def test_trainer_clears_shared_mode_when_practice_finishes():
+    panel = _panel()
+    panel.count_spin.setValue(1)
+    panel.toggle_training()
+
+    assert panel.bot._trainer_active is True
+    panel.handle_keyboard_event("q", "press", 1.0)
+
+    assert panel._active is False
+    assert panel.bot._trainer_active is False
+    assert panel.feedback_label.text() == "trainer.completed"
+
+    _dispose(panel)
+
+
+def test_trainer_state_transition_occurs_inside_shared_transport_lock():
+    class TrackingLock:
+        def __init__(self):
+            self.held = False
+            self.entries = 0
+
+        def __enter__(self):
+            assert not self.held
+            self.held = True
+            self.entries += 1
+            return self
+
+        def __exit__(self, _exc_type, _exc, _traceback):
+            self.held = False
+
+    panel = _panel()
+    lock = TrackingLock()
+    panel.bot._transport_command_lock = lock
+    original_set_active = panel._set_trainer_active
+    observed = []
+
+    def record_transition(active):
+        observed.append((active, lock.held))
+        original_set_active(active)
+
+    panel._set_trainer_active = record_transition
+    panel.toggle_training()
+    panel.stop_training()
+
+    assert observed == [(True, True), (False, True)]
+    assert lock.entries == 2
+    assert lock.held is False
 
     _dispose(panel)
 
