@@ -49,8 +49,28 @@ class FakeUser32:
         self.pressed = set(pressed)
         self.calls = []
 
+    def VkKeyScanW(self, char_code):
+        char = chr(char_code)
+        shifted = {
+            "!": (ord("1"), 0x01),
+            "@": (ord("2"), 0x01),
+            "#": (ord("3"), 0x01),
+            "+": (0xBB, 0x01),
+            ":": (0xBA, 0x01),
+            "?": (0xBF, 0x01),
+        }
+        if char in shifted:
+            virtual_key, modifiers = shifted[char]
+        elif "a" <= char <= "z":
+            virtual_key, modifiers = ord(char.upper()), 0
+        elif "A" <= char <= "Z":
+            virtual_key, modifiers = ord(char), 0x01
+        else:
+            virtual_key, modifiers = char_code & 0xFF, 0
+        return virtual_key | (modifiers << 8)
+
     def VkKeyScanA(self, char_code):
-        return char_code & 0xFF
+        return self.VkKeyScanW(char_code)
 
     def GetAsyncKeyState(self, virtual_key):
         self.calls.append(virtual_key)
@@ -136,7 +156,7 @@ def test_physical_key_backend_maps_keys_and_detects_pressed_state():
     assert backend.any_pressed({"-", "a"}) is True
     # The backend intentionally stops polling after the first pressed key.
     # Assert the complete mapping separately from the short-circuit call list.
-    assert backend._cached_vk == {"-": 0xBD, "a": ord("A")}
+    assert backend._cached_vk == {"-": (0xBD, 0), "a": (ord("A"), 0)}
     assert user32.calls
     assert set(user32.calls).issubset({0xBD, ord("A")})
 
@@ -146,3 +166,30 @@ def test_physical_key_backend_returns_false_when_no_configured_key_is_down():
     backend = WindowsKeyStateBackend(user32=user32, platform_name="Windows")
 
     assert backend.any_pressed({"-", "a", "1"}) is False
+
+
+
+def test_physical_key_backend_requires_shift_for_shifted_pedal_symbols():
+    user32 = FakeUser32(pressed={ord("1")})
+    backend = WindowsKeyStateBackend(user32=user32, platform_name="Windows")
+
+    assert backend.any_pressed({"!"}) is False
+
+    user32.pressed.add(0x10)  # VK_SHIFT
+    assert backend.any_pressed({"!"}) is True
+
+
+def test_physical_key_backend_maps_uppercase_pedal_key_with_shift_requirement():
+    user32 = FakeUser32(pressed={ord("A")})
+    backend = WindowsKeyStateBackend(user32=user32, platform_name="Windows")
+
+    assert backend.any_pressed({"A"}) is False
+    user32.pressed.add(0x10)
+    assert backend.any_pressed({"A"}) is True
+
+
+def test_physical_key_backend_keeps_unshifted_punctuation_independent_of_shift():
+    user32 = FakeUser32(pressed={0xBD})
+    backend = WindowsKeyStateBackend(user32=user32, platform_name="Windows")
+
+    assert backend.any_pressed({"-"}) is True
