@@ -370,7 +370,7 @@ def _launch_update_script(script_path: str, install_dir: str, *, elevated: bool)
             install_dir,
             1,
         )
-    except Exception as exc:  # noqa: BLE001 - unavailable shell elevation API
+    except Exception as exc:
         raise RuntimeError(f"Could not launch the Windows update helper: {exc}") from exc
     if int(result) <= 32:
         raise RuntimeError(
