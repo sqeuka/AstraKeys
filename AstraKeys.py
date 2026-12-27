@@ -1924,6 +1924,18 @@ class RobloxPianoBot(QtCore.QObject):
                 self.start_playback(start_index=self.playback_start_index)
                 return
             logger.warning("Timed song but no events parsed — fallback to text engine")
+
+        if not self.playing and os.name == "nt":
+            if not activate_roblox_window():
+                callback = self.playback_status_callback
+                if callable(callback):
+                    callback(tr("player.roblox_focus_required"))
+                self._gui_update()
+                return False
+            callback = self.playback_status_callback
+            if callable(callback):
+                callback(None)
+
         if not self.playing:
             self._log_play_start()
             self.current_transpose = self.initial_transpose
@@ -1932,8 +1944,6 @@ class RobloxPianoBot(QtCore.QObject):
                 self.note_index = 0
                 self.progress = 0
         self.playing = not self.playing
-        if self.playing and not self.is_playback:
-            activate_roblox_window()
 
     def toggle_play_smart(self):
         """Backward-compatible entry point for legacy callers and plugins."""
