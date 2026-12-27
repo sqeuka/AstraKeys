@@ -379,3 +379,41 @@ def test_audio_player_close_is_idempotent_after_success():
     assert player._stream is None
     assert stream.closed
 
+
+def test_audio_player_retains_failed_start_candidate_when_cleanup_close_fails():
+    class StartAndCloseFailsOnceStream(FakeStream):
+        def __init__(self, **kwargs):
+            super().__init__(**kwargs)
+            self.close_calls = 0
+
+        def start(self):
+            raise OSError("simulated stream start failure")
+
+        def close(self):
+            self.close_calls += 1
+            if self.close_calls == 1:
+                raise OSError("simulated cleanup close failure")
+            self.closed = True
+
+    class BrokenStartupSoundDevice(FakeSoundDevice):
+        def RawOutputStream(self, **kwargs):
+            stream = StartAndCloseFailsOnceStream(**kwargs)
+            self.streams.append(stream)
+            return stream
+
+    sounddevice = BrokenStartupSoundDevice()
+    player = AudioNotePlayer(sounddevice_module=sounddevice)
+    stream = sounddevice.streams[0]
+
+    assert player.note_on(60) is False
+    assert player.ok is False
+    assert player._stream is stream
+    assert player._stream_close_pending is True
+    assert player.note_on(62) is False
+
+    assert player.close() is True
+    assert stream.close_calls == 2
+    assert stream.closed
+    assert player._stream is None
+    assert player._stream_close_pending is False
+
