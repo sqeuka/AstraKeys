@@ -46,6 +46,7 @@ class ApplicationRuntime:
         self._active_workers: set[Thread] = set()
         self._started = False
         self._stopped = False
+        self._shutdown_finalization_ready = False
         self._resources_closed = False
 
     @property
@@ -127,6 +128,7 @@ class ApplicationRuntime:
         with self._lock:
             if (
                 not self._stopped
+                or not self._shutdown_finalization_ready
                 or self._resources_closed
                 or self._active_workers
             ):
@@ -247,6 +249,11 @@ class ApplicationRuntime:
                 logger.exception(
                     "Could not release all keys during application shutdown"
                 )
+
+        # Do not let a fast worker close MIDI/audio while shutdown still needs
+        # release_all(). Deferred cleanup is safe only after this phase finishes.
+        with self._lock:
+            self._shutdown_finalization_ready = True
 
         # If workers outlive the join timeout, their completion handlers perform
         # this cleanup once the active-worker set becomes empty.
