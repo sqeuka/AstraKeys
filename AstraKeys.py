@@ -606,7 +606,9 @@ class RobloxPianoBot(QtCore.QObject):
             try:
                 # SendInput scan codes target physical US-QWERTY positions and
                 # therefore do not depend on the active Russian/other layout.
-                self.keyboard = WindowsScanCodeKeyboardController()
+                self.keyboard = WindowsScanCodeKeyboardController(
+                    focus_guard=self._roblox_focus_guard,
+                )
                 logger.info("Keyboard output backend: Win32 SendInput scan codes")
             except Exception as exc:
                 self.keyboard = None
@@ -1165,6 +1167,30 @@ class RobloxPianoBot(QtCore.QObject):
             )
         self._gui_update()
 
+    def _roblox_focus_guard(self) -> bool:
+        """Fail closed before any Windows synthetic key-down outside Roblox."""
+        focus_check = getattr(WINDOW_BACKEND, "is_roblox_foreground", None)
+        try:
+            focused = bool(callable(focus_check) and focus_check())
+        except Exception:
+            logger.debug("Roblox foreground verification failed", exc_info=True)
+            focused = False
+
+        if not focused:
+            if not getattr(self, "_focus_warning_active", False):
+                callback = getattr(self, "playback_status_callback", None)
+                if callable(callback):
+                    callback(tr("player.roblox_focus_required"))
+                else:
+                    logger.warning(
+                        "Roblox Player lost foreground focus; synthetic input was blocked."
+                    )
+            self._focus_warning_active = True
+            return False
+
+        self._focus_warning_active = False
+        return True
+
     def _press_key_with_mistakes(self, key, *, raw=False):
         if not key or not isinstance(key, str) or len(key) != 1:
             return False
@@ -1271,26 +1297,6 @@ class RobloxPianoBot(QtCore.QObject):
                     "No keyboard or MIDI output is available for note %r", key
                 )
                 return False
-
-            if os.name == "nt":
-                # Focus can change after the playback start check (Alt+Tab,
-                # notifications, another app). SendInput targets the current
-                # foreground window, so verify the actual process before each
-                # synthetic note rather than typing into an unrelated app.
-                focus_check = getattr(WINDOW_BACKEND, "is_roblox_foreground", None)
-                if not callable(focus_check) or not focus_check():
-                    if not getattr(self, "_focus_warning_active", False):
-                        callback = getattr(self, "playback_status_callback", None)
-                        if callable(callback):
-                            callback(tr("player.roblox_focus_required"))
-                        else:
-                            logger.warning(
-                                "Roblox Player lost foreground focus; synthetic input was blocked."
-                            )
-                    self._focus_warning_active = True
-                    rollback_auxiliary_note()
-                    return False
-                self._focus_warning_active = False
 
             base_key, needs_shift = get_keyboard_parts(key)
             if base_key is None:
