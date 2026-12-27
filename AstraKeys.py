@@ -968,16 +968,19 @@ class RobloxPianoBot(QtCore.QObject):
     def set_audio_enabled(self, enabled: bool) -> None:
         """Toggle audio monitoring and release voices immediately when disabled."""
         enabled = bool(enabled)
-        if self.audio_enabled and not enabled and self.audio_player:
-            try:
-                self.audio_player.all_notes_off()
-            except Exception:
-                # Keep per-note state so later key-up events can still attempt
-                # to release any voice that the device failed to stop here.
-                logger.exception("Could not stop audio while disabling monitoring")
-            else:
-                self._active_audio_notes.clear()
-        self.audio_enabled = enabled
+        with self.lock:
+            if self.audio_enabled and not enabled and self.audio_player:
+                try:
+                    self.audio_player.all_notes_off()
+                except Exception:
+                    # Keep per-note state so later key-up events can still attempt
+                    # to release any voice that the device failed to stop here.
+                    logger.exception(
+                        "Could not stop audio while disabling monitoring"
+                    )
+                else:
+                    self._active_audio_notes.clear()
+            self.audio_enabled = enabled
 
     def set_overlay_window(self, win):
         self.overlay_window = win
@@ -1577,18 +1580,6 @@ class RobloxPianoBot(QtCore.QObject):
                 t.cancel()
             except Exception:
                 pass
-        audio_keys = getattr(self, "_active_audio_notes", None)
-        if self.audio_player and (
-            self.audio_enabled or (audio_keys is not None and audio_keys)
-        ):
-            try:
-                self.audio_player.all_notes_off()
-            except Exception:
-                logger.exception("Could not stop all audio notes")
-            else:
-                if audio_keys is not None:
-                    audio_keys.clear()
-
         # Keep the same lock order as key-down/key-up handlers:
         # mistake state first, playback/output state second.
         with self._mistake_lock:
@@ -1597,6 +1588,18 @@ class RobloxPianoBot(QtCore.QObject):
             self._mistake_stale_releases.clear()
 
         with self.lock:
+            audio_keys = getattr(self, "_active_audio_notes", None)
+            if self.audio_player and (
+                self.audio_enabled or (audio_keys is not None and audio_keys)
+            ):
+                try:
+                    self.audio_player.all_notes_off()
+                except Exception:
+                    logger.exception("Could not stop all audio notes")
+                else:
+                    if audio_keys is not None:
+                        audio_keys.clear()
+
             midi_keys = getattr(self, "_active_midi_output_keys", None)
             keyboard_keys = getattr(self, "_active_keyboard_keys", None)
 

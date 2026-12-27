@@ -605,6 +605,7 @@ def test_audio_note_off_failure_does_not_block_keyboard_or_midi_release():
 
 def test_disabling_audio_monitoring_releases_active_voices():
     bot = _bare_bot()
+    bot.lock = RLock()
     bot.audio_enabled = True
     bot._active_audio_notes = {"q", "w"}
     calls = []
