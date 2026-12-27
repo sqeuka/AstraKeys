@@ -4,8 +4,8 @@ from AstraKeys import TIMED_MARKER, RobloxPianoBot
 
 
 def test_roblox_activation_requires_a_found_and_focused_player_window(monkeypatch):
-    from types import SimpleNamespace
     import AstraKeys
+    from types import SimpleNamespace
 
     backend = SimpleNamespace(
         find_roblox_window=lambda: None,
@@ -41,8 +41,8 @@ def test_preview_recording_returns_false_if_worker_cannot_start():
 
 
 def test_start_playback_returns_false_when_the_runtime_cannot_start_worker():
-    from types import SimpleNamespace
     import AstraKeys
+    from types import SimpleNamespace
 
     bot = AstraKeys.RobloxPianoBot.__new__(AstraKeys.RobloxPianoBot)
     AstraKeys.QtCore.QObject.__init__(bot)
