@@ -34,7 +34,7 @@ def test_regular_playback_does_not_start_without_roblox_focus(monkeypatch):
     AstraKeys.QtCore.QObject.__init__(bot)
     bot.song = "q w e"
     bot.is_playback = False
-    bot.playing = False
+    bot._transport_state = SimpleNamespace(playing=False)
     messages = []
     bot.playback_status_callback = messages.append
     bot._gui_update = lambda: None
