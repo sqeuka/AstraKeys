@@ -98,6 +98,53 @@ def test_composer_can_edit_selected_note_duration_and_drag_notes():
     app.processEvents()
 
 
+def test_composer_rejects_adding_the_same_key_while_it_is_held():
+    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    editor = CompositionEditorWidget(translate=_translate)
+
+    editor._add_from_keyboard("q", QtCore.Qt.KeyboardModifier.ControlModifier)
+    editor._add_from_keyboard("q", QtCore.Qt.KeyboardModifier.ControlModifier)
+
+    assert len(editor.notes) == 1
+    assert editor.status_label.text() == "composer.same_key_overlap"
+
+    editor.deleteLater()
+    app.processEvents()
+
+
+def test_composer_rejects_dragging_a_note_into_another_same_key_interval():
+    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    editor = CompositionEditorWidget(translate=_translate)
+    editor._add_from_keyboard("q", QtCore.Qt.KeyboardModifier.NoModifier)
+    editor._add_from_keyboard("q", QtCore.Qt.KeyboardModifier.NoModifier)
+
+    # Move the second note back so its interval collides with the first.
+    editor._move_note(1, 0.5, "q")
+
+    assert editor.notes[1]["start"] == 1.0
+    assert editor.status_label.text() == "composer.same_key_overlap"
+
+    editor.deleteLater()
+    app.processEvents()
+
+
+def test_composer_rejects_extending_duration_into_a_same_key_note():
+    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    editor = CompositionEditorWidget(translate=_translate)
+    editor._add_from_keyboard("q", QtCore.Qt.KeyboardModifier.NoModifier)
+    editor._add_from_keyboard("q", QtCore.Qt.KeyboardModifier.NoModifier)
+    editor._select_note(0)
+
+    editor.duration_spin.setValue(1.5)
+
+    assert editor.notes[0]["duration"] == 1.0
+    assert editor.duration_spin.value() == 1.0
+    assert editor.status_label.text() == "composer.same_key_overlap"
+
+    editor.deleteLater()
+    app.processEvents()
+
+
 def test_composer_requests_mid_export_with_notes_tempo_and_path(monkeypatch):
     app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
     editor = CompositionEditorWidget(translate=_translate)
