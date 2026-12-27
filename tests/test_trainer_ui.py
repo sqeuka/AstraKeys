@@ -221,7 +221,7 @@ def test_trainer_waits_for_timed_key_release_and_reports_hold_accuracy():
     panel = _panel(FakeBot(playlist=[
         (
             "Timed phrase",
-            "\\x03TIMED\\x03q {0ms press} q {200ms release}",
+            "\x03TIMED\x03q {0ms press} q {200ms release}",
         ),
     ]))
 
@@ -241,7 +241,7 @@ def test_trainer_does_not_grade_a_timed_note_when_released_after_stop():
     panel = _panel(FakeBot(playlist=[
         (
             "Timed phrase",
-            "\\x03TIMED\\x03q {0ms press} q {200ms release}",
+            "\x03TIMED\x03q {0ms press} q {200ms release}",
         ),
     ]))
     panel.toggle_training()
