@@ -7,7 +7,6 @@ import os
 from collections.abc import Mapping
 from typing import Any, ClassVar
 
-
 INPUT_KEYBOARD = 1
 KEYEVENTF_EXTENDEDKEY = 0x0001
 KEYEVENTF_KEYUP = 0x0002
