@@ -151,7 +151,7 @@ def extract_practice_notes(
                         except (KeyError, TypeError, ValueError, OverflowError):
                             break
                         if math.isfinite(duration) and duration > 0:
-                            expected_duration = duration
+                            expected_duration = round(duration, 4)
                         break
 
             note = _practice_note_from_token(
