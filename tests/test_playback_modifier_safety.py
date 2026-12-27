@@ -720,8 +720,11 @@ class _RouteTrackingMidiService:
 
     def open_port(self, _port_name):
         previous = self.port
-        self.port = object()
         self.closed_ports.append(previous)
+        if getattr(self, "fail_open", False):
+            self.port = None
+            return False, "simulated MIDI device failure"
+        self.port = object()
         return True, None
 
     def close_port(self):
@@ -853,3 +856,50 @@ def test_release_all_retains_audio_route_when_emergency_flush_fails():
     assert bot._active_audio_notes == {"q"}
     assert bot.active_keys == {"q": True}
     assert bot._active_midi_notes == {"q": 53}
+
+
+
+def test_failed_midi_port_replacement_clears_the_closed_device_route():
+    bot = _bare_bot()
+    midi = _RouteTrackingMidiService()
+    _configure_midi_route_cleanup_bot(bot, midi)
+    midi.fail_open = True
+
+    ok, error = bot.open_midi_port("Unavailable")
+
+    assert ok is False
+    assert error == "simulated MIDI device failure"
+    assert midi.port is None
+    assert bot._active_midi_output_keys == set()
+    assert bot.active_keys["q"] is False
+    assert bot._active_midi_notes == {}
+
+
+def test_closing_midi_port_preserves_a_held_keyboard_route():
+    bot = _bare_bot()
+    midi = _RouteTrackingMidiService()
+    _configure_midi_route_cleanup_bot(bot, midi)
+
+    class Keyboard:
+        def __init__(self):
+            self.released = []
+
+        def release(self, key):
+            self.released.append(key)
+
+    keyboard = Keyboard()
+    bot.keyboard = keyboard
+    bot._active_keyboard_keys = {"q"}
+
+    bot.close_midi_port()
+
+    assert bot._active_midi_output_keys == set()
+    assert bot._active_keyboard_keys == {"q"}
+    assert bot.active_keys["q"] is True
+
+    bot._release_key_direct("q")
+
+    assert keyboard.released == ["q"]
+    assert midi.note_off_calls == []
+    assert bot.active_keys["q"] is False
+    assert bot._active_midi_notes == {}
