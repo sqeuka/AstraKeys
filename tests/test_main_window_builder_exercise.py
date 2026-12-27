@@ -80,6 +80,9 @@ class BuilderHost(QtWidgets.QWidget):
     def _configure_edition_ui(self):
         self.calls.append("configure_edition")
 
+    def _apply_theme(self, theme_key):
+        self.calls.append(("_apply_theme", (theme_key,)))
+
     def _cycle_theme(self):
         self.calls.append(("_cycle_theme",))
 
@@ -140,7 +143,7 @@ def test_build_main_window_constructs_all_sections_and_major_controls():
         == QtWidgets.QToolButton.ToolButtonPopupMode.InstantPopup
     )
     assert [action.text() for action in host.theme_btn.menu().actions()] == [
-        "titlebar.theme_tooltip", "titlebar.custom_theme"
+        "theme.gold", "theme.graphite", "theme.light"
     ]
     assert host.playlist_tabs.count() == 2
     assert host.shared_search_type.count() == 3
