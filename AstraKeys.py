@@ -3797,9 +3797,12 @@ class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
                 workers_stopped = all(
                     not worker.is_alive() for worker in runtime.workers.values()
                 )
+                shutdown_complete = bool(
+                    getattr(runtime, "shutdown_complete", workers_stopped)
+                )
             else:
                 self.bot.stop_playback()
-                self.bot.release_all()
+                shutdown_complete = self.bot.release_all() is not False
                 workers_stopped = True
 
             if runtime is not None and not workers_stopped:
@@ -3813,6 +3816,26 @@ class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
                     )
                 event.ignore()
                 return
+
+            if not shutdown_complete:
+                message = QtWidgets.QMessageBox(self)
+                message.setIcon(QtWidgets.QMessageBox.Icon.Warning)
+                message.setWindowTitle(tr("shutdown.release_failed_title"))
+                message.setText(tr("shutdown.release_failed"))
+                message.setStandardButtons(
+                    QtWidgets.QMessageBox.StandardButton.Yes
+                    | QtWidgets.QMessageBox.StandardButton.Cancel
+                )
+                message.setDefaultButton(QtWidgets.QMessageBox.StandardButton.Cancel)
+                message.button(QtWidgets.QMessageBox.StandardButton.Yes).setText(
+                    tr("shutdown.close_anyway")
+                )
+                message.button(QtWidgets.QMessageBox.StandardButton.Cancel).setText(
+                    tr("shutdown.keep_open")
+                )
+                if message.exec() != QtWidgets.QMessageBox.StandardButton.Yes:
+                    event.ignore()
+                    return
 
             if runtime is None:
                 try:
