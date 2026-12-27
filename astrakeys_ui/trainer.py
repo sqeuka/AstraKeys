@@ -259,6 +259,11 @@ class TrainerPanel(QtWidgets.QWidget):
         )
         self.rhythm_label.setObjectName("status_normal")
         stats.addWidget(self.rhythm_label)
+        self.duration_label = QtWidgets.QLabel(
+            self._tr("trainer.duration_unavailable")
+        )
+        self.duration_label.setObjectName("status_normal")
+        stats.addWidget(self.duration_label)
         root.addLayout(stats)
 
         self.feedback_label = QtWidgets.QLabel(self._tr("trainer.ready"))
@@ -358,6 +363,8 @@ class TrainerPanel(QtWidgets.QWidget):
 
     def stop_training(self):
         self._active = False
+        if self._session is not None:
+            self._session.cancel_pending()
         self.notes_overlay.hide()
         self.start_btn.setText(self._tr("trainer.start"))
         self.feedback_label.setText(self._tr("trainer.stopped"))
@@ -381,13 +388,20 @@ class TrainerPanel(QtWidgets.QWidget):
     def handle_keyboard_event(
         self, key: str, action: str, timestamp: float, modifiers=None
     ):
-        if not self._active or action != "press" or self._session is None:
+        if not self._active or self._session is None:
             return
         if self.bot.playing or self.bot.is_playback:
             return
-        result = self._session.press(
-            key, timestamp=timestamp, modifiers=modifiers
-        )
+
+        if action == "press":
+            result = self._session.press(
+                key, timestamp=timestamp, modifiers=modifiers
+            )
+        elif action == "release":
+            result = self._session.release(key, timestamp=timestamp)
+        else:
+            return
+
         if result == "partial":
             entered = "".join(self._session.pending_keys)
             required_modifiers, required_keys = self._session.current_group
@@ -403,10 +417,21 @@ class TrainerPanel(QtWidgets.QWidget):
             self.partial_label.setText(
                 self._tr("trainer.chord_partial", keys=detail)
             )
+        elif result == "awaiting_release":
+            self.partial_label.setText(self._tr("trainer.await_release"))
         elif result == "wrong":
             self.partial_label.clear()
             self.feedback_label.setText(
                 self._tr("trainer.wrong", key=key)
+            )
+        elif result == "wrong_duration":
+            self.partial_label.clear()
+            self.feedback_label.setText(
+                self._tr(
+                    "trainer.wrong_duration",
+                    actual_ms=round(self._session.last_duration_actual_ms or 0),
+                    expected_ms=round(self._session.last_duration_expected_ms or 0),
+                )
             )
         elif result == "correct":
             self.partial_label.clear()
@@ -431,6 +456,12 @@ class TrainerPanel(QtWidgets.QWidget):
             if self._session is not None
             and self._session.timing_accuracy is not None
             else self._tr("trainer.rhythm_unavailable")
+        )
+        self.duration_label.setText(
+            self._tr("trainer.duration_score", score=self._session.duration_accuracy)
+            if self._session is not None
+            and self._session.duration_accuracy is not None
+            else self._tr("trainer.duration_unavailable")
         )
         self.start_btn.setText(
             self._tr("trainer.stop" if self._active else "trainer.start")
@@ -474,6 +505,16 @@ class TrainerPanel(QtWidgets.QWidget):
         else:
             self.rhythm_label.setText(
                 self._tr("trainer.rhythm_score", score=rhythm_accuracy)
+            )
+
+        duration_accuracy = session.duration_accuracy
+        if duration_accuracy is None:
+            self.duration_label.setText(
+                self._tr("trainer.duration_unavailable")
+            )
+        else:
+            self.duration_label.setText(
+                self._tr("trainer.duration_score", score=duration_accuracy)
             )
 
         while self.upcoming_layout.count():
