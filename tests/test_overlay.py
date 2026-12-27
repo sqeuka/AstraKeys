@@ -136,7 +136,7 @@ def test_overlay_rejects_out_of_range_geometry_and_untrusted_style_values(tmp_pa
                 "highlight_bg": "rgba(255,0,0,100)",
                 "accent_color": "not-a-color",
                 "target_title": "x" * 1000,
-                "target_anchor": "outside-window",
+                "target_anchor": ["top-left"],
             }
         ),
         encoding="utf-8",
