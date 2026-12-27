@@ -103,6 +103,10 @@ class NoteOverlayWindow(QtWidgets.QWidget):
 
     def init_ui(self):
         layout = QtWidgets.QVBoxLayout(self)
+        # A floating overlay must fit the selected target, even on smaller
+        # windows. The tracking routine owns the available-size constraint.
+        layout.setSizeConstraint(QtWidgets.QLayout.SizeConstraint.SetNoConstraint)
+        self.setMinimumSize(0, 0)
         layout.setContentsMargins(10, 8, 10, 8)
         layout.setSpacing(5)
         top_bar = QtWidgets.QWidget()
