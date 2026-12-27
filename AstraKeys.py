@@ -1937,7 +1937,7 @@ class RobloxPianoBot(QtCore.QObject):
         self._log_play_end()
         self.playing = False
         self.freeze_note = False
-        self.hold_star = False
+        self._set_pedal_state(False)
         self.stop_playback()
         self.release_all()
 
