@@ -959,8 +959,17 @@ class RobloxPianoBot(QtCore.QObject):
         return self._precision_waiter.wait_until(deadline, cancel_fn=cancel_fn)
 
     def close_runtime_resources(self):
-        """Release native timing resources after all playback workers have stopped."""
+        """Close timing, MIDI and audio resources after all workers have stopped."""
         self._precision_waiter.close()
+        try:
+            self.close_midi_port()
+        except Exception:
+            logger.exception("Could not close MIDI output during runtime cleanup")
+        try:
+            if self.audio_player:
+                self.audio_player.close()
+        except Exception:
+            logger.exception("Could not close audio output during runtime cleanup")
 
     def _handle_transpose(self, target):
         if target is None:
@@ -3213,6 +3222,8 @@ class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
             # aboutToQuit may call stop() again; ApplicationRuntime.stop is idempotent.
             runtime = getattr(self.bot, "application_runtime", None)
             if runtime is not None:
+                # The runtime closes shared output devices only after every
+                # managed worker has exited. aboutToQuit can retry outstanding joins.
                 runtime.stop()
                 workers_stopped = all(
                     not worker.is_alive() for worker in runtime.workers.values()
@@ -3234,7 +3245,8 @@ class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
             self._save_playlist_silent()
             self.save_window_state()
             self._autosave_draft()
-            if workers_stopped:
+            if runtime is None:
+                # Compatibility fallback for test/legacy hosts without a runtime.
                 try:
                     self.bot.close_midi_port()
                 except Exception:
@@ -3244,12 +3256,12 @@ class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
                         self.bot.audio_player.close()
                 except Exception:
                     logger.exception("Could not close audio output")
-            else:
-                # A non-cooperative worker may still be using these devices.
-                # Leave them open rather than racing an active playback thread.
+            elif not workers_stopped:
+                # aboutToQuit invokes runtime.stop again; it owns the final
+                # device cleanup after any slow worker eventually exits.
                 logger.error(
                     "Some background workers are still active; "
-                    "deferring MIDI/audio device closure"
+                    "runtime will defer output-device closure"
                 )
             try:
                 self.overlay_window.save_settings()
