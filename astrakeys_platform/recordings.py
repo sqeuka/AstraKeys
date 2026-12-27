@@ -28,10 +28,12 @@ class RecordingIndexStore:
     def __init__(self, index_path: str | Path):
         self.path = Path(index_path)
         self.entries: list[dict[str, Any]] = []
+        self._recovery_blocked = False
 
     def load(self) -> list[dict[str, Any]]:
         if not self.path.exists():
             self.entries = []
+            self._recovery_blocked = False
             return self.entries
 
         try:
@@ -90,6 +92,7 @@ class RecordingIndexStore:
                 )
 
             self.entries = normalized
+            self._recovery_blocked = False
         except Exception as exc:  # noqa: BLE001 - malformed user data must be recoverable
             logger.error("Load recordings index error: %s", exc)
             self.entries = []
@@ -97,25 +100,35 @@ class RecordingIndexStore:
                 backup = (
                     str(self.path)
                     + ".corrupt-"
-                    + datetime.now().strftime("%Y%m%d_%H%M%S")
+                    + datetime.now().strftime("%Y%m%d_%H%M%S_%f")
                     + ".bak"
                 )
                 try:
                     shutil.copy2(self.path, backup)
+                    self._recovery_blocked = False
                     logger.warning(
                         "Backed up the unreadable recording index to %s",
                         backup,
                     )
                 except OSError:
+                    self._recovery_blocked = True
                     logger.exception(
                         "Could not back up the unreadable recordings index."
                     )
+            else:
+                self._recovery_blocked = True
 
         return self.entries
 
     def save(self) -> bool:
+        if self._recovery_blocked:
+            logger.error(
+                "Refusing to overwrite an unreadable recordings index without a backup."
+            )
+            return False
         try:
             atomic_write_json(self.path, self.entries)
+            self._recovery_blocked = False
             return True
         except (OSError, TypeError, ValueError) as exc:
             logger.error("Save recordings index error: %s", exc)
