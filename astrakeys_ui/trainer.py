@@ -521,9 +521,27 @@ class TrainerPanel(QtWidgets.QWidget):
                 self._tr("trainer.song_ready", count=len(notes))
             )
 
+    def _playback_worker_is_alive(self) -> bool:
+        worker = getattr(self.bot, "playback_thread", None)
+        is_alive = getattr(worker, "is_alive", None)
+        if not callable(is_alive):
+            return False
+        try:
+            return bool(is_alive())
+        except Exception:
+            # Unknown worker state is unsafe for physical keyboard grading.
+            return True
+
     def toggle_training(self):
         if self._active:
             self.stop_training()
+            return
+        if (
+            getattr(self.bot, "playing", False)
+            or getattr(self.bot, "is_playback", False)
+            or self._playback_worker_is_alive()
+        ):
+            self.feedback_label.setText(self._tr("trainer.playback_active"))
             return
         notes = extract_practice_notes(
             self.song_combo.currentData() or "",
@@ -557,6 +575,13 @@ class TrainerPanel(QtWidgets.QWidget):
     def restart_training(self):
         if self._session is None:
             return
+        if (
+            getattr(self.bot, "playing", False)
+            or getattr(self.bot, "is_playback", False)
+            or self._playback_worker_is_alive()
+        ):
+            self.feedback_label.setText(self._tr("trainer.playback_active"))
+            return
         self._session.restart()
         self._active = True
         self.start_btn.setText(self._tr("trainer.stop"))
@@ -570,7 +595,11 @@ class TrainerPanel(QtWidgets.QWidget):
     ):
         if not self._active or self._session is None:
             return
-        if self.bot.playing or self.bot.is_playback:
+        if (
+            getattr(self.bot, "playing", False)
+            or getattr(self.bot, "is_playback", False)
+            or self._playback_worker_is_alive()
+        ):
             return
 
         if action == "press":
