@@ -42,6 +42,8 @@ class ApplicationRuntime:
         self.join_timeout = timeout
         self._stop_event = Event()
         self._lock = Lock()
+        self._stop_lock = Lock()
+        self._stop_in_progress = False
         self._workers: dict[str, Thread] = {}
         self._active_workers: set[Thread] = set()
         self._started = False
@@ -129,6 +131,7 @@ class ApplicationRuntime:
             if (
                 not self._stopped
                 or not self._shutdown_finalization_ready
+                or self._stop_in_progress
                 or self._resources_closed
                 or self._active_workers
             ):
@@ -189,60 +192,68 @@ class ApplicationRuntime:
         return True
 
     def stop(self) -> None:
-        """Signal shutdown and make a best effort to join every managed worker."""
+        """Serialize shutdown attempts; repeated calls retry outstanding releases."""
+        with self._stop_lock:
+            self._stop_impl()
+
+    def _stop_impl(self) -> None:
         with self._lock:
             first_stop = not self._stopped
             self._stopped = True
+            self._stop_in_progress = True
 
-        if first_stop:
-            self._stop_event.set()
+        try:
+            if first_stop:
+                self._stop_event.set()
 
-            # Make cooperative playback waits observe cancellation before
-            # asking the OS listener to stop.
-            for operation, callback in (
-                ("pause song playback", lambda: setattr(self.host, "playing", False)),
-                ("disable freeze mode", lambda: setattr(self.host, "freeze_note", False)),
-                ("release pedal state", lambda: self.host._set_pedal_state(False)),
-                ("stop timed playback", self.host.stop_playback),
-            ):
+                # Make cooperative playback waits observe cancellation before
+                # asking the OS listener to stop.
+                for operation, callback in (
+                    ("pause song playback", lambda: setattr(self.host, "playing", False)),
+                    ("disable freeze mode", lambda: setattr(self.host, "freeze_note", False)),
+                    ("release pedal state", lambda: self.host._set_pedal_state(False)),
+                    ("stop timed playback", self.host.stop_playback),
+                ):
+                    try:
+                        callback()
+                    except Exception:
+                        logger.exception(
+                            "Could not %s during application shutdown", operation
+                        )
+
+                stop_listener = getattr(
+                    self.host.keyboard_backend, "stop_listening", None
+                )
+                if callable(stop_listener):
+                    try:
+                        stop_listener()
+                    except Exception:
+                        logger.exception("Could not stop the global keyboard listener")
+
+            # A second stop() call can retry joins for workers that outlived the
+            # first timeout. Calls are serialized so release_all never races
+            # another shutdown attempt.
+            current = current_thread()
+            with self._lock:
+                workers = list(self._workers.values())
+            for worker in workers:
+                if worker is current:
+                    continue
                 try:
-                    callback()
-                except Exception:
-                    logger.exception(
-                        "Could not %s during application shutdown", operation
+                    worker.join(self.join_timeout)
+                except RuntimeError:
+                    # A worker may have been registered immediately before start()
+                    # failed. Joining a thread that never started is not valid.
+                    logger.debug("Skipped join for unstarted worker %s", worker.name)
+                if worker.is_alive():
+                    logger.warning(
+                        "Background worker %s is still running after %.1f seconds",
+                        worker.name,
+                        self.join_timeout,
                     )
 
-            stop_listener = getattr(
-                self.host.keyboard_backend, "stop_listening", None
-            )
-            if callable(stop_listener):
-                try:
-                    stop_listener()
-                except Exception:
-                    logger.exception("Could not stop the global keyboard listener")
-
-        # A second stop() call can retry joins for workers that outlived the
-        # first timeout. Shutdown callbacks and key release remain one-shot.
-        current = current_thread()
-        with self._lock:
-            workers = list(self._workers.values())
-        for worker in workers:
-            if worker is current:
-                continue
-            try:
-                worker.join(self.join_timeout)
-            except RuntimeError:
-                # A worker may have been registered immediately before start()
-                # failed. Joining a thread that never started is not valid.
-                logger.debug("Skipped join for unstarted worker %s", worker.name)
-            if worker.is_alive():
-                logger.warning(
-                    "Background worker %s is still running after %.1f seconds",
-                    worker.name,
-                    self.join_timeout,
-                )
-
-        if first_stop:
+            # Retry every owned output route on each shutdown attempt. The host
+            # and platform backends retain state for any release that failed.
             try:
                 self.host.release_all()
             except Exception:
@@ -250,11 +261,14 @@ class ApplicationRuntime:
                     "Could not release all keys during application shutdown"
                 )
 
-            # Do not let a fast worker close MIDI/audio while shutdown still
-            # needs release_all(). Only the first stop caller owns this phase.
+            if first_stop:
+                # Do not let a fast worker close MIDI/audio while shutdown still
+                # needs its first release_all() pass.
+                with self._lock:
+                    self._shutdown_finalization_ready = True
+        finally:
+            # Worker completion callbacks must wait until the current release
+            # attempt has finished before closing shared MIDI/audio resources.
             with self._lock:
-                self._shutdown_finalization_ready = True
-
-        # If workers outlive the join timeout, their completion handlers perform
-        # this cleanup once the active-worker set becomes empty.
-        self._close_resources_if_stopped()
+                self._stop_in_progress = False
+            self._close_resources_if_stopped()
