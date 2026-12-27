@@ -98,3 +98,56 @@ def test_windows_vk_mapping_falls_back_when_native_symbol_is_missing(monkeypatch
 
     monkeypatch.setattr(native_playback, "_NATIVE_LIBRARY", OldNativeLibrary())
     assert normalize_keyboard_char("й", 0x51, windows=True) == "q"
+
+
+
+def test_keyboard_router_ignores_key_repeat_until_release():
+    from types import SimpleNamespace
+
+    from astrakeys_app.keyboard_input import KeyboardInputRouter
+
+    events = []
+    hotkeys = []
+    router = KeyboardInputRouter(
+        backend=SimpleNamespace(key=None),
+        get_hotkeys=lambda: {},
+        get_pedal_keys=lambda: (),
+        on_hotkey=hotkeys.append,
+        on_pedal_state=lambda state: None,
+        on_note_event=lambda key, action, modifiers: events.append((key, action)),
+        platform_name="nt",
+    )
+    key = SimpleNamespace(char="q", vk=0x51)
+
+    router.on_press(key)
+    router.on_press(key)  # Simulated repeated WM_KEYDOWN while still held.
+    router.on_release(key)
+    router.on_press(key)
+
+    assert events == [("q", "press"), ("q", "release"), ("q", "press")]
+    assert hotkeys == []
+
+
+def test_keyboard_router_does_not_repeat_f2_hotkey_while_key_is_held():
+    from types import SimpleNamespace
+
+    from astrakeys_app.keyboard_input import KeyboardInputRouter
+
+    hotkeys = []
+    router = KeyboardInputRouter(
+        backend=SimpleNamespace(key=None),
+        get_hotkeys=lambda: {"restart": "f2"},
+        get_pedal_keys=lambda: (),
+        on_hotkey=hotkeys.append,
+        on_pedal_state=lambda state: None,
+        on_note_event=lambda *args: None,
+        platform_name="nt",
+    )
+    f2 = SimpleNamespace(name="f2", char=None, vk=0x71)
+
+    router.on_press(f2)
+    router.on_press(f2)
+    router.on_press(f2)
+    router.on_release(f2)
+
+    assert hotkeys == ["restart"]
