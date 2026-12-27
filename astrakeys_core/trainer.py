@@ -24,6 +24,7 @@ class PracticeNote:
     keys: tuple[str, ...]
     time_seconds: float | None = None
     key_modifiers: tuple[frozenset[str], ...] = ()
+    duration_seconds: float | None = None
 
     @property
     def modifier_groups(self) -> tuple[tuple[frozenset[str], tuple[str, ...]], ...]:
