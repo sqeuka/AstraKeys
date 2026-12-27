@@ -377,3 +377,57 @@ def test_trainer_feedback_modes_use_sound_text_flash_or_no_feedback():
     assert sound_calls == ["beep"]
 
     _dispose(panel)
+
+
+def test_trainer_refuses_to_start_while_previous_playback_worker_is_alive():
+    from types import SimpleNamespace
+
+    panel = _panel()
+    panel.bot.playback_thread = SimpleNamespace(is_alive=lambda: True)
+
+    panel.toggle_training()
+
+    assert panel._session is None
+    assert panel._active is False
+    assert panel.feedback_label.text() == "trainer.playback_active"
+
+    _dispose(panel)
+
+
+def test_trainer_ignores_keyboard_events_while_previous_playback_worker_is_alive():
+    from types import SimpleNamespace
+
+    panel = _panel()
+    panel.toggle_training()
+    assert panel._session is not None
+    panel.bot.playback_thread = SimpleNamespace(is_alive=lambda: True)
+
+    panel.handle_keyboard_event("q", "press", 1.0)
+    panel.handle_keyboard_event("q", "release", 1.2)
+
+    assert panel._session.correct == 0
+    assert panel._session.wrong == 0
+    assert panel._session.index == 0
+
+    _dispose(panel)
+
+
+def test_trainer_restart_is_blocked_until_previous_playback_worker_stops():
+    from types import SimpleNamespace
+
+    panel = _panel()
+    panel.toggle_training()
+    panel.handle_keyboard_event("q", "press", 1.0)
+    assert panel._session.correct == 1
+    panel.stop_training()
+    panel.bot.playback_thread = SimpleNamespace(is_alive=lambda: True)
+
+    previous_index = panel._session.index
+    panel.restart_training()
+
+    assert panel._session.index == previous_index
+    assert panel._active is False
+    assert panel.feedback_label.text() == "trainer.playback_active"
+
+    _dispose(panel)
+
