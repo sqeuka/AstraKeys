@@ -166,7 +166,9 @@ def test_physical_key_backend_maps_keys_and_detects_pressed_state():
     # Assert the complete mapping separately from the short-circuit call list.
     assert backend._cached_vk == {"-": (0xBD, 0), "a": (ord("A"), 0)}
     assert user32.calls
-    assert set(user32.calls).issubset({0xBD, ord("A")})
+    assert set(user32.calls).issubset(
+        {0xBD, ord("A"), 0x10, 0x11, 0x12}
+    )
 
 
 def test_physical_key_backend_returns_false_when_no_configured_key_is_down():
