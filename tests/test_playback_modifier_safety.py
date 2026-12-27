@@ -1363,14 +1363,16 @@ def test_pedal_watchdog_monitors_timed_playback_when_text_player_is_idle():
     assert bot.hold_star is False
 
 
-def test_windows_focus_guard_reports_loss_once_and_resets_after_focus_returns():
+def test_windows_focus_guard_reports_loss_once_and_resets_after_focus_returns(monkeypatch):
     bot = _bare_bot()
     focused = {"value": False}
     status = []
     bot.playback_status_callback = status.append
     bot._focus_warning_active = False
-    AstraKeys.WINDOW_BACKEND = SimpleNamespace(
-        is_roblox_foreground=lambda: focused["value"]
+    monkeypatch.setattr(
+        AstraKeys,
+        "WINDOW_BACKEND",
+        SimpleNamespace(is_roblox_foreground=lambda: focused["value"]),
     )
 
     assert bot._roblox_focus_guard() is False
@@ -1389,12 +1391,12 @@ def test_windows_focus_guard_reports_loss_once_and_resets_after_focus_returns():
     ]
 
 
-def test_windows_focus_guard_fails_closed_when_process_verifier_is_missing():
+def test_windows_focus_guard_fails_closed_when_process_verifier_is_missing(monkeypatch):
     bot = _bare_bot()
     status = []
     bot.playback_status_callback = status.append
     bot._focus_warning_active = False
-    AstraKeys.WINDOW_BACKEND = SimpleNamespace()
+    monkeypatch.setattr(AstraKeys, "WINDOW_BACKEND", SimpleNamespace())
 
     assert bot._roblox_focus_guard() is False
     assert bot._focus_warning_active is True
