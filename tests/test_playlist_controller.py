@@ -370,3 +370,67 @@ def test_bulk_import_summary_translation_contains_real_line_breaks():
         assert first_errors.startswith("\n\n")
         assert "broken.mid" in first_errors
         assert "\\n" not in summary
+
+
+def test_save_playlist_does_not_report_success_when_persistence_returns_false(
+    monkeypatch,
+):
+    from types import SimpleNamespace
+
+    warnings = []
+    information = []
+    monkeypatch.setattr(
+        QtWidgets.QMessageBox,
+        "warning",
+        lambda *args: warnings.append(args),
+    )
+    monkeypatch.setattr(
+        QtWidgets.QMessageBox,
+        "information",
+        lambda *args: information.append(args),
+    )
+    host = SimpleNamespace(_save_playlist_silent=lambda: False)
+    controller = PlaylistController(
+        host,
+        translate=lambda key, **values: key,
+        backup_playlist=lambda: None,
+        save_draft=lambda _value: None,
+        playlist_file="playlist.json",
+    )
+
+    assert controller.save_playlist() is False
+    assert len(warnings) == 1
+    assert warnings[0][2] == "playlist.save_failed"
+    assert information == []
+
+
+def test_save_playlist_reports_success_only_after_persistence_succeeds(
+    monkeypatch,
+):
+    from types import SimpleNamespace
+
+    warnings = []
+    information = []
+    monkeypatch.setattr(
+        QtWidgets.QMessageBox,
+        "warning",
+        lambda *args: warnings.append(args),
+    )
+    monkeypatch.setattr(
+        QtWidgets.QMessageBox,
+        "information",
+        lambda *args: information.append(args),
+    )
+    host = SimpleNamespace(_save_playlist_silent=lambda: True)
+    controller = PlaylistController(
+        host,
+        translate=lambda key, **values: key,
+        backup_playlist=lambda: None,
+        save_draft=lambda _value: None,
+        playlist_file="playlist.json",
+    )
+
+    assert controller.save_playlist() is True
+    assert warnings == []
+    assert len(information) == 1
+
