@@ -1401,3 +1401,77 @@ def test_windows_focus_guard_fails_closed_when_process_verifier_is_missing(monke
     assert bot._roblox_focus_guard() is False
     assert bot._focus_warning_active is True
     assert status == [AstraKeys.tr("player.roblox_focus_required")]
+
+
+def test_audio_note_off_false_keeps_route_owned_for_retry():
+    bot = _bare_bot()
+    bot.lock = RLock()
+    bot.audio_enabled = True
+    bot.audio_player = SimpleNamespace(note_off=lambda _note: False)
+    bot._active_audio_notes = {"q"}
+    bot._active_keyboard_keys = {"q"}
+    bot._active_midi_output_keys = set()
+    bot._active_midi_notes = {"q": 53}
+    bot.active_keys = {"q": True}
+
+    class Keyboard:
+        def __init__(self):
+            self.released = []
+
+        def release(self, key):
+            self.released.append(key)
+
+    keyboard = Keyboard()
+    bot.keyboard = keyboard
+
+    bot._release_key_direct("q")
+
+    assert keyboard.released == ["q"]
+    assert bot._active_keyboard_keys == set()
+    assert bot._active_audio_notes == {"q"}
+    assert bot.active_keys == {"q": True}
+    assert bot._active_midi_notes == {"q": 53}
+
+
+def test_disable_audio_monitoring_preserves_routes_when_flush_returns_false():
+    bot = _bare_bot()
+    bot.lock = RLock()
+    bot.audio_enabled = True
+    bot._active_audio_notes = {"q", "w"}
+    bot.audio_player = SimpleNamespace(all_notes_off=lambda: False)
+
+    bot.set_audio_enabled(False)
+
+    assert bot.audio_enabled is False
+    assert bot._active_audio_notes == {"q", "w"}
+
+
+def test_release_all_returns_false_and_preserves_audio_route_when_flush_is_rejected():
+    from threading import Lock
+
+    bot = _bare_bot()
+    bot._ctrl_active = False
+    bot._ctrl_pending = False
+    bot._mistake_lock = RLock()
+    bot._mistake_key_map = {}
+    bot._mistake_key_ref_counts = {}
+    bot._mistake_stale_releases = {}
+    bot._timers_lock = Lock()
+    bot.pending_timers = []
+    bot.lock = RLock()
+    bot.keyboard = None
+    bot.audio_enabled = False
+    bot.audio_player = SimpleNamespace(all_notes_off=lambda: False)
+    bot._active_audio_notes = {"q"}
+    bot._active_keyboard_keys = set()
+    bot._active_midi_output_keys = set()
+    bot._active_midi_notes = {"q": 53}
+    bot.active_keys = {"q": True}
+    bot.midi_out_enabled = False
+    bot.midi_service = SimpleNamespace(available=False, port=None)
+
+    assert bot.release_all() is False
+    assert bot._active_audio_notes == {"q"}
+    assert bot._active_midi_notes == {"q": 53}
+    assert bot.active_keys == {"q": True}
+
