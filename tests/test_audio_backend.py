@@ -78,6 +78,65 @@ def test_audio_player_tracks_note_lifecycle_and_closes_stream():
     assert player._stream is None
 
 
+def test_audio_player_keeps_a_pitch_active_until_all_sources_release_it():
+    sounddevice = FakeSoundDevice()
+    player = AudioNotePlayer(sounddevice_module=sounddevice)
+
+    player.note_on(60)
+    original_voice = player._voices[60]
+    player.note_on(60)
+
+    assert player._voice_refs[60] == 2
+    assert player._voices[60] is original_voice
+
+    player.note_off(60)
+    assert player._voice_refs[60] == 1
+    assert player._voices[60]["release_frame"] is None
+
+    player.note_off(60)
+    assert 60 not in player._voice_refs
+    assert player._voices[60]["release_frame"] == player._frame
+
+
+def test_audio_player_retrigger_replaces_a_voice_that_is_already_releasing():
+    sounddevice = FakeSoundDevice()
+    player = AudioNotePlayer(sounddevice_module=sounddevice)
+
+    player.note_on(60)
+    old_voice = player._voices[60]
+    player.note_off(60)
+    player.note_on(60)
+
+    assert player._voices[60] is not old_voice
+    assert player._voices[60]["release_frame"] is None
+    assert player._voice_refs[60] == 1
+
+
+def test_audio_callback_does_not_remove_a_pitch_retriggered_during_render(monkeypatch):
+    from astrakeys_platform import audio as audio_module
+
+    sounddevice = FakeSoundDevice()
+    player = AudioNotePlayer(sounddevice_module=sounddevice)
+    player.note_on(60)
+    player.note_off(60)
+    old_voice = player._voices[60]
+
+    def render_and_retrigger(*_args, **_kwargs):
+        player.note_on(60)
+        assert player._voices[60] is not old_voice
+        return [60]
+
+    monkeypatch.setattr(
+        audio_module,
+        "render_native_audio_block",
+        render_and_retrigger,
+    )
+    player._callback(bytearray(player.BLOCK_SIZE * 2 * 4), player.BLOCK_SIZE, None, None)
+
+    assert player._voices[60]["release_frame"] is None
+    assert player._voice_refs[60] == 1
+
+
 def test_audio_player_limits_polyphony_to_oldest_voice():
     sounddevice = FakeSoundDevice()
     player = AudioNotePlayer(sounddevice_module=sounddevice)
@@ -89,6 +148,7 @@ def test_audio_player_limits_polyphony_to_oldest_voice():
     player.note_on(64)
 
     assert 60 not in player._voices
+    assert 60 not in player._voice_refs
     assert set(player._voices) == {62, 64}
 
 
