@@ -31,9 +31,11 @@ class FakeRuntimeHost:
         self.release_calls = 0
         self.pedal_states = []
         self.resource_close_calls = 0
+        self.resources_closed = Event()
 
     def close_runtime_resources(self):
         self.resource_close_calls += 1
+        self.resources_closed.set()
 
     def play_song(self, *, stop_event=None):
         self.song_started.set()
@@ -201,6 +203,33 @@ def test_runtime_closes_host_resources_only_after_all_workers_exit():
     release.set()
     runtime.stop()
     runtime.stop()
+
+    assert not worker.is_alive()
+    assert host.resource_close_calls == 1
+
+
+def test_runtime_auto_closes_resources_when_overdue_worker_eventually_exits():
+    host = FakeRuntimeHost()
+    runtime = ApplicationRuntime(host, join_timeout=0.01)
+    started = Event()
+    release = Event()
+
+    def slow_worker():
+        started.set()
+        release.wait(2)
+
+    worker = runtime.start_task("slow-cleanup", slow_worker)
+    assert worker is not None
+    assert started.wait(1)
+
+    runtime.stop()
+    assert worker.is_alive()
+    assert host.resource_close_calls == 0
+
+    # No second stop() is required: the last worker owns deferred cleanup.
+    release.set()
+    assert host.resources_closed.wait(1)
+    worker.join(1)
 
     assert not worker.is_alive()
     assert host.resource_close_calls == 1
