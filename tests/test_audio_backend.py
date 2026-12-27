@@ -417,3 +417,40 @@ def test_audio_player_retains_failed_start_candidate_when_cleanup_close_fails():
     assert player._stream is None
     assert player._stream_close_pending is False
 
+
+def test_audio_note_release_reports_success_and_preserves_failed_active_route():
+    sounddevice = FakeSoundDevice()
+    player = AudioNotePlayer(sounddevice_module=sounddevice)
+    assert player.note_on(60) is True
+
+    player.ok = False
+    assert player.note_off(60) is False
+    assert player._voice_refs == {60: 1}
+    assert player._voices[60]["release_frame"] is None
+    assert player.all_notes_off() is False
+    assert player._voice_refs == {60: 1}
+    assert player._voices[60]["release_frame"] is None
+
+    player.ok = True
+    assert player.note_off(60) is True
+    assert player._voice_refs == {}
+    assert player._voices[60]["release_frame"] == player._frame
+
+
+def test_audio_note_off_is_idempotent_after_a_voice_is_already_releasing():
+    sounddevice = FakeSoundDevice()
+    player = AudioNotePlayer(sounddevice_module=sounddevice)
+    assert player.note_on(60) is True
+    assert player.note_off(60) is True
+
+    assert player.note_off(60) is True
+    assert player._voice_refs == {}
+    assert player._voices[60]["release_frame"] == player._frame
+
+
+def test_audio_all_notes_off_returns_true_when_no_voices_are_active():
+    player = AudioNotePlayer(sounddevice_module=FakeSoundDevice())
+    player.ok = False
+
+    assert player.all_notes_off() is True
+
