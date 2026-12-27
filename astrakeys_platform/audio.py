@@ -52,6 +52,9 @@ class AudioNotePlayer:
         self.ok = self._sounddevice is not None
         self.sample_rate = self.SAMPLE_RATE
         self.volume = max(0.0, min(1.0, float(volume)))
+        # Serialize stream creation/teardown with note-on so a concurrent close
+        # cannot clear voices and then let a late note-on create orphaned state.
+        self._lifecycle_lock = threading.RLock()
         self._voices_lock = threading.Lock()
         self._voices: dict[int, dict[str, Any]] = {}
         self._voice_refs: dict[int, int] = {}
@@ -67,60 +70,82 @@ class AudioNotePlayer:
         with self._stream_lock:
             if self._stream is not None:
                 return True
+
+            candidate = None
             try:
-                self._stream = self._sounddevice.RawOutputStream(
+                candidate = self._sounddevice.RawOutputStream(
                     samplerate=self.sample_rate,
                     channels=2,
                     dtype="float32",
                     blocksize=self.BLOCK_SIZE,
                     callback=self._callback,
                 )
-                self._stream.start()
-                return True
+                candidate.start()
             except Exception:
                 logger.exception("Audio stream initialization failed")
+                if candidate is not None:
+                    try:
+                        candidate.stop()
+                    except Exception:
+                        logger.debug("Failed audio stream stop after start error", exc_info=True)
+                    try:
+                        candidate.close()
+                    except Exception:
+                        logger.debug("Failed audio stream close after start error", exc_info=True)
                 self.ok = False
                 return False
+
+            # Publish the stream only after start() has succeeded. Close and
+            # note-on are serialized by _lifecycle_lock.
+            self._stream = candidate
+            return True
 
     def set_volume(self, volume: float) -> None:
         self.volume = max(0.0, min(1.0, float(volume)))
 
     def note_on(self, note: int | None, velocity: int = 100) -> bool:
         """Start or reference an audio voice; return False when output is unavailable."""
-        if not self.ok or note is None:
+        if note is None:
             return False
         try:
             note_number = int(note)
-            normalized_velocity = max(0.0, min(127.0, float(velocity))) / 127.0
+            velocity_number = float(velocity)
         except (TypeError, ValueError, OverflowError):
             return False
-        if not self._ensure_stream():
+        if not 0 <= note_number <= 127:
             return False
+        if not (velocity_number > 0.0 and velocity_number < float("inf")):
+            return False
+        normalized_velocity = min(127.0, velocity_number) / 127.0
 
-        frequency = 440.0 * (2.0 ** ((note_number - 69) / 12.0))
-        with self._voices_lock:
-            current_voice = self._voices.get(note_number)
-            if current_voice is not None and current_voice["release_frame"] is None:
-                self._voice_refs[note_number] = (
-                    self._voice_refs.get(note_number, 1) + 1
-                )
-                return True
+        with self._lifecycle_lock:
+            if not self.ok or not self._ensure_stream():
+                return False
 
-            if len(self._voices) >= self.MAX_VOICES and note_number not in self._voices:
-                oldest = min(
-                    self._voices.items(),
-                    key=lambda item: item[1]["start_frame"],
-                )[0]
-                self._voices.pop(oldest, None)
-                self._voice_refs.pop(oldest, None)
-            self._voices[note_number] = {
-                "freq": frequency,
-                "start_frame": self._frame,
-                "release_frame": None,
-                "velocity": normalized_velocity,
-            }
-            self._voice_refs[note_number] = 1
-        return True
+            frequency = 440.0 * (2.0 ** ((note_number - 69) / 12.0))
+            with self._voices_lock:
+                current_voice = self._voices.get(note_number)
+                if current_voice is not None and current_voice["release_frame"] is None:
+                    self._voice_refs[note_number] = (
+                        self._voice_refs.get(note_number, 1) + 1
+                    )
+                    return True
+
+                if len(self._voices) >= self.MAX_VOICES and note_number not in self._voices:
+                    oldest = min(
+                        self._voices.items(),
+                        key=lambda item: item[1]["start_frame"],
+                    )[0]
+                    self._voices.pop(oldest, None)
+                    self._voice_refs.pop(oldest, None)
+                self._voices[note_number] = {
+                    "freq": frequency,
+                    "start_frame": self._frame,
+                    "release_frame": None,
+                    "velocity": normalized_velocity,
+                }
+                self._voice_refs[note_number] = 1
+            return True
 
     def note_off(self, note: int | None) -> None:
         if not self.ok or note is None:
@@ -149,21 +174,24 @@ class AudioNotePlayer:
             self._voice_refs.clear()
 
     def close(self) -> None:
-        with self._stream_lock:
-            stream, self._stream = self._stream, None
-        with self._voices_lock:
-            self._voices.clear()
-            self._voice_refs.clear()
-        if stream is None:
-            return
-        try:
-            stream.stop()
-        except Exception:
-            logger.debug("Audio stream stop failed", exc_info=True)
-        try:
-            stream.close()
-        except Exception:
-            logger.debug("Audio stream close failed", exc_info=True)
+        # Keep note_on outside the close window from stream detachment through
+        # shutdown. A later note_on may reopen a fresh stream normally.
+        with self._lifecycle_lock:
+            with self._stream_lock:
+                stream, self._stream = self._stream, None
+            with self._voices_lock:
+                self._voices.clear()
+                self._voice_refs.clear()
+            if stream is None:
+                return
+            try:
+                stream.stop()
+            except Exception:
+                logger.debug("Audio stream stop failed", exc_info=True)
+            try:
+                stream.close()
+            except Exception:
+                logger.debug("Audio stream close failed", exc_info=True)
 
     @staticmethod
     def _clear_output(outdata) -> None:
