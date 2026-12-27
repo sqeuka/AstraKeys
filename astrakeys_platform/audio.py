@@ -54,6 +54,7 @@ class AudioNotePlayer:
         self.volume = max(0.0, min(1.0, float(volume)))
         self._voices_lock = threading.Lock()
         self._voices: dict[int, dict[str, Any]] = {}
+        self._voice_refs: dict[int, int] = {}
         self._frame = 0
         self._stream = None
         self._stream_lock = threading.Lock()
@@ -97,18 +98,27 @@ class AudioNotePlayer:
         frequency = 440.0 * (2.0 ** ((note_number - 69) / 12.0))
         normalized_velocity = max(0.0, min(127.0, float(velocity))) / 127.0
         with self._voices_lock:
+            current_voice = self._voices.get(note_number)
+            if current_voice is not None and current_voice["release_frame"] is None:
+                self._voice_refs[note_number] = (
+                    self._voice_refs.get(note_number, 1) + 1
+                )
+                return
+
             if len(self._voices) >= self.MAX_VOICES and note_number not in self._voices:
                 oldest = min(
                     self._voices.items(),
                     key=lambda item: item[1]["start_frame"],
                 )[0]
                 self._voices.pop(oldest, None)
+                self._voice_refs.pop(oldest, None)
             self._voices[note_number] = {
                 "freq": frequency,
                 "start_frame": self._frame,
                 "release_frame": None,
                 "velocity": normalized_velocity,
             }
+            self._voice_refs[note_number] = 1
 
     def note_off(self, note: int | None) -> None:
         if not self.ok or note is None:
@@ -118,6 +128,11 @@ class AudioNotePlayer:
         except (TypeError, ValueError, OverflowError):
             return
         with self._voices_lock:
+            references = self._voice_refs.get(note_number, 0)
+            if references > 1:
+                self._voice_refs[note_number] = references - 1
+                return
+            self._voice_refs.pop(note_number, None)
             voice = self._voices.get(note_number)
             if voice and voice["release_frame"] is None:
                 voice["release_frame"] = self._frame
@@ -129,12 +144,16 @@ class AudioNotePlayer:
             for voice in self._voices.values():
                 if voice["release_frame"] is None:
                     voice["release_frame"] = self._frame
+            self._voice_refs.clear()
 
     def close(self) -> None:
         with self._stream_lock:
             stream, self._stream = self._stream, None
         if stream is None:
             return
+        with self._voices_lock:
+            self._voices.clear()
+            self._voice_refs.clear()
         try:
             stream.stop()
         except Exception:
@@ -222,7 +241,11 @@ class AudioNotePlayer:
 
             with self._voices_lock:
                 for note in finished_notes:
-                    self._voices.pop(note, None)
+                    # A new key-down may have replaced this voice while the
+                    # audio callback rendered the previous, released instance.
+                    if self._voices.get(note) is voices_snapshot.get(note):
+                        self._voices.pop(note, None)
+                        self._voice_refs.pop(note, None)
                 self._frame += frames
         except Exception:
             logger.exception("Audio callback failed")
