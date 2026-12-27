@@ -1148,9 +1148,9 @@ class RobloxPianoBot(QtCore.QObject):
             ctrl_phase_end + 0.001 if ctrl_schedule else 0.0
         )
         schedule = [
-            *((note, True, offset) for note, offset in ctrl_schedule),
-            *((note, False, offset + plain_phase_offset)
-              for note, offset in plain_schedule),
+            *((key, True, offset) for (key, _needs_ctrl), offset in ctrl_schedule),
+            *((key, False, offset + plain_phase_offset)
+              for (key, _needs_ctrl), offset in plain_schedule),
         ]
         if not schedule:
             return {}
