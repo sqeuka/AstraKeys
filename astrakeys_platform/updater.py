@@ -260,7 +260,7 @@ cd /d "%APP_DIR%"
 tasklist /FI "PID eq %CURRENT_PID%" /FI "IMAGENAME eq %CURRENT%" 2>nul | findstr /I /C:"%CURRENT%" >nul
 if errorlevel 1 goto prepare_replacement
 set /a WAIT_COUNT+=1
-if %WAIT_COUNT% GEQ 60 goto abort_without_changes
+if %WAIT_COUNT% GEQ 60 goto abort_busy
 timeout /t 1 /nobreak >nul
 goto wait_for_current_exit
 
@@ -309,6 +309,10 @@ goto cleanup
 :abort_without_changes
 if exist "%APP_DIR%\\%TARGET_BACKUP%" move /y "%APP_DIR%\\%TARGET_BACKUP%" "%APP_DIR%\\%TARGET%" >nul
 if exist "%APP_DIR%\\%CURRENT%" start "" "%APP_DIR%\\%CURRENT%"
+goto cleanup
+
+:abort_busy
+rem The original process never exited; leave it running and abandon this update.
 goto cleanup
 
 :cleanup
