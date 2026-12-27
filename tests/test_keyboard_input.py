@@ -151,3 +151,53 @@ def test_keyboard_router_does_not_repeat_f2_hotkey_while_key_is_held():
     router.on_release(f2)
 
     assert hotkeys == ["restart"]
+
+def test_keyboard_router_keeps_modifier_active_until_both_sides_are_released():
+    from types import SimpleNamespace
+
+    from astrakeys_app.keyboard_input import KeyboardInputRouter
+
+    shift_left = SimpleNamespace(name="shift_l")
+    shift_right = SimpleNamespace(name="shift_r")
+    ctrl_left = SimpleNamespace(name="ctrl_l")
+    ctrl_right = SimpleNamespace(name="ctrl_r")
+    keys = SimpleNamespace(
+        shift_l=shift_left,
+        shift_r=shift_right,
+        ctrl_l=ctrl_left,
+        ctrl_r=ctrl_right,
+    )
+    note_events = []
+    router = KeyboardInputRouter(
+        backend=SimpleNamespace(key=keys),
+        get_hotkeys=dict,
+        get_pedal_keys=lambda: (),
+        on_hotkey=lambda _action: None,
+        on_pedal_state=lambda _state: None,
+        on_note_event=lambda key, action, modifiers: note_events.append(
+            (key, action, modifiers)
+        ),
+        platform_name="nt",
+    )
+
+    router.on_press(shift_left)
+    router.on_press(shift_right)
+    router.on_release(shift_left)
+    assert router._active_modifiers() == frozenset({"shift"})
+
+    # The still-held right Shift must be attached to a subsequent piano note.
+    router.on_press(SimpleNamespace(char="J", vk=0x4A))
+    assert note_events == [("J", "press", frozenset({"shift"}))]
+
+    router.on_release(SimpleNamespace(char="J", vk=0x4A))
+    router.on_release(shift_right)
+    assert router._active_modifiers() == frozenset()
+
+    # The same independent-side tracking applies to Ctrl.
+    router.on_press(ctrl_left)
+    router.on_press(ctrl_right)
+    router.on_release(ctrl_left)
+    assert router._active_modifiers() == frozenset({"ctrl"})
+    router.on_release(ctrl_right)
+    assert router._active_modifiers() == frozenset()
+

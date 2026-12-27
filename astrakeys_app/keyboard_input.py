@@ -43,6 +43,9 @@ class KeyboardInputRouter:
         self.on_note_event = on_note_event
         self._windows = (os.name == "nt") if platform_name is None else platform_name == "nt"
         self._pressed: set[str] = set()
+        # Left and right modifier keys are independent physical keys. Keep
+        # both identities so releasing one side does not clear the other.
+        self._held_modifier_keys: dict[str, set[tuple[str, object]]] = {}
         self._held_key_state = KeyboardKeyState()
         self._suppressed_hotkey_releases: set[tuple[str, object]] = set()
         self._held_modifiers: dict[tuple[str, object], frozenset[str]] = {}
@@ -137,6 +140,8 @@ class KeyboardInputRouter:
         try:
             modifier = self._modifier_name(key)
             if modifier:
+                identity = self._key_identity(key)
+                self._held_modifier_keys.setdefault(modifier, set()).add(identity)
                 self._pressed.add(modifier)
                 return
 
@@ -172,7 +177,16 @@ class KeyboardInputRouter:
         try:
             modifier = self._modifier_name(key)
             if modifier:
-                self._pressed.discard(modifier)
+                identity = self._key_identity(key)
+                held_keys = self._held_modifier_keys.get(modifier)
+                if held_keys is not None:
+                    held_keys.discard(identity)
+                    if not held_keys:
+                        self._held_modifier_keys.pop(modifier, None)
+                        self._pressed.discard(modifier)
+                else:
+                    # Recover safely from an unmatched key-up event.
+                    self._pressed.discard(modifier)
                 return
 
             identity = self._key_identity(key)
