@@ -693,3 +693,163 @@ def test_release_all_stops_audio_voices_even_after_audio_setting_was_disabled():
     assert bot._active_audio_notes == set()
     assert bot.active_keys == {}
 
+
+
+
+def _configure_midi_route_cleanup_bot(bot, midi_service, *, key="q"):
+    bot.lock = RLock()
+    bot.midi_service = midi_service
+    bot.midi_out_enabled = False
+    bot.keyboard = None
+    bot.audio_player = None
+    bot.audio_enabled = False
+    bot._active_audio_notes = set()
+    bot._active_keyboard_keys = set()
+    bot._active_midi_output_keys = {key}
+    bot._active_midi_notes = {key: 53}
+    bot.active_keys = {key: True}
+
+
+class _RouteTrackingMidiService:
+    available = True
+
+    def __init__(self):
+        self.port = object()
+        self.note_off_calls = []
+        self.closed_ports = []
+
+    def open_port(self, _port_name):
+        previous = self.port
+        self.port = object()
+        self.closed_ports.append(previous)
+        return True, None
+
+    def close_port(self):
+        if self.port is not None:
+            self.closed_ports.append(self.port)
+        self.port = None
+
+    def note_off(self, note):
+        self.note_off_calls.append((self.port, note))
+
+
+def test_closing_midi_port_clears_routes_before_a_later_key_up():
+    bot = _bare_bot()
+    midi = _RouteTrackingMidiService()
+    _configure_midi_route_cleanup_bot(bot, midi)
+
+    bot.close_midi_port()
+    assert bot._active_midi_output_keys == set()
+    assert bot.active_keys["q"] is False
+    assert bot._active_midi_notes == {}
+
+    assert bot.open_midi_port("Replacement") == (True, None)
+    replacement = midi.port
+    bot._release_key_direct("q")
+
+    # A late physical key-up must not send a note-off to a different device.
+    assert midi.note_off_calls == []
+    assert replacement is midi.port
+    assert bot.active_keys["q"] is False
+
+
+def test_replacing_midi_port_clears_routes_owned_by_the_previous_device():
+    bot = _bare_bot()
+    midi = _RouteTrackingMidiService()
+    _configure_midi_route_cleanup_bot(bot, midi)
+    previous = midi.port
+
+    assert bot.open_midi_port("Replacement") == (True, None)
+    replacement = midi.port
+    assert replacement is not previous
+    assert bot._active_midi_output_keys == set()
+
+    bot._release_key_direct("q")
+
+    assert midi.note_off_calls == []
+    assert bot.active_keys["q"] is False
+
+
+def test_closing_midi_port_preserves_an_active_audio_route_until_key_up():
+    bot = _bare_bot()
+    midi = _RouteTrackingMidiService()
+    _configure_midi_route_cleanup_bot(bot, midi)
+    bot._active_audio_notes = {"q"}
+    audio_releases = []
+
+    class Audio:
+        def note_off(self, note):
+            audio_releases.append(note)
+
+    bot.audio_player = Audio()
+
+    bot.close_midi_port()
+
+    assert bot._active_midi_output_keys == set()
+    assert bot.active_keys["q"] is True
+    assert bot._active_midi_notes == {"q": 53}
+
+    bot._release_key_direct("q")
+
+    assert audio_releases == [53]
+    assert midi.note_off_calls == []
+    assert bot._active_audio_notes == set()
+    assert bot.active_keys["q"] is False
+    assert bot._active_midi_notes == {}
+
+
+def test_failed_audio_key_up_keeps_the_audio_route_active_for_cleanup():
+    bot = _bare_bot()
+    bot.lock = RLock()
+    bot.audio_enabled = False
+    bot.audio_player = SimpleNamespace(
+        note_off=lambda _note: (_ for _ in ()).throw(
+            OSError("simulated audio note-off failure")
+        )
+    )
+    bot._active_audio_notes = {"q"}
+    bot._active_midi_output_keys = set()
+    bot._active_keyboard_keys = set()
+    bot._active_midi_notes = {"q": 53}
+    bot.active_keys = {"q": True}
+
+    bot._release_key_direct("q")
+
+    assert bot._active_audio_notes == {"q"}
+    assert bot.active_keys["q"] is True
+    assert bot._active_midi_notes == {"q": 53}
+
+
+def test_release_all_retains_audio_route_when_emergency_flush_fails():
+    from threading import Lock
+
+    bot = _bare_bot()
+    bot._ctrl_active = False
+    bot._ctrl_pending = False
+    bot._mistake_lock = RLock()
+    bot._mistake_key_map = {}
+    bot._mistake_key_ref_counts = {}
+    bot._mistake_stale_releases = {}
+    bot._timers_lock = Lock()
+    bot.pending_timers = []
+    bot.lock = RLock()
+    bot.keyboard = None
+    bot.midi_out_enabled = False
+    bot.midi_service = SimpleNamespace(available=False, port=None)
+    bot.audio_enabled = False
+    bot.audio_player = SimpleNamespace(
+        all_notes_off=lambda: (_ for _ in ()).throw(
+            OSError("simulated emergency audio flush failure")
+        )
+    )
+    bot._active_audio_notes = {"q"}
+    bot._active_midi_output_keys = set()
+    bot._active_keyboard_keys = set()
+    bot._active_midi_notes = {"q": 53}
+    bot.active_keys = {"q": True}
+
+    bot.release_all()
+
+    assert bot._active_audio_notes == {"q"}
+    assert bot.active_keys == {"q": True}
+    assert bot._active_midi_notes == {"q": 53}

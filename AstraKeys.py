@@ -950,14 +950,46 @@ class RobloxPianoBot(QtCore.QObject):
     def list_midi_ports(self):
         return self.midi_service.list_ports()
 
+    def _clear_closed_midi_routes_locked(self):
+        """Forget held-note routes whose MIDI device has been closed or replaced."""
+        midi_keys = getattr(self, "_active_midi_output_keys", None)
+        if midi_keys is None:
+            return
+
+        keyboard_keys = getattr(self, "_active_keyboard_keys", None)
+        audio_keys = getattr(self, "_active_audio_notes", None)
+        active_keys = getattr(self, "active_keys", None)
+        active_notes = getattr(self, "_active_midi_notes", None)
+
+        for key in tuple(midi_keys):
+            midi_keys.discard(key)
+            has_other_route = (
+                (keyboard_keys is not None and key in keyboard_keys)
+                or (audio_keys is not None and key in audio_keys)
+            )
+            if active_keys is not None:
+                active_keys[key] = has_other_route
+            if not has_other_route and active_notes is not None:
+                active_notes.pop(key, None)
+
     def open_midi_port(self, port_name):
-        return self.midi_service.open_port(port_name)
+        # Serialize port replacement with note-on and note-off handling. The
+        # service closes the old device before opening the replacement.
+        with self.lock:
+            previous_port = self.midi_service.port
+            try:
+                return self.midi_service.open_port(port_name)
+            finally:
+                if self.midi_service.port is not previous_port:
+                    self._clear_closed_midi_routes_locked()
 
     def close_midi_port_locked(self):
         self.midi_service.close_port()
+        self._clear_closed_midi_routes_locked()
 
     def close_midi_port(self):
-        self.midi_service.close_port()
+        with self.lock:
+            self.close_midi_port_locked()
 
     def _midi_note_on(self, note, velocity=100):
         self.midi_service.note_on(note, velocity=velocity)
@@ -1544,7 +1576,10 @@ class RobloxPianoBot(QtCore.QObject):
                     elif base_key is None or self.keyboard is None:
                         keyboard_keys.discard(key)
 
-                still_held = key in midi_keys or key in keyboard_keys
+                audio_still_held = audio_keys is not None and key in audio_keys
+                still_held = (
+                    key in midi_keys or key in keyboard_keys or audio_still_held
+                )
                 self.active_keys[key] = still_held
                 if not still_held:
                     self._active_midi_notes.pop(key, None)
@@ -1645,12 +1680,13 @@ class RobloxPianoBot(QtCore.QObject):
             remaining_keyboard = set(
                 getattr(self, "_active_keyboard_keys", set())
             )
-            remaining = remaining_midi | remaining_keyboard
+            remaining_audio = set(audio_keys or ())
+            remaining = remaining_midi | remaining_keyboard | remaining_audio
             self.active_keys.clear()
             for key in remaining:
                 self.active_keys[key] = True
             for key in tuple(self._active_midi_notes):
-                if key not in remaining_midi:
+                if key not in remaining_midi and key not in remaining_audio:
                     self._active_midi_notes.pop(key, None)
 
     def play_chord(self, chord):
