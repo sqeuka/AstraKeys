@@ -6,12 +6,7 @@ import math
 from collections.abc import Iterable, Mapping
 from typing import Any
 
-from .notes import (
-    SHIFT_SYMBOL_MAP,
-    TIMED_MARKER,
-    is_valid_key,
-    key_to_midi,
-)
+from .notes import SHIFT_SYMBOL_MAP, TIMED_MARKER, is_valid_key, key_to_midi
 
 
 MAX_COMPOSITION_BEATS = 100_000.0
