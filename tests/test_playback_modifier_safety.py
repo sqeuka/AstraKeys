@@ -1103,3 +1103,37 @@ def test_close_midi_port_clears_only_routes_after_device_closed():
     assert bot._active_midi_notes == {}
     assert bot.active_keys == {"q": False}
 
+
+def test_emergency_release_retries_backend_owned_modifier_keys():
+    from threading import Lock
+
+    bot = _bare_bot()
+    bot._ctrl_active = False
+    bot._ctrl_pending = False
+    bot._mistake_lock = RLock()
+    bot._mistake_key_map = {}
+    bot._mistake_key_ref_counts = {}
+    bot._mistake_stale_releases = {}
+    bot._timers_lock = Lock()
+    bot.pending_timers = []
+    bot.lock = RLock()
+    bot.keyboard_backend = SimpleNamespace()
+    bot.keyboard = SimpleNamespace(release_all=lambda: False)
+    bot.active_keys = {}
+    bot._active_keyboard_keys = set()
+    bot._active_midi_output_keys = set()
+    bot._active_audio_notes = set()
+    bot._active_midi_notes = {}
+    bot.audio_player = None
+    bot.audio_enabled = False
+    bot.midi_out_enabled = False
+    bot.midi_port = None
+    bot.midi_service = SimpleNamespace(available=False, port=None)
+
+    bot.release_all()
+
+    # A modifier key-up failure remains owned by the platform backend and is
+    # not falsely represented as a piano note or dropped from backend state.
+    assert bot._active_keyboard_keys == set()
+    assert bot.active_keys == {}
+
