@@ -299,25 +299,3 @@ class WindowsKeyStateBackend:
                 logger.debug("Could not poll virtual key %s: %s", virtual_key, exc)
                 continue
         return False
-
-    def any_pressed(self, keys: Iterable[str]) -> bool:
-        if not self.available:
-            return False
-
-        current_keys = frozenset(str(key) for key in keys if isinstance(key, str))
-        if current_keys != self._cached_keys:
-            self._cached_vk = {}
-            for key in current_keys:
-                virtual_key = self._virtual_key(key)
-                if virtual_key is not None:
-                    self._cached_vk[key] = virtual_key
-            self._cached_keys = current_keys
-
-        for virtual_key in self._cached_vk.values():
-            try:
-                if int(self._user32.GetAsyncKeyState(virtual_key)) & 0x8000:
-                    return True
-            except Exception as exc:  # noqa: BLE001 - polling can fail for a single key
-                logger.debug("Could not poll virtual key %s: %s", virtual_key, exc)
-                continue
-        return False
