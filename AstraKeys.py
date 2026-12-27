@@ -1082,7 +1082,9 @@ class RobloxPianoBot(QtCore.QObject):
         """
         succeeded = True
         try:
-            self._precision_waiter.close()
+            if self._precision_waiter.close() is False:
+                succeeded = False
+                logger.warning("Precision waitable timer remains open after runtime cleanup")
         except Exception:
             succeeded = False
             logger.exception("Could not close the precision timer during runtime cleanup")
