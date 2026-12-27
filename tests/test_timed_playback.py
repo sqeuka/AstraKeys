@@ -27,7 +27,6 @@ def test_roblox_activation_requires_a_found_and_focused_player_window(monkeypatc
 
 
 def test_preview_recording_returns_false_if_worker_cannot_start():
-    from types import SimpleNamespace
     import AstraKeys
 
     bot = AstraKeys.RobloxPianoBot.__new__(AstraKeys.RobloxPianoBot)
