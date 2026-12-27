@@ -190,12 +190,18 @@ class PrecisionWaiter:
                 if cancel_fn is not None and cancel_fn():
                     return False
 
-    def close(self) -> None:
-        """Release the native timer handle, if one was created."""
-        handle, self._handle = self._handle, None
+    def close(self) -> bool:
+        """Release the native timer handle, retaining ownership on failure."""
+        handle = self._handle
         if handle is None:
-            return
+            return True
         try:
-            self._kernel32.CloseHandle(handle)
+            closed = self._kernel32.CloseHandle(handle)
         except (OSError, AttributeError, TypeError):
-            pass
+            return False
+        if closed is False or closed == 0:
+            return False
+        if self._handle == handle:
+            self._handle = None
+        self._high_resolution_handle = False
+        return True
