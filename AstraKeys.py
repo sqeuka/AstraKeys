@@ -1774,8 +1774,10 @@ class RobloxPianoBot(QtCore.QObject):
         if not self.load_recording(filepath):
             return False
         self._preview_active = True
-        self.start_playback(limit_seconds=seconds)
-        return True
+        started = bool(self.start_playback(limit_seconds=seconds))
+        if not started:
+            self._preview_active = False
+        return started
 
     def start_playback(self, limit_seconds=0, start_index=0):
         if self.is_playback or not self.playback_events:
@@ -1805,7 +1807,8 @@ class RobloxPianoBot(QtCore.QObject):
             self.playback_stop = True
             self.is_playback = False
             self._preview_active = False
-            return
+            self._gui_update()
+            return False
         self._gui_update()
         return True
 
