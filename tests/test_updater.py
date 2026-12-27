@@ -256,3 +256,28 @@ def test_perform_replacement_creates_helper_in_temp_and_exits_after_launch(
     assert "--update-ready-file" in script
     assert "PID eq %CURRENT_PID%" in script
     assert exited == [0]
+
+
+def test_self_update_rejects_switching_between_full_and_lite(tmp_path, monkeypatch):
+    executable = tmp_path / "AstraKeys-full.exe"
+    executable.write_bytes(b"old executable")
+    temporary_dir = tmp_path / "temp"
+    temporary_dir.mkdir()
+    update_file = temporary_dir / ".AstraKeys-lite-123-update.exe"
+    update_file.write_bytes(b"new lite executable")
+
+    monkeypatch.setattr(updater.sys, "argv", [str(executable)])
+    monkeypatch.setattr(updater.tempfile, "gettempdir", lambda: str(temporary_dir))
+
+    with pytest.raises(RuntimeError, match="keep the currently installed Full/Lite edition"):
+        updater.perform_replacement_and_restart(
+            str(update_file),
+            "AstraKeys-lite.exe",
+            True,
+            platform_name="nt",
+        )
+
+    assert executable.read_bytes() == b"old executable"
+    assert update_file.read_bytes() == b"new lite executable"
+    assert not list(temporary_dir.glob("AstraKeys-update-*.bat"))
+
