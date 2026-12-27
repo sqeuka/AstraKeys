@@ -1614,7 +1614,7 @@ class RobloxPianoBot(QtCore.QObject):
             )
             if audio_active and self.audio_player and midi_note is not None:
                 try:
-                    self.audio_player.note_off(midi_note)
+                    audio_result = self.audio_player.note_off(midi_note)
                 except Exception as exc:
                     # An audio-device failure must not block key-up on the
                     # keyboard or MIDI backend; stuck notes are worse than
