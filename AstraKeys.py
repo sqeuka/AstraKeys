@@ -2128,6 +2128,22 @@ class RobloxPianoBot(QtCore.QObject):
     def start_playback(self, limit_seconds=0, start_index=0):
         if self.is_playback or not self.playback_events:
             return False
+
+        previous_worker = getattr(self, "playback_thread", None)
+        worker_is_alive = getattr(previous_worker, "is_alive", None)
+        if callable(worker_is_alive):
+            try:
+                previous_worker_running = bool(worker_is_alive())
+            except Exception:
+                # A worker whose liveness cannot be checked is unsafe to reuse.
+                previous_worker_running = True
+            if previous_worker_running:
+                callback = getattr(self, "playback_status_callback", None)
+                if callable(callback):
+                    callback(tr("player.previous_playback_stopping"))
+                self._gui_update()
+                return False
+
         preview_active = bool(getattr(self, "_preview_active", False))
         if not self._has_playback_output(allow_audio_preview=preview_active):
             self._report_playback_output_unavailable()
