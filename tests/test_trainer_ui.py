@@ -217,6 +217,45 @@ def test_trainer_selection_change_clears_previous_session_results():
 
 
 
+def test_trainer_waits_for_timed_key_release_and_reports_hold_accuracy():
+    panel = _panel(FakeBot(playlist=[
+        (
+            "Timed phrase",
+            "\\x03TIMED\\x03q {0ms press} q {200ms release}",
+        ),
+    ]))
+
+    panel.toggle_training()
+    panel.handle_keyboard_event("q", "press", 10.0)
+    assert panel._session.correct == 0
+    assert panel.partial_label.text() == "trainer.await_release"
+
+    panel.handle_keyboard_event("q", "release", 10.18)
+    assert panel._session.correct == 1
+    assert panel._session.completed
+    assert panel.duration_label.text() == "trainer.duration_score"
+    _dispose(panel)
+
+
+def test_trainer_does_not_grade_a_timed_note_when_released_after_stop():
+    panel = _panel(FakeBot(playlist=[
+        (
+            "Timed phrase",
+            "\\x03TIMED\\x03q {0ms press} q {200ms release}",
+        ),
+    ]))
+    panel.toggle_training()
+    panel.handle_keyboard_event("q", "press", 10.0)
+    panel.stop_training()
+    panel.handle_keyboard_event("q", "release", 10.2)
+
+    assert panel._session.correct == 0
+    assert panel._session.duration_scored == 0
+    _dispose(panel)
+
+
+
+
 def test_trainer_floating_overlay_tracks_modifier_groups_and_hides_on_finish():
     panel = _panel(FakeBot(playlist=[
         ("Modifier chord", "[d~sJG]"),
