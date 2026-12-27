@@ -509,3 +509,35 @@ def test_trainer_state_transition_occurs_inside_shared_transport_lock():
 
     _dispose(panel)
 
+
+def test_trainer_does_not_start_when_old_output_routes_cannot_be_released():
+    panel = _panel()
+    panel.bot.release_all = lambda: False
+
+    panel.toggle_training()
+
+    assert panel._session is None
+    assert panel._active is False
+    assert panel.bot._trainer_active is False
+    assert panel.feedback_label.text() == "shutdown.release_failed"
+
+    _dispose(panel)
+
+
+def test_trainer_restart_does_not_resume_when_old_output_routes_remain_held():
+    panel = _panel()
+    panel.toggle_training()
+    panel.handle_keyboard_event("q", "press", 1.0)
+    panel.stop_training()
+    panel.bot.release_all = lambda: False
+
+    previous_index = panel._session.index
+    panel.restart_training()
+
+    assert panel._session.index == previous_index
+    assert panel._active is False
+    assert panel.bot._trainer_active is False
+    assert panel.feedback_label.text() == "shutdown.release_failed"
+
+    _dispose(panel)
+
