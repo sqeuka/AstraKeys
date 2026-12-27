@@ -381,7 +381,7 @@ jobs:
         run: pytest -q
         shell: cmd
 
-      - name: Build, optionally sign, and run the quick package self-test
+      - name: Build, optionally sign, and verify the packaged GUI
         run: python scripts/build_windows.py
         shell: cmd
         env:
