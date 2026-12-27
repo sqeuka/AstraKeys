@@ -69,12 +69,12 @@
 - [ ] Проверить GUI состояние при недоступном backend/порте.
 
 ### 7. Audio output
-- [ ] Сериализовать start/close lifecycle stream и создание голосов.
+- [x] Сериализовать start/close lifecycle stream и создание голосов.
 - [ ] Проверить ref-count одинаковых pitch от нескольких источников.
 - [ ] Проверить voice cap, stealing policy и освобождение старого голоса.
 - [ ] Проверить callback errors, stream start failure и fallback renderer.
 - [ ] Проверить all-notes-off/close в гонке с note-on и callback.
-- [ ] Ограничить и валидировать note/velocity/volume values.
+- [x] Ограничить и валидировать note/velocity values; volume остаётся отдельной проверкой.
 
 ### 8. Тренажёр
 - [x] Проверять duration по физическим key-up событиям с порогом 85%.
@@ -102,7 +102,7 @@
 - [ ] Проверить редактор записей, undo/redo, длительности и экспорт/импорт ZIP.
 
 ### 11. Overlay
-- [ ] Проверить выбор только настоящего Roblox Player, а не вкладки браузера/Studio.
+- [x] Выбирать только настоящий Roblox Player по точному имени процесса; не доверять одному заголовку окна.
 - [ ] Проверить подтверждение foreground focus перед отправкой ввода.
 - [ ] Проверить координаты, размеры, DPI scaling, docking и исчезновение окна.
 - [ ] Проверить прозрачность, click-through, topmost и сохранение настроек.
@@ -185,11 +185,24 @@
 
 ## Текущая очередь
 
-1. Проверить завершение CI для HEAD PR #59.
-2. Защитить AudioNotePlayer от гонки между `note_on()` и `close()`.
-3. Добавить тесты на повторные голоса, voice cap и stream lifecycle.
-4. Проверить runtime shutdown и MIDI close/retry на конкурентных сценариях.
-5. Продолжить по разделам плана, каждый раз обновляя этот документ и CI.
+1. Проверить завершение CI для последнего HEAD PR #59, включая Windows Full/Lite package job.
+2. Довести тесты MIDI close/retry и audio stream lifecycle до зелёного CI.
+3. Добавить race/stress tests для runtime shutdown и MIDI/audio close.
+4. Проверить полный press/release lifecycle с временными модификаторами и отменой в середине chord.
+5. Проверить transport state machine и педальные edge cases.
+6. Продолжить по остальным разделам плана, каждый раз обновляя этот документ и CI.
+
+## Выполнено в текущей итерации
+
+- MIDI output switching теперь транзакционный: не закрывает старый порт, если новый недоступен или старые ноты не удалось освободить.
+- MIDI close/retry возвращает результат закрытия; фасад бота не очищает note routes при неудаче.
+- AudioNotePlayer сериализует `note_on()` с `close()`, закрывает неудачно запустившийся stream candidate и валидирует note/velocity.
+- Windows window discovery требует точный процесс `RobloxPlayerBeta.exe`; title-only fallback удалён.
+- Windows scan-code output ведёт учёт синтетически нажатых клавиш и повторяет неудачные key-up при emergency release.
+- Self-updater запрещает замену Full на Lite и Lite на Full.
+- Windows Full/Lite package job запускается не только в pull_request, но и при push в рабочую ветку.
+
+Точный статус доказательств: тесты внесены в ветку; CI считается завершённым только для SHA, который совпадает с текущим PR HEAD.
 
 ## Definition of Done
 
