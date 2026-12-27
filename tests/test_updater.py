@@ -247,7 +247,8 @@ def test_perform_replacement_creates_helper_in_temp_and_exits_after_launch(
     assert len(launched) == 1
     script_path = launched[0]
     assert script_path.startswith(str(temporary_dir))
-    script = open(script_path, encoding="utf-8").read()
+    with open(script_path, encoding="utf-8") as script_file:
+        script = script_file.read()
     assert "AstraKeys-full.exe.update-backup-" in script
     assert "--update-ready-file" in script
     assert "PID eq %CURRENT_PID%" in script
