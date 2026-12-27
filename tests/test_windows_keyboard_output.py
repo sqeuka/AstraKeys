@@ -166,3 +166,33 @@ def test_windows_scan_code_controller_releases_only_keys_still_owned():
         (0x11, KEYEVENTF_SCANCODE | KEYEVENTF_KEYUP),
     ]
 
+
+def test_windows_scan_code_controller_ignores_unowned_or_duplicate_key_up():
+    controller, user32 = _controller()
+
+    controller.release("q")
+    assert user32.events == []
+
+    controller.press("q")
+    controller.release("q")
+    controller.release("q")
+
+    assert [(event["scan"], event["flags"]) for event in user32.events] == [
+        (0x10, KEYEVENTF_SCANCODE),
+        (0x10, KEYEVENTF_SCANCODE | KEYEVENTF_KEYUP),
+    ]
+    assert controller._held_scan_codes == set()
+
+
+def test_windows_scan_code_controller_alias_release_does_not_send_duplicate_key_up():
+    controller, user32 = _controller()
+
+    controller.press(SimpleNamespace(name="ctrl_l"))
+    controller.release(SimpleNamespace(name="ctrl_l"))
+    controller.release(SimpleNamespace(name="ctrl"))
+
+    assert [(event["scan"], event["flags"]) for event in user32.events] == [
+        (0x1D, KEYEVENTF_SCANCODE),
+        (0x1D, KEYEVENTF_SCANCODE | KEYEVENTF_KEYUP),
+    ]
+
