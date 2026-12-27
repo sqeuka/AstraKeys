@@ -647,6 +647,7 @@ class RobloxPianoBot(QtCore.QObject):
         self.pending_timers = []
         self._timers_lock = threading.Lock()
         self.recording_session = RecordingSession()
+        self._pending_recording_save = None
         self.is_playback = False
         self.playback_events = []
         self.playback_start_index = 0
@@ -865,8 +866,10 @@ class RobloxPianoBot(QtCore.QObject):
                 },
                 remove=("initial_transpose", "auto_hold_ms"),
             )
+            return True
         except Exception as e:
             logger.error(f"Save app settings error: {e}")
+            return False
 
     def load_pedal_settings(self):
         self.pedal_keys = self.pedal_store.load()
@@ -1671,18 +1674,28 @@ class RobloxPianoBot(QtCore.QObject):
         return self.recording_session.append(key, action, ctrl=ctrl)
 
     def stop_recording(self, custom_name=None):
-        capture = self.recording_session.stop()
-        if capture is None:
-            return
+        pending = self._pending_recording_save
+        if pending is None:
+            capture = self.recording_session.stop()
+            if capture is None:
+                return True
+            events = finalize_recording_events(capture.events, capture.end_time)
+            if not events:
+                self._gui_update()
+                return True
+            pending = (custom_name or capture.song_name, events)
+            self._pending_recording_save = pending
 
-        events = finalize_recording_events(capture.events, capture.end_time)
-        if events:
-            saved_name = self._save_recording(
-                custom_name or capture.song_name, events
-            )
-            if saved_name is None:
-                logger.error("Recording was captured but could not be saved.")
+        name, events = pending
+        saved_name = self._save_recording(name, events)
+        if saved_name is None:
+            logger.error("Recording was captured but could not be saved; retained for retry.")
+            self._gui_update()
+            return False
+
+        self._pending_recording_save = None
         self._gui_update()
+        return True
 
     def _save_recording(self, name, events):
         metadata = {
@@ -2464,8 +2477,11 @@ class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
         self.refresh()
 
     def _autosave_draft(self):
-        try: save_draft(self.song_input.toPlainText())
-        except Exception: pass
+        try:
+            return bool(save_draft(self.song_input.toPlainText()))
+        except Exception:
+            logger.exception("Could not autosave the current editor draft")
+            return False
 
     def _restore_draft_if_any(self):
         draft = load_draft()
@@ -3204,8 +3220,10 @@ class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
                 "maximized": self.isMaximized(),
             }
             atomic_write_json(WINDOW_FILE, state)
+            return True
         except Exception:
             logger.exception("Could not save main-window geometry")
+            return False
 
     def load_window_state(self):
         self._restore_maximized = False
@@ -3275,17 +3293,41 @@ class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
                 return
 
             self.bot._log_play_end()
-            if self.bot.is_recording:
-                try:
-                    self.bot.stop_recording()
-                except Exception:
-                    logger.exception("Could not finalize the active recording")
+            save_failures = []
+            if not self.bot.stop_recording():
+                save_failures.append(tr("shutdown.recording"))
+            if not self.bot.save_app_settings():
+                save_failures.append(tr("shutdown.settings"))
+            if not self.bot.save_recordings_index():
+                save_failures.append(tr("shutdown.recordings_index"))
+            if not self._save_playlist_silent():
+                save_failures.append(tr("shutdown.playlist"))
+            if not self.save_window_state():
+                save_failures.append(tr("shutdown.window_state"))
+            if not self._autosave_draft():
+                save_failures.append(tr("shutdown.draft"))
 
-            self.bot.save_app_settings()
-            self.bot.save_recordings_index()
-            self._save_playlist_silent()
-            self.save_window_state()
-            self._autosave_draft()
+            if save_failures:
+                message = QtWidgets.QMessageBox(self)
+                message.setIcon(QtWidgets.QMessageBox.Icon.Warning)
+                message.setWindowTitle(tr("shutdown.save_failed_title"))
+                message.setText(tr("shutdown.save_failed"))
+                message.setInformativeText("\\n".join(save_failures))
+                message.setStandardButtons(
+                    QtWidgets.QMessageBox.StandardButton.Yes
+                    | QtWidgets.QMessageBox.StandardButton.Cancel
+                )
+                message.setDefaultButton(QtWidgets.QMessageBox.StandardButton.Cancel)
+                message.button(QtWidgets.QMessageBox.StandardButton.Yes).setText(
+                    tr("shutdown.close_anyway")
+                )
+                message.button(QtWidgets.QMessageBox.StandardButton.Cancel).setText(
+                    tr("shutdown.keep_open")
+                )
+                if message.exec() != QtWidgets.QMessageBox.StandardButton.Yes:
+                    event.ignore()
+                    return
+
             if runtime is None:
                 # Compatibility fallback for test/legacy hosts without a runtime.
                 try:
@@ -3301,8 +3343,10 @@ class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
                 self.overlay_window.save_settings()
                 self.overlay_window.close()
             except Exception: pass
-        except Exception as e:
-            logger.error(f"closeEvent: {e}")
+        except Exception:
+            logger.exception("Could not complete the application shutdown sequence")
+            event.ignore()
+            return
         event.accept()
 
 
