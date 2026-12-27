@@ -38,8 +38,12 @@ def test_delayed_chord_schedules_ctrl_group_before_plain_group(monkeypatch):
     bot.hold_star = False
     bot._pedal_generation = 0
     bot._pedal_pressed_at = None
-    bot.playing = True
-    bot.restart = False
+    bot._transport_state = SimpleNamespace(
+        playing=True,
+        restart=False,
+        note_index=0,
+        skip_notes=0,
+    )
     bot.freeze_note = False
     bot._force_release_all = False
     bot._ctrl_active = False
