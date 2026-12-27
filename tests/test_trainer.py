@@ -221,7 +221,7 @@ def test_plain_uppercase_note_requires_shift_modifier():
 
 
 
-def test_timed_practice_rejects_a_note_held_shorter_than_85_percent():
+def test_timed_practice_scores_a_note_held_within_duration_tolerance():
     session = TrainerSession(
         extract_practice_notes(
             TIMED_MARKER
