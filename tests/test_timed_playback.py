@@ -434,3 +434,54 @@ def test_timed_playback_resets_ui_state_even_if_release_all_raises():
     assert player.playback_start_index == 0
     assert player._preview_active is False
 
+
+def test_timed_playback_skips_ctrl_chord_when_modifier_injection_fails():
+    from astrakeys_app.playback_service import TimedPlaybackService
+
+    class FailingKeyboard:
+        def press(self, _key):
+            raise OSError("simulated Ctrl scan-code failure")
+
+        def release(self, _key):
+            raise AssertionError("failed Ctrl press must not emit a key-up")
+
+    pressed = []
+    released = []
+    flushes = []
+    host = SimpleNamespace(
+        playback_events=[
+            {"time": 0.0, "key": "s", "action": "press", "ctrl": True},
+        ],
+        auto_play_no_pedal=True,
+        playback_stop=False,
+        playback_paused=False,
+        playback_pause_time=0.0,
+        playback_start_index=0,
+        playback_elapsed=0.0,
+        playback_limit=0.0,
+        speed=1.0,
+        keyboard=FailingKeyboard(),
+        keyboard_backend=SimpleNamespace(
+            key=SimpleNamespace(ctrl_l="CTRL")
+        ),
+        is_playback=True,
+        _preview_active=True,
+        hold_star=False,
+        freeze_note=False,
+        restart=False,
+        _ctrl_active=False,
+        press_key=pressed.append,
+        release_key=released.append,
+        release_all=lambda: flushes.append("release_all"),
+        _release_ctrl=lambda: None,
+        _gui_update=lambda: None,
+    )
+
+    TimedPlaybackService.run(host)
+
+    assert pressed == []
+    assert released == []
+    assert flushes == ["release_all"]
+    assert host._ctrl_active is False
+    assert host.is_playback is False
+
