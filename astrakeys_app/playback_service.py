@@ -58,24 +58,28 @@ class TimedPlaybackService:
         # This prevents orphan releases and keeps overlapping same-key events
         # held until their final matching note-off.
         active_note_refs: dict[str, int] = {}
+        release_failure_reported = False
 
         def flush_active_notes() -> bool:
+            nonlocal release_failure_reported
             try:
                 result = host.release_all()
             except Exception:
                 logger.exception("Could not release all keys after timed playback")
                 result = False
             if result is False:
-                report_failure = getattr(
-                    host, "_report_output_release_failure", None
-                )
-                if callable(report_failure):
-                    try:
-                        report_failure()
-                    except Exception:
-                        logger.exception(
-                            "Could not report an output release failure"
-                        )
+                if not release_failure_reported:
+                    report_failure = getattr(
+                        host, "_report_output_release_failure", None
+                    )
+                    if callable(report_failure):
+                        try:
+                            report_failure()
+                        except Exception:
+                            logger.exception(
+                                "Could not report an output release failure"
+                            )
+                    release_failure_reported = True
                 return False
             active_note_refs.clear()
             return True
