@@ -43,6 +43,7 @@ class ApplicationRuntime:
         self._stop_event = Event()
         self._lock = Lock()
         self._workers: dict[str, Thread] = {}
+        self._active_workers: set[Thread] = set()
         self._started = False
         self._stopped = False
         self._resources_closed = False
@@ -74,9 +75,9 @@ class ApplicationRuntime:
             except Exception:
                 logger.exception("Background worker %s failed", task_name)
             finally:
-                # A worker may outlive stop()'s bounded join timeout. Let its
-                # exit path finish deferred device/resource cleanup automatically.
-                self._close_resources_if_stopped(finishing_worker=True)
+                # Track completion under the runtime lock so simultaneous worker
+                # exits cannot miss the one final resource-cleanup transition.
+                self._worker_completed(current_thread())
 
         with self._lock:
             if self._stopped or self._stop_event.is_set():
@@ -92,9 +93,11 @@ class ApplicationRuntime:
                 daemon=True,
             )
             self._workers[task_name] = worker
+            self._active_workers.add(worker)
             try:
                 worker.start()
             except Exception:
+                self._active_workers.discard(worker)
                 if self._workers.get(task_name) is worker:
                     self._workers.pop(task_name, None)
                 raise
@@ -119,19 +122,14 @@ class ApplicationRuntime:
             return True
         return not worker.is_alive()
 
-    def _close_resources_if_stopped(self, *, finishing_worker: bool = False) -> bool:
-        """Close shared resources once shutdown is complete and no worker uses them."""
-        current = current_thread()
+    def _close_resources_if_stopped(self) -> bool:
+        """Close shared resources once shutdown is complete and no worker is active."""
         with self._lock:
-            if not self._stopped or self._resources_closed:
-                return False
-            workers = list(self._workers.values())
-            workers_still_running = any(
-                worker.is_alive()
-                and not (finishing_worker and worker is current)
-                for worker in workers
-            )
-            if workers_still_running:
+            if (
+                not self._stopped
+                or self._resources_closed
+                or self._active_workers
+            ):
                 return False
             self._resources_closed = True
 
@@ -146,6 +144,12 @@ class ApplicationRuntime:
                     "Could not close platform resources during application shutdown"
                 )
         return True
+
+    def _worker_completed(self, worker: Thread) -> None:
+        """Remove one completed worker and finish deferred cleanup if it was last."""
+        with self._lock:
+            self._active_workers.discard(worker)
+        self._close_resources_if_stopped()
 
     def _start_worker(self, name: str, target) -> None:
         worker = self.start_task(name, target)
@@ -244,6 +248,6 @@ class ApplicationRuntime:
                     "Could not release all keys during application shutdown"
                 )
 
-        # If all workers exited within the join timeout, close now. Otherwise
-        # their wrapper calls this same helper when the last one eventually exits.
+        # If workers outlive the join timeout, their completion handlers perform
+        # this cleanup once the active-worker set becomes empty.
         self._close_resources_if_stopped()
