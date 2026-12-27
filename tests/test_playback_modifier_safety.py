@@ -1137,3 +1137,58 @@ def test_emergency_release_retries_backend_owned_modifier_keys():
     assert bot._active_keyboard_keys == set()
     assert bot.active_keys == {}
 
+
+def test_windows_recording_preview_still_requires_roblox_focus_when_keyboard_exists(
+    monkeypatch,
+):
+    bot = _bare_bot()
+    bot.keyboard = object()
+    bot.is_playback = False
+    bot.playback_events = [{"time": 0.0, "key": "q", "action": "press"}]
+    bot._preview_active = True
+    bot.midi_out_enabled = False
+    bot.midi_service = SimpleNamespace(available=False, port=None)
+    bot.audio_enabled = True
+    bot.audio_player = SimpleNamespace(ok=True)
+    status = []
+    bot.playback_status_callback = status.append
+    bot._gui_update = lambda: None
+
+    monkeypatch.setattr(AstraKeys, "os", SimpleNamespace(name="nt"))
+    monkeypatch.setattr(AstraKeys, "activate_roblox_window", lambda: False)
+
+    assert bot.start_playback() is False
+    assert bot.is_playback is False
+    assert status == [AstraKeys.tr("player.roblox_focus_required")]
+
+
+def test_windows_audio_only_recording_preview_does_not_require_roblox_focus(
+    monkeypatch,
+):
+    bot = _bare_bot()
+    bot.keyboard = None
+    bot.is_playback = False
+    bot.playback_events = [{"time": 0.0, "key": "q", "action": "press"}]
+    bot._preview_active = True
+    bot.midi_out_enabled = False
+    bot.midi_service = SimpleNamespace(available=False, port=None)
+    bot.audio_enabled = True
+    bot.audio_player = SimpleNamespace(ok=True)
+    bot.application_runtime = SimpleNamespace(
+        start_task=lambda _name, _target: object()
+    )
+    bot.release_all = lambda: None
+    bot._gui_update = lambda: None
+    bot.playback_status_callback = lambda _message: None
+
+    def unexpected_focus_attempt():
+        raise AssertionError("audio-only preview must not activate Roblox")
+
+    monkeypatch.setattr(AstraKeys, "os", SimpleNamespace(name="nt"))
+    monkeypatch.setattr(
+        AstraKeys, "activate_roblox_window", unexpected_focus_attempt
+    )
+
+    assert bot.start_playback() is True
+    assert bot.is_playback is True
+
