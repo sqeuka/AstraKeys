@@ -116,7 +116,7 @@
 
 ### 11. Overlay
 - [x] Выбирать только настоящий Roblox Player по точному имени процесса; не доверять одному заголовку окна.
-- [ ] Проверить подтверждение foreground focus перед отправкой ввода.
+- [x] Повторно проверять foreground process `RobloxPlayerBeta.exe` непосредственно перед каждым Windows synthetic key-down; block SendInput после Alt+Tab и fail closed при недоступном verifier.
 - [ ] Проверить координаты, размеры, DPI scaling, docking и исчезновение окна.
 - [ ] Проверить прозрачность, click-through, topmost и сохранение настроек.
 - [ ] Проверить корректное закрытие и отсутствие orphan window.
