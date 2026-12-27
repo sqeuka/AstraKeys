@@ -647,3 +647,108 @@ def test_stop_playback_waits_for_an_in_progress_start_transaction():
     assert start_results == [True]
     assert stop_results == ["stopped"]
 
+
+def test_timed_pedal_delayed_press_is_paired_with_its_recorded_release(monkeypatch):
+    from astrakeys_app import playback_service
+    from astrakeys_app.playback_service import TimedPlaybackService
+
+    monkeypatch.setattr(
+        playback_service,
+        "should_wait_for_timed_event",
+        lambda *_args, **_kwargs: False,
+    )
+    delayed_calls = []
+    released = []
+    host = SimpleNamespace(
+        playback_events=[
+            {"time": 0.0, "key": "q", "action": "press"},
+            {"time": 0.1, "key": "q", "action": "release"},
+        ],
+        auto_play_no_pedal=False,
+        playback_stop=False,
+        playback_paused=False,
+        playback_pause_time=0.0,
+        playback_start_index=0,
+        playback_elapsed=0.0,
+        playback_limit=0.0,
+        speed=1.0,
+        keyboard=None,
+        keyboard_backend=SimpleNamespace(),
+        is_playback=True,
+        _preview_active=True,
+        hold_star=True,
+        mode=2,
+        freeze_note=False,
+        restart=False,
+        _press_chord_with_delays=lambda *_args, **_kwargs: (
+            delayed_calls.append("press") or {"q": 0.0}
+        ),
+        release_key=released.append,
+        release_all=lambda: None,
+        _release_ctrl=lambda: None,
+        _gui_update=lambda: None,
+    )
+
+    TimedPlaybackService.run(host)
+
+    assert delayed_calls == ["press"]
+    assert released == ["q"]
+    assert host.is_playback is False
+
+
+def test_timed_pedal_restart_clears_delayed_press_refs_before_replay(monkeypatch):
+    from astrakeys_app import playback_service
+    from astrakeys_app.playback_service import TimedPlaybackService
+
+    monkeypatch.setattr(
+        playback_service,
+        "should_wait_for_timed_event",
+        lambda *_args, **_kwargs: False,
+    )
+    restart_checks = [0]
+    delayed_calls = []
+    released = []
+    flushes = []
+
+    def consume_restart():
+        restart_checks[0] += 1
+        return restart_checks[0] == 3
+
+    host = SimpleNamespace(
+        playback_events=[
+            {"time": 0.0, "key": "q", "action": "press"},
+            {"time": 0.1, "key": "q", "action": "release"},
+        ],
+        auto_play_no_pedal=False,
+        playback_stop=False,
+        playback_paused=False,
+        playback_pause_time=0.0,
+        playback_start_index=0,
+        playback_elapsed=0.0,
+        playback_limit=0.0,
+        speed=1.0,
+        keyboard=None,
+        keyboard_backend=SimpleNamespace(),
+        is_playback=True,
+        _preview_active=True,
+        hold_star=True,
+        mode=2,
+        freeze_note=False,
+        restart=False,
+        _consume_restart_request=consume_restart,
+        _press_chord_with_delays=lambda *_args, **_kwargs: (
+            delayed_calls.append("press") or {"q": 0.0}
+        ),
+        release_key=released.append,
+        release_all=lambda: flushes.append("release_all"),
+        _release_ctrl=lambda: None,
+        _gui_update=lambda: None,
+    )
+
+    TimedPlaybackService.run(host)
+
+    assert delayed_calls == ["press", "press"]
+    assert flushes.count("release_all") == 2  # restart + final cleanup
+    assert released == ["q"]
+    assert host.is_playback is False
+
