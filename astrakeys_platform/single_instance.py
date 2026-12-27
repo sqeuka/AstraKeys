@@ -49,7 +49,10 @@ class WindowsSingleInstanceGuard:
             else:
                 last_error = ctypes.get_last_error
 
-        ctypes.set_last_error(0)
+        if hasattr(kernel32, "SetLastError"):
+            kernel32.SetLastError(0)
+        elif hasattr(ctypes, "set_last_error"):
+            ctypes.set_last_error(0)
         handle = create_mutex(None, True, MUTEX_NAME)
         error_code = int(last_error())
         if not handle:
