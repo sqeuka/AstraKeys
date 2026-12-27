@@ -173,6 +173,7 @@
 - [ ] Ручной Windows checklist на чистом профиле перед release.
 
 ### 20. Документация
+- [x] Согласовать Quick Start и system requirements по Windows privileges: не требовать admin без необходимости.
 - [ ] Синхронизировать README, CHANGELOG, version badge и release assets.
 - [ ] Обновить требования Windows 10/11, права, MIDI и WebView2.
 - [ ] Добавить FAQ по SmartScreen, зависанию ввода, разрешениям и восстановлению.
@@ -201,6 +202,7 @@
 - SongPlaybackService выполняет полный emergency release при исключении до присвоения current_chord.
 - TimedPlaybackService пропускает Ctrl-группу, если физический Ctrl не удалось нажать; неверные обычные клавиши не отправляются.
 - TimedPlaybackService хранит временные ref-count для отправленных нажатий: orphan release игнорируется, overlapping same-key hold освобождается после последнего события.
+- README больше не советует безусловно запускать AstraKeys от администратора; требуются одинаковые привилегии только когда Roblox уже повышен.
 - Preview запись не обходит Roblox focus guard, если доступна физическая клавиатура или MIDI; исключение только для audio-only preview.
 - MIDI output switching теперь транзакционный: не закрывает старый порт, если новый недоступен или старые ноты не удалось освободить.
 - MIDI close/retry возвращает результат закрытия; фасад бота не очищает note routes при неудаче.
