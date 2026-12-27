@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import html
 import json
-import os
 import logging
+import os
 import re
 from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
