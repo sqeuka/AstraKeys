@@ -1195,8 +1195,16 @@ class RobloxPianoBot(QtCore.QObject):
                     return False
 
             if not self.keyboard:
-                self.active_keys[key] = True
-                return True
+                if self._preview_active and audio_started:
+                    # Audio monitoring is a valid output only for a local
+                    # preview; it must never masquerade as a Roblox key press.
+                    self.active_keys[key] = True
+                    return True
+                rollback_auxiliary_note()
+                logger.error(
+                    "No keyboard or MIDI output is available for note %r", key
+                )
+                return False
 
             base_key, needs_shift = get_keyboard_parts(key)
             if base_key is None:
@@ -2018,10 +2026,43 @@ class RobloxPianoBot(QtCore.QObject):
             self._preview_active = False
         return started
 
+    def _has_playback_output(self, *, allow_audio_preview=False):
+        """Return whether this playback mode has a real note-output route."""
+        if getattr(self, "keyboard", None) is not None:
+            return True
+
+        midi_service = getattr(self, "midi_service", None)
+        if (
+            getattr(self, "midi_out_enabled", False)
+            and midi_service is not None
+            and getattr(midi_service, "available", False)
+            and getattr(midi_service, "port", None) is not None
+        ):
+            return True
+
+        return bool(
+            allow_audio_preview
+            and getattr(self, "audio_enabled", False)
+            and getattr(self, "audio_player", None) is not None
+        )
+
+    def _report_playback_output_unavailable(self):
+        callback = getattr(self, "playback_status_callback", None)
+        if callable(callback):
+            callback(tr("player.output_unavailable"))
+        self._gui_update()
+
     def start_playback(self, limit_seconds=0, start_index=0):
         if self.is_playback or not self.playback_events:
             return False
-        if not self._preview_active and os.name == "nt":
+        preview_active = bool(getattr(self, "_preview_active", False))
+        if not self._has_playback_output(allow_audio_preview=preview_active):
+            self._report_playback_output_unavailable()
+            return False
+        callback = getattr(self, "playback_status_callback", None)
+        if callable(callback):
+            callback(None)
+        if not preview_active and os.name == "nt":
             if not activate_roblox_window():
                 callback = self.playback_status_callback
                 if callable(callback):
@@ -2122,6 +2163,14 @@ class RobloxPianoBot(QtCore.QObject):
                 return
             logger.warning("Timed song but no events parsed — fallback to text engine")
 
+        if not self.playing:
+            if not self._has_playback_output():
+                self._report_playback_output_unavailable()
+                return False
+            callback = self.playback_status_callback
+            if callable(callback):
+                callback(None)
+
         if not self.playing and os.name == "nt":
             if not activate_roblox_window():
                 callback = self.playback_status_callback
@@ -2129,9 +2178,6 @@ class RobloxPianoBot(QtCore.QObject):
                     callback(tr("player.roblox_focus_required"))
                 self._gui_update()
                 return False
-            callback = self.playback_status_callback
-            if callable(callback):
-                callback(None)
 
         if not self.playing:
             self._log_play_start()
