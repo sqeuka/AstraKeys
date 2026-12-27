@@ -340,10 +340,15 @@ def test_runtime_auto_retries_resource_close_when_last_worker_finishes():
     assert host.resource_close_calls == 0
 
     release.set()
-    assert host.resources_closed.wait(1)
     worker.join(1)
 
     assert not worker.is_alive()
+    assert host.resource_close_calls == 1
+    assert runtime.shutdown_complete is False
+
+    # A subsequent close retry rechecks the device instead of assuming that
+    # the first best-effort resource close succeeded.
+    runtime.stop()
     assert host.resource_close_calls == 2
     assert runtime.shutdown_complete is True
 
