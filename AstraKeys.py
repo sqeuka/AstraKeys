@@ -612,8 +612,9 @@ class RobloxPianoBot(QtCore.QObject):
         else:
             self.keyboard = self.keyboard_backend.controller
             logger.info("Keyboard output backend: pynput controller")
-        # The GUI installs a queued Qt-signal callback while the trainer page is active.
+        # The GUI installs queued Qt-signal callbacks; hooks may run off-thread.
         self.note_input_callback = None
+        self.playback_status_callback = None
         permission_probe = getattr(self.keyboard_backend, "permission_status", None)
         permission_report = (
             permission_probe()
@@ -1825,8 +1826,14 @@ class RobloxPianoBot(QtCore.QObject):
             return False
         if not self._preview_active and os.name == "nt":
             if not activate_roblox_window():
+                callback = self.playback_status_callback
+                if callable(callback):
+                    callback(tr("player.roblox_focus_required"))
                 self._gui_update()
                 return False
+            callback = self.playback_status_callback
+            if callable(callback):
+                callback(None)
         try:
             requested_start = int(start_index)
         except (TypeError, ValueError):
@@ -2128,6 +2135,7 @@ class SongNotesEditorDialog(_SongNotesEditorDialog):
 class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
     _update_requested = QtCore.pyqtSignal()
     _training_note_event = QtCore.pyqtSignal(str, str, float, object)
+    _status_message_requested = QtCore.pyqtSignal(object)
 
 
     def _fill_shared_search_types(self):
@@ -2172,6 +2180,15 @@ class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
         super().__init__()
         self.bot = bot
         self._close_retry_scheduled = False
+        self._status_override = None
+        self._status_clear_timer = QtCore.QTimer(self)
+        self._status_clear_timer.setSingleShot(True)
+        self._status_clear_timer.timeout.connect(self._clear_status_override)
+        self._status_message_requested.connect(
+            self.show_status_message,
+            QtCore.Qt.ConnectionType.QueuedConnection,
+        )
+        self.bot.playback_status_callback = self._status_message_requested.emit
         self._configure_update_controller(
             translate=tr,
             update_supported=IS_WINDOWS_UPDATE_SUPPORTED,
@@ -3076,6 +3093,22 @@ class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
     def _rebuild_playlist_from_list(self):
         """Compatibility delegate to the dedicated playlist controller."""
         return self.playlist_controller._rebuild_playlist_from_list()
+    def show_status_message(self, message):
+        """Show a short-lived status message without touching widgets off-thread."""
+        if not message:
+            self._status_override = None
+            self._status_clear_timer.stop()
+            self.refresh()
+            return
+
+        self._status_override = str(message)
+        self.status_label.setText(self._status_override)
+        self._status_clear_timer.start(6000)
+
+    def _clear_status_override(self):
+        self._status_override = None
+        self.refresh()
+
     def refresh(self):
         song_is_timed = bool(self.bot.song) and self.bot.song.startswith(TIMED_MARKER)
         if self.bot.is_recording: st = tr('status.recording')
@@ -3085,7 +3118,7 @@ class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
         else: st = tr('status.idle')
         if self.bot.playback_paused: st += " ⏸"
         if self.bot.freeze_note: st += " · " + tr("player.frozen")
-        self.status_label.setText(st)
+        self.status_label.setText(self._status_override or st)
         self.metadata_lbl.setText(
             build_status_metadata(
                 mode=self.mode_combo.currentText(),
