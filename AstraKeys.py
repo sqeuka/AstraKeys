@@ -136,6 +136,7 @@ from astrakeys_platform.midi import MidiOutputService
 from astrakeys_platform.recordings import RecordingIndexStore
 from astrakeys_platform.recording_files import RecordingFileStore
 from astrakeys_platform.windows import WindowsKeyStateBackend, WindowsWindowBackend
+from astrakeys_platform.single_instance import WindowsSingleInstanceGuard
 from astrakeys_platform.windowing import create_window_backend
 from astrakeys_ui.hotkey_settings import HotkeySettingsDialog as _HotkeySettingsDialog
 from astrakeys_ui.play_history import PlayHistoryDialog as _PlayHistoryDialog
@@ -3633,6 +3634,17 @@ def main(argv=None):
     default_playlist = []
     startup_stage = "load user preferences"
     runtime = None
+    instance_guard = None
+
+    if IS_PACKAGED_EXECUTABLE and os.name == "nt":
+        try:
+            instance_guard = WindowsSingleInstanceGuard()
+        except OSError:
+            logger.exception("Could not acquire the AstraKeys single-instance mutex")
+            return 1
+        if not instance_guard.acquired:
+            logger.warning("Another AstraKeys instance is already running")
+            return 0
 
     try:
         try:
@@ -3689,6 +3701,9 @@ def main(argv=None):
                 logger.exception("Could not stop runtime after startup failure")
         logger.exception("Application startup failed during stage: %s", startup_stage)
         return 1
+    finally:
+        if instance_guard is not None:
+            instance_guard.close()
 
 
 if __name__ == "__main__":
