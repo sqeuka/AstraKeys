@@ -1131,37 +1131,49 @@ class RobloxPianoBot(QtCore.QObject):
         cancel_fn=None,
     ):
         """Press notes with optional random starts; pedal-up owns all releases."""
-        # Match the trainer's modifier ordering: Ctrl notes start first,
-        # then unmodified notes. Keep the two staggered groups in separate
-        # phases so random offsets cannot make a plain note jump ahead.
-        ctrl_notes = [
-            (key, True)
-            for key in with_ctrl
-            if isinstance(key, str) and len(key) == 1
-        ]
-        plain_notes = [
-            (key, False)
-            for key in no_ctrl
-            if isinstance(key, str) and len(key) == 1
-        ]
-        ctrl_schedule = build_note_delay_schedule(
-            ctrl_notes, self.min_note_delay, self.max_note_delay
+        # Match TrainerSession's exact modifier order. Keep each modifier
+        # state in a separate staggered phase so random starts cannot reorder
+        # Ctrl, Ctrl+Shift, Shift-only and plain keys.
+        ctrl_plain = []
+        ctrl_shift = []
+        shift_only = []
+        plain = []
+        for key in (*with_ctrl, *no_ctrl):
+            if not isinstance(key, str) or len(key) != 1:
+                continue
+            _base_key, needs_shift = get_keyboard_parts(key)
+            if key in with_ctrl:
+                (ctrl_shift if needs_shift else ctrl_plain).append(key)
+            else:
+                (shift_only if needs_shift else plain).append(key)
+
+        phase_specs = (
+            (ctrl_plain, True),
+            (ctrl_shift, True),
+            (shift_only, False),
+            (plain, False),
         )
-        plain_schedule = build_note_delay_schedule(
-            plain_notes, self.min_note_delay, self.max_note_delay
-        )
-        ctrl_phase_end = max(
-            (offset for _note, offset in ctrl_schedule),
-            default=-0.001,
-        )
-        plain_phase_offset = (
-            ctrl_phase_end + 0.001 if ctrl_schedule else 0.0
-        )
-        schedule = [
-            *((key, True, offset) for (key, _needs_ctrl), offset in ctrl_schedule),
-            *((key, False, offset + plain_phase_offset)
-              for (key, _needs_ctrl), offset in plain_schedule),
-        ]
+        schedule = []
+        phase_origin = 0.0
+        has_previous_phase = False
+        for phase_keys, needs_ctrl in phase_specs:
+            phase_schedule = build_note_delay_schedule(
+                [(key, needs_ctrl) for key in phase_keys],
+                self.min_note_delay,
+                self.max_note_delay,
+            )
+            if not phase_schedule:
+                continue
+            phase_offset = phase_origin + 0.001 if has_previous_phase else 0.0
+            schedule.extend(
+                (key, needs_ctrl, offset + phase_offset)
+                for (_key, _group_ctrl), offset in phase_schedule
+                for key in (_key,)
+            )
+            phase_origin = phase_offset + max(
+                offset for _note, offset in phase_schedule
+            )
+            has_previous_phase = True
         if not schedule:
             return {}
 
@@ -1292,8 +1304,16 @@ class RobloxPianoBot(QtCore.QObject):
                 self._press_chord(with_ctrl)
             finally:
                 self._release_ctrl()
-        if no_ctrl:
-            self._press_chord(no_ctrl)
+
+        shift_only = []
+        plain = []
+        for key in no_ctrl:
+            _base_key, needs_shift = get_keyboard_parts(key)
+            (shift_only if needs_shift else plain).append(key)
+        if shift_only:
+            self._press_chord(shift_only)
+        if plain:
+            self._press_chord(plain)
         return {key: 0.0 for key in [*with_ctrl, *no_ctrl]}
 
     def release_key(self, key):
