@@ -1692,6 +1692,15 @@ class RobloxPianoBot(QtCore.QObject):
                 logger.error(f"Release error: {exc}")
             self.active_keys[key] = False
 
+    def _report_output_release_failure(self) -> None:
+        """Show a localized warning when an output route could not be released."""
+        callback = getattr(self, "playback_status_callback", None)
+        if callable(callback):
+            callback(tr("shutdown.release_failed"))
+        logger.warning(
+            "One or more output routes remain active after an emergency release."
+        )
+
     def release_all(self):
         self._reset_ctrl_state()
         with self._timers_lock:
@@ -2294,12 +2303,20 @@ class RobloxPianoBot(QtCore.QObject):
         self.playback_start_index = max(
             0, min(requested_start, len(self.playback_events) - 1)
         )
+        release_result = self.release_all()
+        if release_result is False:
+            self._preview_active = False
+            callback = getattr(self, "playback_status_callback", None)
+            if callable(callback):
+                callback(tr("shutdown.release_failed"))
+            self._gui_update()
+            return False
+
         self.is_playback = True
         self.playback_stop = False
         self.playback_paused = False
         self.playback_elapsed = 0
         self.playback_limit = limit_seconds
-        self.release_all()
         self.playback_thread = self.application_runtime.start_task(
             "timed-playback",
             self._playback_worker,
@@ -2336,13 +2353,22 @@ class RobloxPianoBot(QtCore.QObject):
         if not self.is_playback and not (worker and worker.is_alive()):
             return
         self.playback_stop = True
-        self.application_runtime.stop_task("timed-playback", timeout=0.5)
+        worker_stopped = self.application_runtime.stop_task(
+            "timed-playback", timeout=0.5
+        )
         self.is_playback = False
-        self.release_all()
+        release_result = self.release_all()
         self._preview_active = False
         self.playback_limit = 0
         self.playback_start_index = 0
+        if release_result is False:
+            self._report_output_release_failure()
+        if worker_stopped is False:
+            callback = getattr(self, "playback_status_callback", None)
+            if callable(callback):
+                callback(tr("player.previous_playback_stopping"))
         self._gui_update()
+        return worker_stopped is not False and release_result is not False
 
     def toggle_playback_pause(self):
         if not self.is_playback:
@@ -2425,6 +2451,11 @@ class RobloxPianoBot(QtCore.QObject):
                 return False
 
         if not self.playing:
+            release_result = self.release_all()
+            if release_result is False:
+                self._report_output_release_failure()
+                self._gui_update()
+                return False
             callback = getattr(self, "playback_status_callback", None)
             if callable(callback):
                 callback(None)
@@ -2455,7 +2486,8 @@ class RobloxPianoBot(QtCore.QObject):
         self.freeze_note = False
         self._set_pedal_state(False)
         self.stop_playback()
-        self.release_all()
+        if self.release_all() is False:
+            self._report_output_release_failure()
 
     def request_restart(self):
         self._transport_state.request_restart()
