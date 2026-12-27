@@ -1062,3 +1062,44 @@ def test_release_all_keeps_midi_routes_when_emergency_flush_reports_failure():
     assert bot._active_midi_output_keys == {"q"}
     assert bot._active_midi_notes == {"q": 53}
     assert bot.active_keys == {"q": True}
+
+
+def test_close_midi_port_keeps_key_routes_when_note_release_fails():
+    bot = _bare_bot()
+    bot.lock = RLock()
+    bot.midi_service = SimpleNamespace(
+        close_port=lambda: False,
+        port=object(),
+    )
+    bot._active_midi_output_keys = {"q"}
+    bot._active_keyboard_keys = set()
+    bot._active_audio_notes = set()
+    bot._active_midi_notes = {"q": 53}
+    bot.active_keys = {"q": True}
+
+    assert bot.close_midi_port() is False
+
+    assert bot._active_midi_output_keys == {"q"}
+    assert bot._active_midi_notes == {"q": 53}
+    assert bot.active_keys == {"q": True}
+
+
+def test_close_midi_port_clears_only_routes_after_device_closed():
+    bot = _bare_bot()
+    bot.lock = RLock()
+    bot.midi_service = SimpleNamespace(
+        close_port=lambda: True,
+        port=None,
+    )
+    bot._active_midi_output_keys = {"q"}
+    bot._active_keyboard_keys = set()
+    bot._active_audio_notes = set()
+    bot._active_midi_notes = {"q": 53}
+    bot.active_keys = {"q": True}
+
+    assert bot.close_midi_port() is True
+
+    assert bot._active_midi_output_keys == set()
+    assert bot._active_midi_notes == {}
+    assert bot.active_keys == {"q": False}
+
