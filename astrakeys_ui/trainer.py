@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from contextlib import nullcontext
 
 from PyQt6 import QtCore, QtGui, QtWidgets
 
@@ -521,6 +522,15 @@ class TrainerPanel(QtWidgets.QWidget):
                 self._tr("trainer.song_ready", count=len(notes))
             )
 
+    def _transport_command_guard(self):
+        """Share the bot's transport lock when switching between play and practice."""
+        lock = getattr(self.bot, "_transport_command_lock", None)
+        return lock if lock is not None else nullcontext()
+
+    def _set_trainer_active(self, active: bool) -> None:
+        self._active = bool(active)
+        self.bot._trainer_active = self._active
+
     def _playback_worker_is_alive(self) -> bool:
         worker = getattr(self.bot, "playback_thread", None)
         is_alive = getattr(worker, "is_alive", None)
@@ -533,6 +543,10 @@ class TrainerPanel(QtWidgets.QWidget):
             return True
 
     def toggle_training(self):
+        with self._transport_command_guard():
+            return self.__toggle_training_locked()
+
+    def _toggle_training_locked(self):
         if self._active:
             self.stop_training()
             return
@@ -552,7 +566,7 @@ class TrainerPanel(QtWidgets.QWidget):
             self.feedback_label.setText(self._tr("trainer.no_notes"))
             return
         self._session = TrainerSession(notes)
-        self._active = True
+        self._set_trainer_active(True)
         self.start_btn.setText(self._tr("trainer.stop"))
         self.restart_btn.setEnabled(True)
         self.feedback_label.setText(self._tr("trainer.listening"))
@@ -560,7 +574,11 @@ class TrainerPanel(QtWidgets.QWidget):
         self._render_session()
 
     def stop_training(self):
-        self._active = False
+        with self._transport_command_guard():
+            return self.__stop_training_locked()
+
+    def _stop_training_locked(self):
+        self._set_trainer_active(False)
         if self._session is not None:
             self._session.cancel_pending()
         self.notes_overlay.hide()
@@ -573,6 +591,10 @@ class TrainerPanel(QtWidgets.QWidget):
             self.stop_training()
 
     def restart_training(self):
+        with self._transport_command_guard():
+            return self.__restart_training_locked()
+
+    def _restart_training_locked(self):
         if self._session is None:
             return
         if (
@@ -583,7 +605,7 @@ class TrainerPanel(QtWidgets.QWidget):
             self.feedback_label.setText(self._tr("trainer.playback_active"))
             return
         self._session.restart()
-        self._active = True
+        self._set_trainer_active(True)
         self.start_btn.setText(self._tr("trainer.stop"))
         self.feedback_label.setText(self._tr("trainer.listening"))
         self.notes_overlay.show_overlay()
@@ -591,6 +613,14 @@ class TrainerPanel(QtWidgets.QWidget):
 
     @QtCore.pyqtSlot(str, str, float, object)
     def handle_keyboard_event(
+        self, key: str, action: str, timestamp: float, modifiers=None
+    ):
+        with self._transport_command_guard():
+            return self._handle_keyboard_event_locked(
+                key, action, timestamp, modifiers
+            )
+
+    def _handle_keyboard_event_locked(
         self, key: str, action: str, timestamp: float, modifiers=None
     ):
         if not self._active or self._session is None:
@@ -648,7 +678,7 @@ class TrainerPanel(QtWidgets.QWidget):
         elif result == "completed":
             self.partial_label.clear()
             self.feedback_label.setText(self._tr("trainer.completed"))
-            self._active = False
+            self._set_trainer_active(False)
             self.notes_overlay.hide()
             self.start_btn.setText(self._tr("trainer.start"))
         self._render_session()
