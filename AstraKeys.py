@@ -1263,13 +1263,19 @@ class RobloxPianoBot(QtCore.QObject):
             def rollback_auxiliary_note():
                 if audio_started:
                     try:
-                        self.audio_player.note_off(midi_note)
+                        audio_released = self.audio_player.note_off(midi_note)
                     except Exception as exc:
                         logger.error(f"Audio note-off rollback error: {exc}")
                     else:
-                        self._active_audio_notes.discard(key)
+                        if audio_released is not False:
+                            self._active_audio_notes.discard(key)
+                        else:
+                            logger.warning(
+                                "Audio rollback left note %r active for retry", key
+                            )
                 if midi_note is not None:
-                    self._active_midi_notes.pop(key, None)
+                    if key not in self._active_audio_notes:
+                        self._active_midi_notes.pop(key, None)
 
             if (
                 self.midi_out_enabled
