@@ -552,3 +552,44 @@ def test_start_playback_refuses_to_reuse_a_worker_that_is_still_stopping():
         AstraKeys.tr("player.previous_playback_stopping")
     ]
 
+
+def test_start_playback_serializes_concurrent_hotkey_and_gui_starts():
+    from threading import Event, Lock, Thread
+
+    entered = Event()
+    allow_start_to_finish = Event()
+    messages = []
+    first_results = []
+    bot = RobloxPianoBot.__new__(RobloxPianoBot)
+    AstraKeys.QtCore.QObject.__init__(bot)
+    bot._playback_start_lock = Lock()
+    bot.playback_status_callback = messages.append
+    bot._gui_update = lambda: None
+
+    def blocking_start(**_kwargs):
+        entered.set()
+        assert allow_start_to_finish.wait(2.0)
+        return True
+
+    bot._start_playback_locked = blocking_start
+    first = Thread(
+        target=lambda: first_results.append(
+            bot.start_playback(limit_seconds=1.0, start_index=0)
+        )
+    )
+    first.start()
+    assert entered.wait(1.0)
+
+    # A second trigger cannot mutate playback state while the first caller
+    # is between validation and worker creation.
+    assert bot.start_playback() is False
+    assert messages == [
+        AstraKeys.tr("player.previous_playback_stopping")
+    ]
+
+    allow_start_to_finish.set()
+    first.join(2.0)
+
+    assert not first.is_alive()
+    assert first_results == [True]
+
