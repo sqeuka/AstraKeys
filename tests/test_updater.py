@@ -331,3 +331,57 @@ def test_self_update_rejects_lite_temp_asset_for_installed_full(tmp_path, monkey
     assert update_file.read_bytes() == b"Lite executable"
     assert not list(temporary_dir.glob("AstraKeys-update-*.bat"))
 
+
+def test_self_update_rejects_symlink_temporary_asset(tmp_path, monkeypatch):
+    executable = tmp_path / "AstraKeys-full.exe"
+    executable.write_bytes(b"old Full executable")
+    temporary_dir = tmp_path / "temp"
+    temporary_dir.mkdir()
+    update_file = temporary_dir / ".AstraKeys-full-123-update.exe"
+    update_file.write_bytes(b"verified new executable")
+
+    monkeypatch.setattr(updater.sys, "argv", [str(executable)])
+    monkeypatch.setattr(updater.tempfile, "gettempdir", lambda: str(temporary_dir))
+    monkeypatch.setattr(updater.os.path, "islink", lambda _path: True)
+
+    with pytest.raises(RuntimeError, match="missing or is not a regular file"):
+        updater.perform_replacement_and_restart(
+            str(update_file),
+            "AstraKeys-full.exe",
+            True,
+            platform_name="nt",
+        )
+
+    assert executable.read_bytes() == b"old Full executable"
+    assert not list(temporary_dir.glob("AstraKeys-update-*.bat"))
+
+
+def test_self_update_rejects_temporary_asset_over_the_configured_size_limit(
+    tmp_path, monkeypatch
+):
+    executable = tmp_path / "AstraKeys-lite.exe"
+    executable.write_bytes(b"old Lite executable")
+    temporary_dir = tmp_path / "temp"
+    temporary_dir.mkdir()
+    update_file = temporary_dir / ".AstraKeys-lite-123-update.exe"
+    update_file.write_bytes(b"new Lite executable")
+
+    monkeypatch.setattr(updater.sys, "argv", [str(executable)])
+    monkeypatch.setattr(updater.tempfile, "gettempdir", lambda: str(temporary_dir))
+    monkeypatch.setattr(
+        updater.os.path,
+        "getsize",
+        lambda _path: updater.MAX_UPDATE_ASSET_BYTES + 1,
+    )
+
+    with pytest.raises(RuntimeError, match="invalid or excessive size"):
+        updater.perform_replacement_and_restart(
+            str(update_file),
+            "AstraKeys-lite.exe",
+            True,
+            platform_name="nt",
+        )
+
+    assert executable.read_bytes() == b"old Lite executable"
+    assert not list(temporary_dir.glob("AstraKeys-update-*.bat"))
+
