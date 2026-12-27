@@ -1666,15 +1666,21 @@ class RobloxPianoBot(QtCore.QObject):
         return self.recording_session.song_name
 
     def start_recording(self):
+        if getattr(self, "_pending_recording_save", None) is not None:
+            logger.warning(
+                "Cannot start another recording until the previous captured data is saved."
+            )
+            return False
         if not self.recording_session.start(self.song_name):
-            return
+            return False
         self._gui_update()
+        return True
 
     def _append_recording_event(self, key, action, ctrl=False):
         return self.recording_session.append(key, action, ctrl=ctrl)
 
     def stop_recording(self, custom_name=None):
-        pending = self._pending_recording_save
+        pending = getattr(self, "_pending_recording_save", None)
         if pending is None:
             capture = self.recording_session.stop()
             if capture is None:
