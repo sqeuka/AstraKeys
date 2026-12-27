@@ -7,7 +7,11 @@ import AstraKeys
 
 
 def _bare_bot():
-    return AstraKeys.RobloxPianoBot.__new__(AstraKeys.RobloxPianoBot)
+    bot = AstraKeys.RobloxPianoBot.__new__(AstraKeys.RobloxPianoBot)
+    # RobloxPianoBot is a PyQt QObject. Initialise the native QObject base
+    # before tests access Python attributes on the partially built instance.
+    AstraKeys.QtCore.QObject.__init__(bot)
+    return bot
 
 
 def test_instant_chord_presses_ctrl_group_before_plain_group():
