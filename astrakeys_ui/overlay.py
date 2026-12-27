@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import html
 import json
+import os
 import logging
 import re
 from collections.abc import Callable, Iterable, Mapping
@@ -280,8 +281,12 @@ class NoteOverlayWindow(QtWidgets.QWidget):
                     file,
                     indent=2,
                 )
+            file.flush()
+            os.fsync(file.fileno())
+            return True
         except (OSError, TypeError, ValueError) as exc:
             logger.warning("Overlay settings could not be saved: %s", exc)
+            return False
 
     def contextMenuEvent(self, e):
         m = QtWidgets.QMenu(self)
