@@ -283,3 +283,51 @@ def test_self_update_rejects_switching_between_full_and_lite(tmp_path, monkeypat
     assert update_file.read_bytes() == b"new lite executable"
     assert not list(temporary_dir.glob("AstraKeys-update-*.bat"))
 
+
+@pytest.mark.parametrize(
+    "target_name,temporary_name",
+    [
+        ("AstraKeys-full.exe", ".AstraKeys-lite-123-update.exe"),
+        ("AstraKeys-lite.exe", ".AstraKeys-full-123-update.exe"),
+    ],
+)
+def test_update_batch_rejects_temporary_executable_from_other_edition(
+    target_name, temporary_name
+):
+    with pytest.raises(ValueError, match="does not match the target Full/Lite edition"):
+        updater.build_update_batch_script(
+            install_dir=r"C:\\AstraKeys",
+            temporary_dir=r"C:\\Users\\User\\AppData\\Local\\Temp",
+            current_name=target_name,
+            target_name=target_name,
+            new_name=temporary_name,
+            backup_name=f"{target_name}.backup",
+            target_backup_name=f"{target_name}.old",
+            ready_name="AstraKeys-ready.tmp",
+            process_id=123,
+        )
+
+
+def test_self_update_rejects_lite_temp_asset_for_installed_full(tmp_path, monkeypatch):
+    executable = tmp_path / "AstraKeys-full.exe"
+    executable.write_bytes(b"old Full executable")
+    temporary_dir = tmp_path / "temp"
+    temporary_dir.mkdir()
+    update_file = temporary_dir / ".AstraKeys-lite-987-update.exe"
+    update_file.write_bytes(b"Lite executable")
+
+    monkeypatch.setattr(updater.sys, "argv", [str(executable)])
+    monkeypatch.setattr(updater.tempfile, "gettempdir", lambda: str(temporary_dir))
+
+    with pytest.raises(RuntimeError, match="does not match the target Full/Lite edition"):
+        updater.perform_replacement_and_restart(
+            str(update_file),
+            "AstraKeys-full.exe",
+            True,
+            platform_name="nt",
+        )
+
+    assert executable.read_bytes() == b"old Full executable"
+    assert update_file.read_bytes() == b"Lite executable"
+    assert not list(temporary_dir.glob("AstraKeys-update-*.bat"))
+
