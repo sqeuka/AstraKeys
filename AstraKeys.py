@@ -1635,105 +1635,143 @@ class RobloxPianoBot(QtCore.QObject):
         with self._timers_lock:
             pending = list(self.pending_timers)
             self.pending_timers.clear()
-        for t in pending:
+        for timer in pending:
             try:
-                t.cancel()
+                timer.cancel()
             except Exception:
-                pass
-        # Keep the same lock order as key-down/key-up handlers:
-        # mistake state first, playback/output state second.
+                logger.debug("Could not cancel pending note timer", exc_info=True)
+
+        # Keep the same lock order as key-down/key-up handlers. Preserve source
+        # mappings until physical/MIDI/audio release results are known.
         with self._mistake_lock:
-            self._mistake_key_map.clear()
-            self._mistake_key_ref_counts.clear()
-            self._mistake_stale_releases.clear()
-
-        with self.lock:
-            audio_keys = getattr(self, "_active_audio_notes", None)
-            if self.audio_player and (
-                self.audio_enabled or (audio_keys is not None and audio_keys)
-            ):
-                try:
-                    self.audio_player.all_notes_off()
-                except Exception:
-                    logger.exception("Could not stop all audio notes")
-                else:
-                    if audio_keys is not None:
-                        audio_keys.clear()
-
-            midi_keys = getattr(self, "_active_midi_output_keys", None)
-            keyboard_keys = getattr(self, "_active_keyboard_keys", None)
-
-            if self.midi_out_enabled and self.midi_port:
-                try:
-                    midi_flushed = self.midi_service.all_notes_off()
-                    if midi_keys is not None and midi_flushed is not False:
-                        midi_keys.clear()
-                    elif midi_flushed is False:
-                        logger.warning("Some MIDI notes remain active after emergency release")
-                except Exception:
-                    logger.exception("Could not stop all MIDI notes")
-            elif midi_keys:
-                # MIDI output may have been disabled after the notes started.
-                # Still release those notes through the MIDI service.
-                for key in tuple(midi_keys):
-                    note = self._active_midi_notes.get(key, key_to_midi(key))
+            with self.lock:
+                audio_keys = getattr(self, "_active_audio_notes", None)
+                if self.audio_player and (
+                    self.audio_enabled or (audio_keys is not None and audio_keys)
+                ):
                     try:
-                        midi_released = self._midi_note_off(note)
-                    except Exception as exc:
-                        logger.error("Could not release MIDI note %r: %s", note, exc)
+                        self.audio_player.all_notes_off()
+                    except Exception:
+                        logger.exception("Could not stop all audio notes")
                     else:
-                        if midi_released is not False:
-                            midi_keys.discard(key)
+                        if audio_keys is not None:
+                            audio_keys.clear()
 
-            if keyboard_keys is None:
-                # Legacy instances predating output-route tracking.
-                keyboard_keys = {
-                    key for key, is_active in self.active_keys.items() if is_active
-                }
-            for key in tuple(keyboard_keys):
-                base_key, _ = get_keyboard_parts(key)
-                if base_key and self.keyboard:
+                midi_keys = getattr(self, "_active_midi_output_keys", None)
+                keyboard_keys = getattr(self, "_active_keyboard_keys", None)
+
+                if self.midi_out_enabled and self.midi_port:
                     try:
-                        self.keyboard.release(base_key)
-                    except Exception as exc:
-                        logger.error("Could not release keyboard key %r: %s", base_key, exc)
+                        midi_flushed = self.midi_service.all_notes_off()
+                        if midi_keys is not None and midi_flushed is not False:
+                            midi_keys.clear()
+                        elif midi_flushed is False:
+                            logger.warning(
+                                "Some MIDI notes remain active after emergency release"
+                            )
+                    except Exception:
+                        logger.exception("Could not stop all MIDI notes")
+                elif midi_keys:
+                    # MIDI output may have been disabled after the notes started.
+                    # Still release those notes through the MIDI service.
+                    for key in tuple(midi_keys):
+                        note = self._active_midi_notes.get(key, key_to_midi(key))
+                        try:
+                            midi_released = self._midi_note_off(note)
+                        except Exception as exc:
+                            logger.error(
+                                "Could not release MIDI note %r: %s", note, exc
+                            )
+                        else:
+                            if midi_released is not False:
+                                midi_keys.discard(key)
+
+                if keyboard_keys is None:
+                    # Legacy instances predating output-route tracking.
+                    keyboard_keys = {
+                        key
+                        for key, is_active in self.active_keys.items()
+                        if is_active
+                    }
+                for key in tuple(keyboard_keys):
+                    base_key, _ = get_keyboard_parts(key)
+                    if base_key and self.keyboard:
+                        try:
+                            self.keyboard.release(base_key)
+                        except Exception as exc:
+                            logger.error(
+                                "Could not release keyboard key %r: %s",
+                                base_key,
+                                exc,
+                            )
+                        else:
+                            if hasattr(self, "_active_keyboard_keys"):
+                                self._active_keyboard_keys.discard(key)
                     else:
                         if hasattr(self, "_active_keyboard_keys"):
                             self._active_keyboard_keys.discard(key)
-                else:
-                    if hasattr(self, "_active_keyboard_keys"):
-                        self._active_keyboard_keys.discard(key)
 
-            # The Windows scan-code backend also tracks temporary modifiers
-            # (Shift/Ctrl) used inside chord injection. A failed key-up must
-            # remain owned by the backend and be retried during emergency stop.
-            release_backend_keys = getattr(self.keyboard, "release_all", None)
-            if callable(release_backend_keys):
-                try:
-                    backend_keys_released = release_backend_keys()
-                except Exception:
-                    logger.exception(
-                        "Could not release all keys through the Windows backend"
-                    )
-                else:
-                    if backend_keys_released is True:
-                        if hasattr(self, "_active_keyboard_keys"):
-                            self._active_keyboard_keys.clear()
-                        else:
-                            keyboard_keys.clear()
+                # The Windows scan-code backend also tracks temporary modifiers
+                # (Shift/Ctrl) used inside chord injection. A failed key-up must
+                # remain owned by the backend and be retried during emergency stop.
+                release_backend_keys = getattr(self.keyboard, "release_all", None)
+                if callable(release_backend_keys):
+                    try:
+                        backend_keys_released = release_backend_keys()
+                    except Exception:
+                        logger.exception(
+                            "Could not release all keys through the Windows backend"
+                        )
+                    else:
+                        if backend_keys_released is True:
+                            if hasattr(self, "_active_keyboard_keys"):
+                                self._active_keyboard_keys.clear()
+                            else:
+                                keyboard_keys.clear()
 
-            remaining_midi = set(midi_keys or ())
-            remaining_keyboard = set(
-                getattr(self, "_active_keyboard_keys", set())
+                remaining_midi = set(midi_keys or ())
+                remaining_keyboard = set(
+                    getattr(self, "_active_keyboard_keys", set())
+                )
+                remaining_audio = set(audio_keys or ())
+                remaining = remaining_midi | remaining_keyboard | remaining_audio
+                self.active_keys.clear()
+                for key in remaining:
+                    self.active_keys[key] = True
+                for key in tuple(self._active_midi_notes):
+                    if (
+                        key not in remaining_midi
+                        and key not in remaining_audio
+                    ):
+                        self._active_midi_notes.pop(key, None)
+
+            remaining_targets = (
+                remaining_midi | remaining_keyboard | remaining_audio
             )
-            remaining_audio = set(audio_keys or ())
-            remaining = remaining_midi | remaining_keyboard | remaining_audio
-            self.active_keys.clear()
-            for key in remaining:
-                self.active_keys[key] = True
-            for key in tuple(self._active_midi_notes):
-                if key not in remaining_midi and key not in remaining_audio:
-                    self._active_midi_notes.pop(key, None)
+            if remaining_targets:
+                # A pedal-up/stop may have failed to release one output route.
+                # Preserve the physical source-to-mistake-target relationship
+                # for those targets, so a later real key-up can retry the right
+                # note. Keep empty tuples for successfully released targets to
+                # swallow their delayed source key-up without rerouting it.
+                for source_key, targets in tuple(self._mistake_key_map.items()):
+                    self._mistake_key_map[source_key] = tuple(
+                        target for target in targets if target in remaining_targets
+                    )
+                self._mistake_key_ref_counts = {
+                    target: references
+                    for target, references in self._mistake_key_ref_counts.items()
+                    if target in remaining_targets
+                }
+                self._mistake_stale_releases = {
+                    source_key: count
+                    for source_key, count in self._mistake_stale_releases.items()
+                    if source_key in self._mistake_key_map
+                }
+            else:
+                self._mistake_key_map.clear()
+                self._mistake_key_ref_counts.clear()
+                self._mistake_stale_releases.clear()
 
     def play_chord(self, chord):
         if not chord:
