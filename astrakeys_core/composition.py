@@ -104,7 +104,6 @@ def composition_to_midi_notes(
 ) -> list[tuple[int, float, float, int]]:
     """Convert editor notes to (pitch, start_beats, duration_beats, velocity)."""
     source_notes = list(notes)
-    validate_no_same_key_overlaps(source_notes)
     result: list[tuple[int, float, float, int]] = []
     for note in source_notes:
         key = note.get("key")
