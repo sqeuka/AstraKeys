@@ -27,13 +27,13 @@
 - [ ] Сверить README, CURRENT_VERSION, changelog, теги и реальные Release assets.
 
 ### 2. Клавиатурный ввод Windows
-- [ ] Единый контракт key-down/key-up и владения физическими клавишами.
-- [ ] Проверить scan-code mapping, extended keys и ABI структуры Win32 INPUT.
-- [ ] Проверить Shift/Ctrl/Alt, смешанные аккорды и строгое освобождение модификаторов.
-- [ ] Не считать нажатие успешным при отказе SendInput.
-- [ ] Игнорировать auto-repeat и дублирующие key-down без потери настоящего key-up.
-- [ ] Проверить гонки listener, playback, stop и физического key-up.
-- [ ] Не оставлять синтетически удерживаемые клавиши при исключении, отмене или закрытии.
+- [x] Ввести строгую пару key-down/key-up: unmatched key-up не создаёт ноту или педальный edge.
+- [x] Проверить scan-code mapping, extended keys и ABI структуры Win32 INPUT unit-тестами.
+- [x] Проверить Shift/Ctrl/Alt и основные модификаторы в scan-code backend.
+- [x] Не считать нажатие успешным при отказе SendInput.
+- [x] Игнорировать auto-repeat и дублирующие key-down без потери настоящего key-up.
+- [x] Сохранять неподтверждённые synthetic key-up в backend и повторять их при emergency release.
+- [ ] Проверить аппаратные гонки listener, playback, stop и физического key-up на реальной Windows-сессии.
 
 ### 3. Плеер и управление транспортом
 - [ ] Проверить переходы stopped/playing/paused/frozen/restarting.
@@ -133,6 +133,7 @@
 
 ### 15. Updater
 - [x] Ограничить цели обновления официальными Full/Lite EXE.
+- [x] Запретить замену Full на Lite и Lite на Full.
 - [x] Проверять SHA-256 и лимитировать размер download.
 - [x] Использовать temp staging, PID wait, GUI-ready marker и rollback.
 - [ ] Проверить отмену/паузы, сетевые разрывы и дисковое заполнение.
@@ -194,6 +195,8 @@
 
 ## Выполнено в текущей итерации
 
+- KeyboardInputRouter игнорирует unmatched/duplicate key-up, чтобы не записывать orphan release и педальные edge.
+- Preview запись не обходит Roblox focus guard, если доступна физическая клавиатура или MIDI; исключение только для audio-only preview.
 - MIDI output switching теперь транзакционный: не закрывает старый порт, если новый недоступен или старые ноты не удалось освободить.
 - MIDI close/retry возвращает результат закрытия; фасад бота не очищает note routes при неудаче.
 - AudioNotePlayer сериализует `note_on()` с `close()`, закрывает неудачно запустившийся stream candidate и валидирует note/velocity.
