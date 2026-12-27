@@ -424,3 +424,50 @@ def test_timed_schedule_uses_the_native_result_without_changing_event_metadata(
         (0.25, "q", "release", False),
     ]
 
+
+
+
+def test_timed_playback_limit_is_relative_to_selected_start_index(monkeypatch):
+    import astrakeys_core.playback as playback
+
+    monkeypatch.setattr(playback, "_native_schedule_timed_events", lambda *args, **kwargs: None)
+    events = [
+        {"time": 1.0, "key": "a", "action": "press"},
+        {"time": 10.0, "key": "b", "action": "press"},
+        {"time": 14.0, "key": "b", "action": "release"},
+        {"time": 16.0, "key": "c", "action": "press"},
+    ]
+
+    schedule = build_timed_playback_schedule(
+        events,
+        speed=1.0,
+        start_index=1,
+        limit_seconds=5.0,
+    )
+
+    assert [(item.key, item.action) for item in schedule] == [
+        ("b", "press"),
+        ("b", "release"),
+    ]
+    assert [item.deadline_seconds for item in schedule] == [0.0, 4.0]
+
+
+def test_timed_playback_limit_is_speed_adjusted_after_selected_origin(monkeypatch):
+    import astrakeys_core.playback as playback
+
+    monkeypatch.setattr(playback, "_native_schedule_timed_events", lambda *args, **kwargs: None)
+    events = [
+        {"time": 20.0, "key": "q", "action": "press"},
+        {"time": 30.0, "key": "w", "action": "press"},
+        {"time": 40.0, "key": "e", "action": "press"},
+    ]
+
+    schedule = build_timed_playback_schedule(
+        events,
+        speed=2.0,
+        start_index=1,
+        limit_seconds=4.0,
+    )
+
+    assert [item.key for item in schedule] == ["w", "e"]
+    assert [item.deadline_seconds for item in schedule] == [0.0, 5.0][:len(schedule)]
