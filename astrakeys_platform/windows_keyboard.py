@@ -176,6 +176,7 @@ class WindowsScanCodeKeyboardController:
         self._focus_guard = focus_guard
         self._state_lock = threading.RLock()
         self._held_scan_codes: set[tuple[int, bool]] = set()
+        self._held_scan_code_refs: dict[tuple[int, bool], int] = {}
         send_input = self._user32.SendInput
         if hasattr(send_input, "argtypes"):
             send_input.argtypes = [
@@ -267,8 +268,17 @@ class WindowsScanCodeKeyboardController:
                     raise PermissionError(
                         "Roblox Player must own foreground focus before synthetic input."
                     )
+            identity = (scan_code, extended)
+            references = self._held_scan_code_refs.get(identity, 0)
+            if references:
+                # Multiple application operations can share a temporary
+                # modifier (for example Shift in two overlapping chords).
+                # Keep the OS key-down until the last owner releases it.
+                self._held_scan_code_refs[identity] = references + 1
+                return
             self._send_resolved(scan_code, extended, key_up=False)
-            self._held_scan_codes.add((scan_code, extended))
+            self._held_scan_code_refs[identity] = 1
+            self._held_scan_codes.add(identity)
 
     def release(self, key: object) -> None:
         """Release one character position or supported special key."""
@@ -277,9 +287,14 @@ class WindowsScanCodeKeyboardController:
             identity = (scan_code, extended)
             # Never inject an unmatched key-up: the physical key may belong to
             # the user, or the corresponding synthetic key-down may have failed.
-            if identity not in self._held_scan_codes:
+            references = self._held_scan_code_refs.get(identity, 0)
+            if references <= 0:
+                return
+            if references > 1:
+                self._held_scan_code_refs[identity] = references - 1
                 return
             self._send_resolved(scan_code, extended, key_up=True)
+            self._held_scan_code_refs.pop(identity, None)
             self._held_scan_codes.discard(identity)
 
     def release_all(self) -> bool:
@@ -290,11 +305,13 @@ class WindowsScanCodeKeyboardController:
         """
         with self._state_lock:
             succeeded = True
-            for scan_code, extended in tuple(self._held_scan_codes):
+            for scan_code, extended in tuple(self._held_scan_code_refs):
+                identity = (scan_code, extended)
                 try:
                     self._send_resolved(scan_code, extended, key_up=True)
                 except Exception:  # noqa: BLE001 - always retain failed key-ups for retry
                     succeeded = False
                 else:
-                    self._held_scan_codes.discard((scan_code, extended))
+                    self._held_scan_code_refs.pop(identity, None)
+                    self._held_scan_codes.discard(identity)
             return succeeded
