@@ -31,11 +31,14 @@ class WindowsWindowBackend:
         win32gui: Any | None = None,
         win32con: Any | None = None,
         process_name_lookup: Callable[[int], str | None] | None = None,
+        process_id_lookup: Callable[[int], int | None] | None = None,
         platform_name: str | None = None,
     ):
         self._win32gui = win32gui
         self._win32con = win32con
         self._process_name_lookup = process_name_lookup
+        self._process_id_lookup = process_id_lookup
+        self._roblox_process_id: int | None = None
         self.import_error: Exception | None = None
 
         if self._win32gui is None or self._win32con is None:
@@ -50,25 +53,35 @@ class WindowsWindowBackend:
             self._win32gui = native_win32gui
             self._win32con = native_win32con
 
-        if self._process_name_lookup is None and (platform_name or os.name) == "nt":
+        if (
+            self._process_name_lookup is None or self._process_id_lookup is None
+        ) and (platform_name or os.name) == "nt":
             try:
                 import win32api
                 import win32process
 
-                def lookup_process_name(handle: int) -> str | None:
-                    _thread_id, process_id = win32process.GetWindowThreadProcessId(handle)
-                    access = (
-                        self._win32con.PROCESS_QUERY_INFORMATION
-                        | self._win32con.PROCESS_VM_READ
-                    )
-                    process = win32api.OpenProcess(access, False, process_id)
-                    try:
-                        image_path = win32process.GetModuleFileNameEx(process, 0)
-                    finally:
-                        win32api.CloseHandle(process)
-                    return os.path.basename(image_path)
+                if self._process_name_lookup is None:
+                    def lookup_process_name(handle: int) -> str | None:
+                        _thread_id, process_id = win32process.GetWindowThreadProcessId(handle)
+                        access = (
+                            self._win32con.PROCESS_QUERY_INFORMATION
+                            | self._win32con.PROCESS_VM_READ
+                        )
+                        process = win32api.OpenProcess(access, False, process_id)
+                        try:
+                            image_path = win32process.GetModuleFileNameEx(process, 0)
+                        finally:
+                            win32api.CloseHandle(process)
+                        return os.path.basename(image_path)
 
-                self._process_name_lookup = lookup_process_name
+                    self._process_name_lookup = lookup_process_name
+
+                if self._process_id_lookup is None:
+                    def lookup_process_id(handle: int) -> int | None:
+                        _thread_id, process_id = win32process.GetWindowThreadProcessId(handle)
+                        return int(process_id)
+
+                    self._process_id_lookup = lookup_process_id
             except Exception as exc:  # noqa: BLE001 - process inspection may be restricted
                 logger.debug("Roblox process identity lookup is unavailable: %s", exc)
 
@@ -122,11 +135,23 @@ class WindowsWindowBackend:
             logger.debug("Could not inspect process for window %s: %s", handle, exc)
             return None
 
+    def _process_id(self, handle: int) -> int | None:
+        """Return a window's PID without opening/reading its executable path."""
+        if self._process_id_lookup is None:
+            return None
+        try:
+            process_id = self._process_id_lookup(handle)
+            resolved = int(process_id) if process_id is not None else 0
+            return resolved if resolved > 0 else None
+        except Exception as exc:  # noqa: BLE001 - windows may exit during PID lookup
+            logger.debug("Could not read process ID for window %s: %s", handle, exc)
+            return None
+
     def find_roblox_window(self) -> int | None:
         if not self.available:
             return None
 
-        candidates: list[tuple[int, int]] = []
+        candidates: list[tuple[int, int, int | None]] = []
         for title, handle in self.list_visible_windows():
             normalized_title = title.casefold()
             process_name = self._process_name(handle)
@@ -148,9 +173,15 @@ class WindowsWindowBackend:
             except Exception:  # noqa: BLE001 - HWND can disappear during focus inspection
                 is_foreground = False
             priority = 0 if is_foreground else 1
-            candidates.append((priority, handle))
+            candidates.append((priority, handle, self._process_id(handle)))
 
-        return min(candidates)[1] if candidates else None
+        if not candidates:
+            self._roblox_process_id = None
+            return None
+
+        _priority, handle, process_id = min(candidates)
+        self._roblox_process_id = process_id
+        return handle
 
     def is_roblox_foreground(self) -> bool:
         """Return True only when Roblox Player itself owns foreground focus."""
@@ -165,6 +196,14 @@ class WindowsWindowBackend:
             title = self._win32gui.GetWindowText(handle).strip().casefold()
             if "roblox" not in title or "studio" in title:
                 return False
+            # The executable was validated once when the target window was
+            # selected. On every note we only compare the foreground HWND's
+            # PID with that cached trusted PID; do not OpenProcess/read the
+            # executable path in a high-frequency playback loop.
+            if self._roblox_process_id is not None:
+                return self._process_id(handle) == self._roblox_process_id
+            # Injectable/legacy backends without a PID API retain a secure,
+            # slower process-name fallback.
             return self._process_name(handle) == "robloxplayerbeta.exe"
         except Exception as exc:  # noqa: BLE001 - foreground windows can change during inspection
             logger.debug("Could not verify Roblox foreground focus: %s", exc)
