@@ -228,7 +228,7 @@ class WindowsKeyStateBackend:
         self._user32 = user32
         self.import_error: Exception | None = None
         self._cached_keys: frozenset[str] = frozenset()
-        self._cached_vk: dict[str, int] = {}
+        self._cached_vk: dict[str, tuple[int, int]] = {}
 
         if self._user32 is not None or (platform_name or os.name) != "nt":
             return
@@ -243,25 +243,62 @@ class WindowsKeyStateBackend:
     def available(self) -> bool:
         return self._user32 is not None
 
-    def _virtual_key(self, key: str) -> int | None:
+    def _virtual_key(self, key: str) -> tuple[int, int] | None:
+        """Map one configured character to (VK, required VkKeyScan modifier bits)."""
         if key in self._KNOWN_VK:
-            return self._KNOWN_VK[key]
+            return self._KNOWN_VK[key], 0
         if len(key) != 1:
             return None
-        normalized = key.lower()
-        if "a" <= normalized <= "z":
-            return ord(normalized.upper())
-        if "0" <= key <= "9":
-            return ord(key)
+
         try:
-            value = int(self._user32.VkKeyScanA(ord(key)))
+            # VkKeyScanW returns the virtual key in the low byte and modifier
+            # requirements in the high byte: Shift=1, Ctrl=2, Alt=4.
+            scanner = getattr(self._user32, "VkKeyScanW", None)
+            if scanner is None:
+                scanner = getattr(self._user32, "VkKeyScanA", None)
+            if scanner is None:
+                return None
+            value = int(scanner(ord(key)))
             if value == -1:
                 return None
             virtual_key = value & 0xFF
-            return virtual_key or None
+            modifiers = (value >> 8) & 0xFF
+            return (virtual_key, modifiers) if virtual_key else None
         except Exception as exc:  # noqa: BLE001 - key may not map in the active layout
             logger.debug("Could not resolve virtual key for %r: %s", key, exc)
             return None
+
+    def any_pressed(self, keys: Iterable[str]) -> bool:
+        if not self.available:
+            return False
+
+        current_keys = frozenset(str(key) for key in keys if isinstance(key, str))
+        if current_keys != self._cached_keys:
+            self._cached_vk = {}
+            for key in current_keys:
+                mapping = self._virtual_key(key)
+                if mapping is not None:
+                    self._cached_vk[key] = mapping
+            self._cached_keys = current_keys
+
+        modifier_virtual_keys = {0x01: 0x10, 0x02: 0x11, 0x04: 0x12}
+        for virtual_key, required_modifiers in self._cached_vk.values():
+            try:
+                if not (int(self._user32.GetAsyncKeyState(virtual_key)) & 0x8000):
+                    continue
+                modifiers_down = True
+                for flag, modifier_vk in modifier_virtual_keys.items():
+                    if required_modifiers & flag and not (
+                        int(self._user32.GetAsyncKeyState(modifier_vk)) & 0x8000
+                    ):
+                        modifiers_down = False
+                        break
+                if modifiers_down:
+                    return True
+            except Exception as exc:  # noqa: BLE001 - polling can fail for a single key
+                logger.debug("Could not poll virtual key %s: %s", virtual_key, exc)
+                continue
+        return False
 
     def any_pressed(self, keys: Iterable[str]) -> bool:
         if not self.available:
