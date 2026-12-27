@@ -3117,9 +3117,13 @@ class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
             runtime = getattr(self.bot, "application_runtime", None)
             if runtime is not None:
                 runtime.stop()
+                workers_stopped = all(
+                    not worker.is_alive() for worker in runtime.workers.values()
+                )
             else:
                 self.bot.stop_playback()
                 self.bot.release_all()
+                workers_stopped = True
 
             self.bot._log_play_end()
             if self.bot.is_recording:
@@ -3133,11 +3137,23 @@ class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
             self._save_playlist_silent()
             self.save_window_state()
             self._autosave_draft()
-            try: self.bot.close_midi_port()
-            except Exception: logger.exception("Could not close MIDI output")
-            try:
-                if self.bot.audio_player: self.bot.audio_player.close()
-            except Exception: pass
+            if workers_stopped:
+                try:
+                    self.bot.close_midi_port()
+                except Exception:
+                    logger.exception("Could not close MIDI output")
+                try:
+                    if self.bot.audio_player:
+                        self.bot.audio_player.close()
+                except Exception:
+                    logger.exception("Could not close audio output")
+            else:
+                # A non-cooperative worker may still be using these devices.
+                # Leave them open rather than racing an active playback thread.
+                logger.error(
+                    "Some background workers are still active; "
+                    "deferring MIDI/audio device closure"
+                )
             try:
                 self.overlay_window.save_settings()
                 self.overlay_window.close()
