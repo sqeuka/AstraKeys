@@ -137,6 +137,24 @@ def test_audio_callback_does_not_remove_a_pitch_retriggered_during_render(monkey
     assert player._voice_refs[60] == 1
 
 
+def test_audio_player_close_clears_voices_even_when_stream_is_not_open():
+    sounddevice = FakeSoundDevice()
+    player = AudioNotePlayer(sounddevice_module=sounddevice)
+    player._voices[60] = {
+        "freq": 261.63,
+        "start_frame": 0,
+        "release_frame": None,
+        "velocity": 1.0,
+    }
+    player._voice_refs[60] = 2
+
+    player.close()
+
+    assert player._stream is None
+    assert player._voices == {}
+    assert player._voice_refs == {}
+
+
 def test_audio_player_limits_polyphony_to_oldest_voice():
     sounddevice = FakeSoundDevice()
     player = AudioNotePlayer(sounddevice_module=sounddevice)
