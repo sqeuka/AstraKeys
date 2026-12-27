@@ -558,7 +558,7 @@ def test_start_playback_refuses_to_reuse_a_worker_that_is_still_stopping():
 
 
 def test_start_playback_serializes_concurrent_hotkey_and_gui_starts():
-    from threading import Event, Lock, Thread
+    from threading import Event, Lock, RLock, Thread
 
     entered = Event()
     allow_start_to_finish = Event()
@@ -600,7 +600,7 @@ def test_start_playback_serializes_concurrent_hotkey_and_gui_starts():
 
 
 def test_stop_playback_waits_for_an_in_progress_start_transaction():
-    from threading import Event, Lock, Thread
+    from threading import Event, Lock, RLock, Thread
 
     start_entered = Event()
     allow_start_to_finish = Event()
