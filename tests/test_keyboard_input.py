@@ -201,3 +201,53 @@ def test_keyboard_router_keeps_modifier_active_until_both_sides_are_released():
     router.on_release(ctrl_right)
     assert router._active_modifiers() == frozenset()
 
+
+def test_keyboard_router_ignores_key_up_without_matching_key_down():
+    from types import SimpleNamespace
+
+    from astrakeys_app.keyboard_input import KeyboardInputRouter
+
+    events = []
+    router = KeyboardInputRouter(
+        backend=SimpleNamespace(key=None),
+        get_hotkeys=dict,
+        get_pedal_keys=lambda: (),
+        on_hotkey=lambda _action: None,
+        on_pedal_state=lambda _state: None,
+        on_note_event=lambda key, action, modifiers: events.append((key, action)),
+        platform_name="nt",
+    )
+    key = SimpleNamespace(char="q", vk=0x51)
+
+    router.on_release(key)
+    router.on_press(key)
+    router.on_release(key)
+    router.on_release(key)
+
+    assert events == [("q", "press"), ("q", "release")]
+
+
+def test_keyboard_router_does_not_emit_orphan_pedal_release():
+    from types import SimpleNamespace
+
+    from astrakeys_app.keyboard_input import KeyboardInputRouter
+
+    pedal_edges = []
+    router = KeyboardInputRouter(
+        backend=SimpleNamespace(key=None),
+        get_hotkeys=dict,
+        get_pedal_keys=lambda: {"-"},
+        on_hotkey=lambda _action: None,
+        on_pedal_state=pedal_edges.append,
+        on_note_event=lambda *_args: None,
+        platform_name="nt",
+    )
+    pedal_key = SimpleNamespace(char="-", vk=0xBD)
+
+    router.on_release(pedal_key)
+    router.on_press(pedal_key)
+    router.on_release(pedal_key)
+    router.on_release(pedal_key)
+
+    assert pedal_edges == [True, False]
+
