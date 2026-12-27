@@ -199,6 +199,7 @@
 
 - KeyboardInputRouter игнорирует unmatched/duplicate key-up, чтобы не записывать orphan release и педальные edge.
 - SongPlaybackService выполняет полный emergency release при исключении до присвоения current_chord.
+- TimedPlaybackService пропускает Ctrl-группу, если физический Ctrl не удалось нажать; неверные обычные клавиши не отправляются.
 - Preview запись не обходит Roblox focus guard, если доступна физическая клавиатура или MIDI; исключение только для audio-only preview.
 - MIDI output switching теперь транзакционный: не закрывает старый порт, если новый недоступен или старые ноты не удалось освободить.
 - MIDI close/retry возвращает результат закрытия; фасад бота не очищает note routes при неудаче.
