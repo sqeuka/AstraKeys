@@ -1748,30 +1748,23 @@ class RobloxPianoBot(QtCore.QObject):
             remaining_targets = (
                 remaining_midi | remaining_keyboard | remaining_audio
             )
-            if remaining_targets:
-                # A pedal-up/stop may have failed to release one output route.
-                # Preserve the physical source-to-mistake-target relationship
-                # for those targets, so a later real key-up can retry the right
-                # note. Keep empty tuples for successfully released targets to
-                # swallow their delayed source key-up without rerouting it.
-                for source_key, targets in tuple(self._mistake_key_map.items()):
-                    self._mistake_key_map[source_key] = tuple(
-                        target for target in targets if target in remaining_targets
-                    )
-                self._mistake_key_ref_counts = {
-                    target: references
-                    for target, references in self._mistake_key_ref_counts.items()
-                    if target in remaining_targets
-                }
-                self._mistake_stale_releases = {
-                    source_key: count
-                    for source_key, count in self._mistake_stale_releases.items()
-                    if source_key in self._mistake_key_map
-                }
-            else:
-                self._mistake_key_map.clear()
-                self._mistake_key_ref_counts.clear()
-                self._mistake_stale_releases.clear()
+            # Preserve a source-key entry even when all of its output targets
+            # were released. Its eventual physical key-up must be consumed,
+            # not reinterpreted as a new release for the original key.
+            for source_key, targets in tuple(self._mistake_key_map.items()):
+                self._mistake_key_map[source_key] = tuple(
+                    target for target in targets if target in remaining_targets
+                )
+            self._mistake_key_ref_counts = {
+                target: references
+                for target, references in self._mistake_key_ref_counts.items()
+                if target in remaining_targets
+            }
+            self._mistake_stale_releases = {
+                source_key: count
+                for source_key, count in self._mistake_stale_releases.items()
+                if source_key in self._mistake_key_map
+            }
 
     def play_chord(self, chord):
         if not chord:
