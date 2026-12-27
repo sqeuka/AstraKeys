@@ -256,8 +256,13 @@ class WindowsScanCodeKeyboardController:
         """Release one character position or supported special key."""
         scan_code, extended = self._resolve_key(key)
         with self._state_lock:
+            identity = (scan_code, extended)
+            # Never inject an unmatched key-up: the physical key may belong to
+            # the user, or the corresponding synthetic key-down may have failed.
+            if identity not in self._held_scan_codes:
+                return
             self._send_resolved(scan_code, extended, key_up=True)
-            self._held_scan_codes.discard((scan_code, extended))
+            self._held_scan_codes.discard(identity)
 
     def release_all(self) -> bool:
         """Retry key-up for every scan code this controller still owns.
