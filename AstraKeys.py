@@ -1641,6 +1641,7 @@ class RobloxPianoBot(QtCore.QObject):
             except Exception:
                 logger.debug("Could not cancel pending note timer", exc_info=True)
 
+        backend_keys_released = True
         # Keep the same lock order as key-down/key-up handlers. Preserve source
         # mappings until physical/MIDI/audio release results are known.
         with self._mistake_lock:
@@ -1719,11 +1720,14 @@ class RobloxPianoBot(QtCore.QObject):
                     try:
                         backend_keys_released = release_backend_keys()
                     except Exception:
+                        backend_keys_released = False
                         logger.exception(
                             "Could not release all keys through the Windows backend"
                         )
                     else:
-                        if backend_keys_released is True:
+                        if backend_keys_released is False:
+                            pass
+                        elif backend_keys_released is True:
                             if hasattr(self, "_active_keyboard_keys"):
                                 self._active_keyboard_keys.clear()
                             else:
@@ -1765,6 +1769,8 @@ class RobloxPianoBot(QtCore.QObject):
                 for source_key, count in self._mistake_stale_releases.items()
                 if source_key in self._mistake_key_map
             }
+
+        return not remaining and backend_keys_released
 
     def play_chord(self, chord):
         if not chord:
