@@ -1770,7 +1770,7 @@ class RobloxPianoBot(QtCore.QObject):
                 if source_key in self._mistake_key_map
             }
 
-        return not remaining and backend_keys_released
+        return bool(not remaining and backend_keys_released is not False)
 
     def play_chord(self, chord):
         if not chord:
