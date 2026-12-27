@@ -1332,3 +1332,33 @@ def test_emergency_release_swallows_late_keyup_for_already_released_mistake_targ
     assert bot._mistake_key_map == {}
     assert bot.active_keys == {}
 
+
+def test_pedal_watchdog_monitors_timed_playback_when_text_player_is_idle():
+    from threading import Event
+
+    stop_event = Event()
+    observed = []
+    pedal_edges = []
+    bot = _bare_bot()
+    bot._transport_state = SimpleNamespace(playing=False)
+    bot.is_playback = True
+    bot.hold_star = True
+    bot.pedal_keys = {"-"}
+    bot.key_state_backend = SimpleNamespace(
+        available=True,
+        any_pressed=lambda keys: observed.append(tuple(keys)) or False,
+    )
+
+    def set_pedal_state(is_down):
+        pedal_edges.append(is_down)
+        bot.hold_star = is_down
+        stop_event.set()
+
+    bot._set_pedal_state = set_pedal_state
+
+    bot._pedal_watchdog(stop_event)
+
+    assert observed == [("-",)]
+    assert pedal_edges == [False]
+    assert bot.hold_star is False
+
