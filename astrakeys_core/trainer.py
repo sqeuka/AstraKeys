@@ -88,9 +88,21 @@ def _practice_note_from_token(
         if not ctrl_all:
             ctrl_pending = False
 
-    # Modified notes must be played first. Stable ordering preserves the source
-    # order within each modifier group, then lets the player release modifiers.
-    entries.sort(key=lambda item: not bool(item[1]))
+    # Use the same physical execution order as the player:
+    # Ctrl, Ctrl+Shift, Shift-only, then unmodified keys.
+    def modifier_rank(item: tuple[str, frozenset[str]]) -> int:
+        modifiers = item[1]
+        has_ctrl = "ctrl" in modifiers
+        has_shift = "shift" in modifiers
+        if has_ctrl and not has_shift:
+            return 0
+        if has_ctrl and has_shift:
+            return 1
+        if has_shift:
+            return 2
+        return 3
+
+    entries.sort(key=modifier_rank)
     if not entries:
         return None
     return PracticeNote(
