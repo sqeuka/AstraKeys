@@ -254,16 +254,20 @@ class ApplicationRuntime:
 
             # Retry every owned output route on each shutdown attempt. The host
             # and platform backends retain state for any release that failed.
+            release_succeeded = False
             try:
-                self.host.release_all()
+                release_result = self.host.release_all()
+                # Legacy host implementations may return None. Only explicit
+                # False means an output route is still owned and needs retry.
+                release_succeeded = release_result is not False
             except Exception:
                 logger.exception(
                     "Could not release all keys during application shutdown"
                 )
 
-            if first_stop:
-                # Do not let a fast worker close MIDI/audio while shutdown still
-                # needs its first release_all() pass.
+            if release_succeeded:
+                # Resource closure is allowed only after a confirmed release.
+                # A later stop() call may retry when a device rejected key-up.
                 with self._lock:
                     self._shutdown_finalization_ready = True
         finally:
