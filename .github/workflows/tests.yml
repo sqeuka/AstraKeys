@@ -330,6 +330,7 @@ jobs:
             "fix/theme-picker-and-switch-lag": "198ac047dc6bff7793a91ed069107c8f67411455",
             "fix/timed-notes-controls-and-feedback-intake": "9d457f004129d3986e4c39aeaa1a664ce11939c9",
             "fix/v1.4.7-followup": "303ba8008e21ed839ab37019ab1b2fbda2bb227b",
+            "fix/v1.4.7-hotfix": "ebff4763a909e8ec07792829c1de80851c6c8539",
             "fix/v1.4.7-rebuild-final": "51ceb1e0a6b0866a897775471313039ec1aa44d2",
             "fix/windows-startup-gui-smoke-test": "07fb09788e6262046d985439d8a096cab7141c6a",
             "improve/diagnostics-hardening-cluster": "a43657f95387511b5fa0cba7d4d08ef4c5242758",
