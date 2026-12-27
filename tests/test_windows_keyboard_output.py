@@ -196,3 +196,61 @@ def test_windows_scan_code_controller_alias_release_does_not_send_duplicate_key_
         (0x1D, KEYEVENTF_SCANCODE | KEYEVENTF_KEYUP),
     ]
 
+
+def test_windows_scan_code_controller_blocks_every_key_down_without_roblox_focus():
+    user32 = FakeUser32()
+    controller = WindowsScanCodeKeyboardController(
+        user32=user32,
+        platform_name="nt",
+        focus_guard=lambda: False,
+    )
+
+    with pytest.raises(PermissionError, match="Roblox Player must own foreground focus"):
+        controller.press("q")
+    with pytest.raises(PermissionError, match="Roblox Player must own foreground focus"):
+        controller.press(SimpleNamespace(name="ctrl_l"))
+    with pytest.raises(PermissionError, match="Roblox Player must own foreground focus"):
+        controller.press(SimpleNamespace(name="shift"))
+
+    assert user32.events == []
+    assert controller._held_scan_codes == set()
+
+
+def test_windows_scan_code_controller_allows_key_up_after_focus_is_lost():
+    user32 = FakeUser32()
+    focused = {"value": True}
+    controller = WindowsScanCodeKeyboardController(
+        user32=user32,
+        platform_name="nt",
+        focus_guard=lambda: focused["value"],
+    )
+
+    controller.press("q")
+    focused["value"] = False
+    controller.release("q")
+
+    assert [(event["scan"], event["flags"]) for event in user32.events] == [
+        (0x10, KEYEVENTF_SCANCODE),
+        (0x10, KEYEVENTF_SCANCODE | KEYEVENTF_KEYUP),
+    ]
+    assert controller._held_scan_codes == set()
+
+
+def test_windows_scan_code_controller_fails_closed_when_focus_check_raises():
+    user32 = FakeUser32()
+
+    def broken_focus_check():
+        raise OSError("foreground inspection was denied")
+
+    controller = WindowsScanCodeKeyboardController(
+        user32=user32,
+        platform_name="nt",
+        focus_guard=broken_focus_check,
+    )
+
+    with pytest.raises(PermissionError, match="could not be verified"):
+        controller.press("q")
+
+    assert user32.events == []
+    assert controller._held_scan_codes == set()
+
