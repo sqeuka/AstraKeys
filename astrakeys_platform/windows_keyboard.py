@@ -270,7 +270,7 @@ class WindowsScanCodeKeyboardController:
             for scan_code, extended in tuple(self._held_scan_codes):
                 try:
                     self._send_resolved(scan_code, extended, key_up=True)
-                except OSError:
+                except Exception:
                     succeeded = False
                 else:
                     self._held_scan_codes.discard((scan_code, extended))
