@@ -5,7 +5,7 @@ from __future__ import annotations
 import ctypes
 import os
 import threading
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from typing import Any, ClassVar
 
 INPUT_KEYBOARD = 1
@@ -161,12 +161,19 @@ class WindowsScanCodeKeyboardController:
         "delete": (0x53, True),
     }
 
-    def __init__(self, *, user32: Any | None = None, platform_name: str | None = None):
+    def __init__(
+        self,
+        *,
+        user32: Any | None = None,
+        platform_name: str | None = None,
+        focus_guard: Callable[[], bool] | None = None,
+    ):
         platform = os.name if platform_name is None else platform_name
         if user32 is None and platform != "nt":
             raise OSError("Windows scan-code output is available only on Windows")
 
         self._user32 = user32 if user32 is not None else ctypes.windll.user32
+        self._focus_guard = focus_guard
         self._state_lock = threading.RLock()
         self._held_scan_codes: set[tuple[int, bool]] = set()
         send_input = self._user32.SendInput
@@ -249,6 +256,17 @@ class WindowsScanCodeKeyboardController:
         """Press one character position or supported special key."""
         scan_code, extended = self._resolve_key(key)
         with self._state_lock:
+            if self._focus_guard is not None:
+                try:
+                    focus_is_valid = bool(self._focus_guard())
+                except Exception as exc:  # noqa: BLE001 - focus inspection must fail closed
+                    raise PermissionError(
+                        "Roblox Player foreground focus could not be verified."
+                    ) from exc
+                if not focus_is_valid:
+                    raise PermissionError(
+                        "Roblox Player must own foreground focus before synthetic input."
+                    )
             self._send_resolved(scan_code, extended, key_up=False)
             self._held_scan_codes.add((scan_code, extended))
 
