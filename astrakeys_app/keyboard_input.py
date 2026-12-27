@@ -191,12 +191,15 @@ class KeyboardInputRouter:
 
             identity = self._key_identity(key)
             stored_key = self._held_key_state.release(identity)
-            stored_modifiers = self._held_modifiers.pop(identity, self._active_modifiers())
+            stored_modifiers = self._held_modifiers.pop(identity, None)
             if stored_key is None:
-                key_char = self._normalized_key_char(key)
-                base = self._base_name(key)
-            else:
-                key_char, base = stored_key
+                # A key-up without its matching key-down must not be
+                # re-normalized into an orphan note-release or pedal edge.
+                self._suppressed_hotkey_releases.discard(identity)
+                return
+            key_char, base = stored_key
+            if stored_modifiers is None:
+                stored_modifiers = self._active_modifiers()
 
             if base:
                 self._pressed.discard(base)
