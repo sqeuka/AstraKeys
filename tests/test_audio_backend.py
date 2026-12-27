@@ -310,3 +310,22 @@ def test_audio_player_rejects_invalid_midi_note_numbers_and_velocity():
     assert player._voices == {}
     assert player._voice_refs == {}
 
+
+def test_audio_player_normalizes_non_finite_volume_values():
+    sounddevice = FakeSoundDevice()
+    player = AudioNotePlayer(
+        volume=float("nan"),
+        sounddevice_module=sounddevice,
+    )
+
+    assert player.volume == 0.7
+
+    player.set_volume(float("inf"))
+    assert player.volume == 0.7
+
+    player.set_volume(-0.2)
+    assert player.volume == 0.0
+
+    player.set_volume(1.4)
+    assert player.volume == 1.0
+
