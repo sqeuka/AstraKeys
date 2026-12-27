@@ -35,7 +35,7 @@ def test_audio_player_is_gracefully_disabled_without_sounddevice():
 
     assert player.ok is False
     assert player._ensure_stream() is False
-    player.note_on(60)
+    assert player.note_on(60) is False
     player.note_off(60)
     player.all_notes_off()
     player.close()
@@ -46,6 +46,7 @@ def test_audio_player_opens_one_raw_stream_without_numpy():
     player = AudioNotePlayer(sounddevice_module=sounddevice)
 
     assert player.ok is True
+    assert player.note_on(60) is True
     assert player._ensure_stream() is True
     assert player._ensure_stream() is True
     assert len(sounddevice.streams) == 1
@@ -58,7 +59,7 @@ def test_audio_player_opens_one_raw_stream_without_numpy():
 def test_audio_player_tracks_note_lifecycle_and_closes_stream():
     sounddevice = FakeSoundDevice()
     player = AudioNotePlayer(volume=1.5, sounddevice_module=sounddevice)
-    player.note_on(69, velocity=64)
+    assert player.note_on(69, velocity=64) is True
 
     assert player.volume == 1.0
     assert player._voices[69]["freq"] == 440.0
@@ -187,3 +188,17 @@ def test_audio_callback_falls_back_to_python_buffer_renderer(monkeypatch):
     assert any(abs(sample) > 0.0001 for sample in samples)
     assert all(samples[index] == samples[index + 1] for index in range(0, len(samples), 2))
     assert player._frame == player.BLOCK_SIZE
+
+
+def test_audio_player_reports_when_the_output_stream_cannot_start():
+    class BrokenSoundDevice:
+        def RawOutputStream(self, **_kwargs):
+            raise OSError("simulated output device failure")
+
+    player = AudioNotePlayer(sounddevice_module=BrokenSoundDevice())
+
+    assert player.note_on(60) is False
+    assert player.ok is False
+    assert player._voices == {}
+    assert player._voice_refs == {}
+
