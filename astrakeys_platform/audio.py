@@ -61,10 +61,11 @@ class AudioNotePlayer:
         self._voice_refs: dict[int, int] = {}
         self._frame = 0
         self._stream = None
+        self._stream_close_pending = False
         self._stream_lock = threading.Lock()
 
     def _ensure_stream(self) -> bool:
-        if not self.ok:
+        if not self.ok or self._stream_close_pending:
             return False
         if self._stream is not None:
             return True
@@ -174,25 +175,39 @@ class AudioNotePlayer:
                     voice["release_frame"] = self._frame
             self._voice_refs.clear()
 
-    def close(self) -> None:
-        # Keep note_on outside the close window from stream detachment through
-        # shutdown. A later note_on may reopen a fresh stream normally.
+    def close(self) -> bool:
+        # Keep note_on outside the close window. Retain the stream handle when
+        # close fails so a later runtime shutdown attempt can retry it.
         with self._lifecycle_lock:
             with self._stream_lock:
-                stream, self._stream = self._stream, None
+                stream = self._stream
             with self._voices_lock:
                 self._voices.clear()
                 self._voice_refs.clear()
             if stream is None:
-                return
+                self._stream_close_pending = False
+                return True
+
+            self._stream_close_pending = True
             try:
                 stream.stop()
             except Exception:
+                # A failed stop does not prevent close() from releasing the
+                # underlying device handle.
                 logger.debug("Audio stream stop failed", exc_info=True)
             try:
                 stream.close()
             except Exception:
-                logger.debug("Audio stream close failed", exc_info=True)
+                logger.exception(
+                    "Audio stream close failed; retaining handle for retry"
+                )
+                return False
+
+            with self._stream_lock:
+                if self._stream is stream:
+                    self._stream = None
+            self._stream_close_pending = False
+            return True
 
     @staticmethod
     def _clear_output(outdata) -> None:
