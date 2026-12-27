@@ -83,13 +83,15 @@ class MidiOutputService:
                 self._note_counts.clear()
             return False, str(exc)
 
-    def _send_note_off_locked(self, note: int) -> None:
+    def _send_note_off_locked(self, note: int) -> bool:
         if self._port is None:
-            return
+            return False
         try:
             self._port.send_message([0x80, int(note), 0])
         except Exception as exc:  # noqa: BLE001 - device can disappear during release
             logger.debug("Could not release MIDI note %s: %s", note, exc)
+            return False
+        return True
 
     def _close_locked(self) -> None:
         if self._port is not None:
@@ -107,53 +109,62 @@ class MidiOutputService:
         with self._lock:
             self._close_locked()
 
-    def note_on(self, note: int | None, velocity: int = 100) -> None:
+    def note_on(self, note: int | None, velocity: int = 100) -> bool:
         if note is None:
-            return
+            return False
         try:
             note_number = int(note)
             velocity_number = int(velocity)
         except (TypeError, ValueError, OverflowError):
-            return
+            return False
         if not 0 <= note_number <= 127:
-            return
+            return False
         velocity_number = max(1, min(127, velocity_number))
         with self._lock:
             if self._port is None:
-                return
+                return False
             count = self._note_counts.get(note_number, 0)
             if count == 0:
                 try:
                     self._port.send_message([0x90, note_number, velocity_number])
                 except Exception as exc:  # noqa: BLE001 - device can disappear during playback
                     logger.debug("Could not send MIDI note %s: %s", note_number, exc)
-                    return
+                    return False
             self._note_counts[note_number] = count + 1
+            return True
 
-    def note_off(self, note: int | None) -> None:
+    def note_off(self, note: int | None) -> bool:
         if note is None:
-            return
+            return False
         try:
             note_number = int(note)
         except (TypeError, ValueError, OverflowError):
-            return
+            return False
         if not 0 <= note_number <= 127:
-            return
+            return False
         with self._lock:
-            if self._port is None:
-                return
             count = self._note_counts.get(note_number, 0)
-            if count <= 1:
-                self._send_note_off_locked(note_number)
-                self._note_counts.pop(note_number, None)
-            else:
+            if count <= 0:
+                # Never send an unsolicited note-off for a pitch we do not own.
+                return True
+            if self._port is None:
+                return False
+            if count > 1:
                 self._note_counts[note_number] = count - 1
+                return True
+            if not self._send_note_off_locked(note_number):
+                return False
+            self._note_counts.pop(note_number, None)
+            return True
 
-    def all_notes_off(self) -> None:
+    def all_notes_off(self) -> bool:
         with self._lock:
             if self._port is None:
-                self._note_counts.clear()
-                return
+                return not self._note_counts
+            succeeded = True
             for note in tuple(self._note_counts):
-                self._send_note_off_locked(note)
-            self._note_counts.clear()
+                if self._send_note_off_locked(note):
+                    self._note_counts.pop(note, None)
+                else:
+                    succeeded = False
+            return succeeded

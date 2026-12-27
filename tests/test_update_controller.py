@@ -135,3 +135,40 @@ def test_automatic_catalog_check_finishes_without_download_for_current_version()
 
     assert started == []
     assert host._update_in_progress is False
+
+
+
+def test_old_release_lookup_thread_cannot_clear_a_newer_thread_reference():
+    host = _Host(packaged=True)
+    old_thread = object()
+    current_thread = object()
+    current_worker = object()
+    host._release_lookup_thread = current_thread
+    host._release_lookup_worker = current_worker
+
+    host._clear_release_lookup_thread_if_current(old_thread)
+
+    assert host._release_lookup_thread is current_thread
+    assert host._release_lookup_worker is current_worker
+
+    host._clear_release_lookup_thread_if_current(current_thread)
+    assert host._release_lookup_thread is None
+    assert host._release_lookup_worker is None
+
+
+def test_old_download_thread_cannot_clear_a_newer_thread_reference():
+    host = _Host(packaged=True)
+    old_thread = object()
+    current_thread = object()
+    current_worker = object()
+    host._update_download_thread = current_thread
+    host._update_download_worker = current_worker
+
+    host._clear_update_download_thread_if_current(old_thread)
+
+    assert host._update_download_thread is current_thread
+    assert host._update_download_worker is current_worker
+
+    host._clear_update_download_thread_if_current(current_thread)
+    assert host._update_download_thread is None
+    assert host._update_download_worker is None

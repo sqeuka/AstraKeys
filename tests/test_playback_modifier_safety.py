@@ -975,3 +975,90 @@ def test_audio_preview_does_not_report_success_when_note_on_fails():
     assert bot._active_midi_notes == {}
     assert bot._active_audio_notes == set()
 
+
+
+
+def test_midi_press_failure_does_not_create_an_active_output_route():
+    bot = _bare_bot()
+    bot.lock = RLock()
+    bot.keyboard = None
+    bot.midi_out_enabled = True
+    bot.midi_service = SimpleNamespace(
+        available=True,
+        port=object(),
+        note_on=lambda _note, velocity=100: False,
+    )
+    bot.audio_enabled = False
+    bot.audio_player = None
+    bot._ctrl_active = False
+    bot.active_keys = {}
+    bot._active_midi_notes = {}
+    bot._active_midi_output_keys = set()
+    bot._active_keyboard_keys = set()
+    bot._active_audio_notes = set()
+
+    assert bot._press_key_direct("q") is False
+    assert bot.active_keys == {}
+    assert bot._active_midi_output_keys == set()
+    assert bot._active_midi_notes == {}
+
+
+def test_midi_release_failure_keeps_the_output_route_for_retry():
+    bot = _bare_bot()
+    bot.lock = RLock()
+    bot.keyboard = None
+    bot.midi_out_enabled = True
+    bot.midi_service = SimpleNamespace(
+        available=True,
+        port=object(),
+        note_off=lambda _note: False,
+    )
+    bot.audio_enabled = False
+    bot.audio_player = None
+    bot.active_keys = {"q": True}
+    bot._active_midi_notes = {"q": 53}
+    bot._active_midi_output_keys = {"q"}
+    bot._active_keyboard_keys = set()
+    bot._active_audio_notes = set()
+
+    bot._release_key_direct("q")
+
+    assert bot.active_keys == {"q": True}
+    assert bot._active_midi_output_keys == {"q"}
+    assert bot._active_midi_notes == {"q": 53}
+
+
+def test_release_all_keeps_midi_routes_when_emergency_flush_reports_failure():
+    from threading import Lock
+
+    bot = _bare_bot()
+    bot._ctrl_active = False
+    bot._ctrl_pending = False
+    bot._mistake_lock = RLock()
+    bot._mistake_key_map = {}
+    bot._mistake_key_ref_counts = {}
+    bot._mistake_stale_releases = {}
+    bot._timers_lock = Lock()
+    bot.pending_timers = []
+    bot.lock = RLock()
+    bot.keyboard = None
+    bot.midi_out_enabled = True
+    bot.midi_service = SimpleNamespace(
+        available=True,
+        port=object(),
+        all_notes_off=lambda: False,
+        note_off=lambda _note: False,
+    )
+    bot.audio_enabled = False
+    bot.audio_player = None
+    bot._active_audio_notes = set()
+    bot._active_keyboard_keys = set()
+    bot._active_midi_output_keys = {"q"}
+    bot._active_midi_notes = {"q": 53}
+    bot.active_keys = {"q": True}
+
+    bot.release_all()
+
+    assert bot._active_midi_output_keys == {"q"}
+    assert bot._active_midi_notes == {"q": 53}
+    assert bot.active_keys == {"q": True}

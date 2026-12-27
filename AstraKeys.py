@@ -992,10 +992,10 @@ class RobloxPianoBot(QtCore.QObject):
             self.close_midi_port_locked()
 
     def _midi_note_on(self, note, velocity=100):
-        self.midi_service.note_on(note, velocity=velocity)
+        return self.midi_service.note_on(note, velocity=velocity)
 
     def _midi_note_off(self, note):
-        self.midi_service.note_off(note)
+        return self.midi_service.note_off(note)
 
     def set_audio_enabled(self, enabled: bool) -> None:
         """Toggle audio monitoring and release voices immediately when disabled."""
@@ -1221,7 +1221,11 @@ class RobloxPianoBot(QtCore.QObject):
                 and midi_note is not None
             ):
                 try:
-                    self._midi_note_on(midi_note)
+                    midi_started = self._midi_note_on(midi_note)
+                    if midi_started is False:
+                        logger.warning("MIDI note-on was rejected for %r", key)
+                        rollback_auxiliary_note()
+                        return False
                     self._active_midi_output_keys.add(key)
                     self.active_keys[key] = True
                     return True
@@ -1570,11 +1574,12 @@ class RobloxPianoBot(QtCore.QObject):
             if midi_keys is not None and keyboard_keys is not None:
                 if key in midi_keys:
                     try:
-                        self._midi_note_off(midi_note)
+                        midi_released = self._midi_note_off(midi_note)
                     except Exception as exc:
                         logger.error(f"MIDI release error: {exc}")
                     else:
-                        midi_keys.discard(key)
+                        if midi_released is not False:
+                            midi_keys.discard(key)
 
                 if key in keyboard_keys:
                     base_key, _ = get_keyboard_parts(key)
@@ -1598,15 +1603,20 @@ class RobloxPianoBot(QtCore.QObject):
                 return
 
             # Compatibility path for partially constructed legacy/test objects.
-            self._active_midi_notes.pop(key, None)
             if (self.midi_out_enabled and self.midi_service.available and self.midi_port
                     and midi_note is not None):
                 try:
-                    self._midi_note_off(midi_note)
-                    self.active_keys[key] = False
+                    midi_released = self._midi_note_off(midi_note)
+                    if midi_released is not False:
+                        self._active_midi_notes.pop(key, None)
+                        self.active_keys[key] = False
+                    else:
+                        self.active_keys[key] = True
                 except Exception as exc:
                     logger.error(f"MIDI release error: {exc}")
+                    self.active_keys[key] = True
                 return
+            self._active_midi_notes.pop(key, None)
             base_key, _ = get_keyboard_parts(key)
             if base_key is None or not self.keyboard:
                 self.active_keys[key] = False
@@ -1652,9 +1662,11 @@ class RobloxPianoBot(QtCore.QObject):
 
             if self.midi_out_enabled and self.midi_port:
                 try:
-                    self.midi_service.all_notes_off()
-                    if midi_keys is not None:
+                    midi_flushed = self.midi_service.all_notes_off()
+                    if midi_keys is not None and midi_flushed is not False:
                         midi_keys.clear()
+                    elif midi_flushed is False:
+                        logger.warning("Some MIDI notes remain active after emergency release")
                 except Exception:
                     logger.exception("Could not stop all MIDI notes")
             elif midi_keys:
@@ -1663,11 +1675,12 @@ class RobloxPianoBot(QtCore.QObject):
                 for key in tuple(midi_keys):
                     note = self._active_midi_notes.get(key, key_to_midi(key))
                     try:
-                        self._midi_note_off(note)
+                        midi_released = self._midi_note_off(note)
                     except Exception as exc:
                         logger.error("Could not release MIDI note %r: %s", note, exc)
                     else:
-                        midi_keys.discard(key)
+                        if midi_released is not False:
+                            midi_keys.discard(key)
 
             if keyboard_keys is None:
                 # Legacy instances predating output-route tracking.
