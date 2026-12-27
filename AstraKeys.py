@@ -1822,48 +1822,13 @@ class RobloxPianoBot(QtCore.QObject):
         self._force_release_all = False
 
     def _force_release_everything(self):
+        """Immediately release every output route owned by the application.
+
+        Pedal-up can arrive on the keyboard-listener thread. Reuse the common
+        route-aware emergency path so MIDI-only notes are not sent physical
+        keyboard key-ups and failed releases remain tracked for retry.
         """
-        Немедленно отпускает АБСОЛЮТНО ВСЁ:
-        Ctrl, все обычные ноты, все MIDI-ноты, все голоса audio.
-        Вызывается из listener-потока в момент отпускания педали.
-        """
-        if self._ctrl_active and self.keyboard:
-            try:
-                self.keyboard.release(self.keyboard_backend.key.ctrl_l)
-            except Exception:
-                pass
-            try:
-                self.keyboard.release(self.keyboard_backend.key.ctrl)
-            except Exception:
-                pass
-        self._ctrl_active = False
-        with self._mistake_lock:
-            for source_key in self._mistake_key_map:
-                self._mistake_stale_releases[source_key] = (
-                    self._mistake_stale_releases.get(source_key, 0) + 1
-                )
-            self._mistake_key_map.clear()
-            self._mistake_key_ref_counts.clear()
-        with self.lock:
-            for k in list(self.active_keys.keys()):
-                if self.active_keys.get(k, False) and self.keyboard:
-                    base_key, _ = get_keyboard_parts(k)
-                    if base_key:
-                        try:
-                            self.keyboard.release(base_key)
-                        except Exception:
-                            pass
-                self.active_keys[k] = False
-        if self.audio_enabled and self.audio_player:
-            try:
-                self.audio_player.all_notes_off()
-            except Exception:
-                pass
-        if self.midi_out_enabled and self.midi_port:
-            try:
-                self.midi_service.all_notes_off()
-            except Exception:
-                pass
+        self.release_all()
 
     def _pedal_watchdog(self, stop_event=None):
         """Watch for a missed physical pedal release on Windows."""
