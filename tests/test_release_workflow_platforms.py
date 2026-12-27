@@ -11,6 +11,13 @@ def test_release_workflow_publishes_only_windows_full_and_lite_as_stable():
     assert "needs: [gate, prepare_release, build]" in workflow
     assert "prerelease: false" in workflow
     assert "make_latest: true" in workflow
+    assert "id-token: write" in workflow
+    assert "attestations: write" in workflow
+    assert "Generate Full edition build provenance" in workflow
+    assert "Generate Lite edition build provenance" in workflow
+    assert "subject-path: release/AstraKeys-full.exe" in workflow
+    assert "subject-path: release/AstraKeys-lite.exe" in workflow
+    assert 'git commit -m "chore: clear ${RELEASE_TAG} rebuild marker"' in workflow
     assert "Windows (Full + Lite)" in workflow
     assert "Windows preview" not in workflow
     assert "prerelease: true" not in workflow
