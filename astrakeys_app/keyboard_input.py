@@ -146,6 +146,11 @@ class KeyboardInputRouter:
                 return
 
             identity = self._key_identity(key)
+            # Windows sends repeated WM_KEYDOWN events while a key is held.
+            # A repeated edge must not retrigger a note, pedal, or hotkey.
+            if identity in self._held_modifiers or identity in self._suppressed_hotkey_releases:
+                return
+
             self._held_key_state.press(identity, key_char, base)
             self._held_modifiers[identity] = self._active_modifiers()
             self._pressed.add(base)
