@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import ctypes
 from types import SimpleNamespace
 
 import pytest
@@ -67,7 +68,7 @@ def test_windows_scan_code_controller_sends_physical_qwerty_letter_events():
             "flags": KEYEVENTF_SCANCODE | KEYEVENTF_KEYUP,
         },
     ]
-    assert all(size == INPUT.__sizeof__(INPUT()) for size in user32.input_sizes)
+    assert all(size == ctypes.sizeof(INPUT) for size in user32.input_sizes)
 
 
 def test_windows_scan_code_controller_uses_same_physical_position_for_uppercase():
