@@ -57,31 +57,53 @@ class MidiOutputService:
             return False, "MIDI output port name is empty"
 
         output = None
-        try:
-            with self._lock:
-                self._close_locked()
+        with self._lock:
+            if self._port is not None and self._port_name == normalized_name:
+                return True, None
+
+            # Prepare the replacement before disturbing the current route. A
+            # misspelled, disconnected or busy target must not kill working MIDI.
+            try:
                 output = self._rtmidi.MidiOut()
                 names = list(output.get_ports())
                 try:
                     port_index = names.index(normalized_name)
                 except ValueError as exc:
-                    raise ValueError(f"MIDI output port not found: {normalized_name}") from exc
+                    raise ValueError(
+                        f"MIDI output port not found: {normalized_name}"
+                    ) from exc
                 output.open_port(port_index)
-                self._port = output
-                self._port_name = normalized_name
-            return True, None
-        except Exception as exc:  # noqa: BLE001 - backend errors differ by MIDI driver
-            logger.warning("Could not open MIDI output %r: %s", normalized_name, exc)
-            if output is not None:
+            except Exception as exc:  # noqa: BLE001 - MIDI drivers expose varied errors
+                logger.warning(
+                    "Could not prepare MIDI output %r: %s", normalized_name, exc
+                )
+                if output is not None:
+                    try:
+                        output.close_port()
+                    except Exception:
+                        logger.debug(
+                            "Could not close partially opened MIDI candidate",
+                            exc_info=True,
+                        )
+                return False, str(exc)
+
+            # Do not discard the old device or its note references until every
+            # outstanding note-off has been accepted and the port is closed.
+            if not self._close_locked():
                 try:
                     output.close_port()
                 except Exception:
-                    logger.debug("Could not close partially opened MIDI port", exc_info=True)
-            with self._lock:
-                self._port = None
-                self._port_name = ""
-                self._note_counts.clear()
-            return False, str(exc)
+                    logger.debug(
+                        "Could not close rejected MIDI candidate", exc_info=True
+                    )
+                return (
+                    False,
+                    "Could not release active notes from the current MIDI port",
+                )
+
+            self._port = output
+            self._port_name = normalized_name
+        return True, None
 
     def _send_note_off_locked(self, note: int) -> bool:
         if self._port is None:
@@ -93,21 +115,39 @@ class MidiOutputService:
             return False
         return True
 
-    def _close_locked(self) -> None:
-        if self._port is not None:
-            for note in tuple(self._note_counts):
-                self._send_note_off_locked(note)
-            try:
-                self._port.close_port()
-            except Exception as exc:  # noqa: BLE001 - device can disappear during close
-                logger.debug("Could not close MIDI output port: %s", exc)
+    def _close_locked(self) -> bool:
+        """Close the current port only after all owned notes are released."""
+        if self._port is None:
+            return not self._note_counts
+
+        released_all = True
+        for note in tuple(self._note_counts):
+            if self._send_note_off_locked(note):
+                self._note_counts.pop(note, None)
+            else:
+                released_all = False
+
+        if not released_all:
+            logger.warning(
+                "Keeping MIDI output %r open because note-offs failed: %s",
+                self._port_name,
+                sorted(self._note_counts),
+            )
+            return False
+
+        try:
+            self._port.close_port()
+        except Exception as exc:  # noqa: BLE001 - device can disappear during close
+            logger.debug("Could not close MIDI output port: %s", exc)
+            return False
+
         self._port = None
         self._port_name = ""
-        self._note_counts.clear()
+        return True
 
-    def close_port(self) -> None:
+    def close_port(self) -> bool:
         with self._lock:
-            self._close_locked()
+            return self._close_locked()
 
     def note_on(self, note: int | None, velocity: int = 100) -> bool:
         if note is None:
