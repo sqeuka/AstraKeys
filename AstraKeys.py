@@ -1193,9 +1193,13 @@ class RobloxPianoBot(QtCore.QObject):
             audio_started = False
             if self.audio_enabled and self.audio_player and midi_note is not None:
                 try:
-                    self.audio_player.note_on(midi_note)
-                    audio_started = True
-                    self._active_audio_notes.add(key)
+                    audio_result = self.audio_player.note_on(midi_note)
+                    audio_started = (
+                        audio_result is not False
+                        and bool(getattr(self.audio_player, "ok", True))
+                    )
+                    if audio_started:
+                        self._active_audio_notes.add(key)
                 except Exception as exc:
                     logger.error(f"Audio note-on error: {exc}")
 
