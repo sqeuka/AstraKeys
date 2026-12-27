@@ -6,7 +6,12 @@ import math
 from collections.abc import Iterable, Mapping
 from typing import Any
 
-from .notes import TIMED_MARKER, is_valid_key, key_to_midi
+from .notes import (
+    SHIFT_SYMBOL_MAP,
+    TIMED_MARKER,
+    is_valid_key,
+    key_to_midi,
+)
 
 
 def validate_no_same_key_overlaps(
@@ -30,7 +35,8 @@ def validate_no_same_key_overlaps(
             or duration <= 0
         ):
             raise ValueError("note timing is outside the supported range")
-        intervals.setdefault(key, []).append((start, start + duration, index))
+        physical_key = SHIFT_SYMBOL_MAP.get(key, key.lower())
+        intervals.setdefault(physical_key, []).append((start, start + duration, index))
 
     for key, key_intervals in intervals.items():
         key_intervals.sort(key=lambda item: (item[0], item[1], item[2]))
