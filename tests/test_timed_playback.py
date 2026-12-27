@@ -59,7 +59,6 @@ def test_stop_transport_releases_pedal_through_the_edge_handler():
 
     bot = AstraKeys.RobloxPianoBot.__new__(AstraKeys.RobloxPianoBot)
     AstraKeys.QtCore.QObject.__init__(bot)
-    from types import SimpleNamespace
     bot._transport_state = SimpleNamespace(
         playing=False,
         note_index=0,
