@@ -531,6 +531,21 @@ class TrainerPanel(QtWidgets.QWidget):
         self._active = bool(active)
         self.bot._trainer_active = self._active
 
+    def _release_outputs_before_practice(self) -> bool:
+        """Do not start manual grading while a previous output route is held."""
+        release_all = getattr(self.bot, "release_all", None)
+        if not callable(release_all):
+            return True
+        try:
+            result = release_all()
+        except Exception:
+            _LOGGER.exception("Could not release playback outputs before trainer")
+            result = False
+        if result is False:
+            self.feedback_label.setText(self._tr("shutdown.release_failed"))
+            return False
+        return True
+
     def _playback_worker_is_alive(self) -> bool:
         worker = getattr(self.bot, "playback_thread", None)
         is_alive = getattr(worker, "is_alive", None)
@@ -564,6 +579,8 @@ class TrainerPanel(QtWidgets.QWidget):
         )
         if not notes:
             self.feedback_label.setText(self._tr("trainer.no_notes"))
+            return
+        if not self._release_outputs_before_practice():
             return
         self._session = TrainerSession(notes)
         self._set_trainer_active(True)
@@ -603,6 +620,8 @@ class TrainerPanel(QtWidgets.QWidget):
             or self._playback_worker_is_alive()
         ):
             self.feedback_label.setText(self._tr("trainer.playback_active"))
+            return
+        if not self._release_outputs_before_practice():
             return
         self._session.restart()
         self._set_trainer_active(True)
