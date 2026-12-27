@@ -384,9 +384,11 @@ class WindowsKeyStateBackend:
                     continue
                 modifiers_down = True
                 for flag, modifier_vk in modifier_virtual_keys.items():
-                    if required_modifiers & flag and not (
+                    is_down = bool(
                         int(self._user32.GetAsyncKeyState(modifier_vk)) & 0x8000
-                    ):
+                    )
+                    is_required = bool(required_modifiers & flag)
+                    if is_down != is_required:
                         modifiers_down = False
                         break
                 if modifiers_down:
