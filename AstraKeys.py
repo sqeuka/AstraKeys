@@ -1011,7 +1011,7 @@ class RobloxPianoBot(QtCore.QObject):
         with self.lock:
             if self.audio_enabled and not enabled and self.audio_player:
                 try:
-                    self.audio_player.all_notes_off()
+                    audio_flushed = self.audio_player.all_notes_off()
                 except Exception:
                     # Keep per-note state so later key-up events can still attempt
                     # to release any voice that the device failed to stop here.
@@ -1019,7 +1019,12 @@ class RobloxPianoBot(QtCore.QObject):
                         "Could not stop audio while disabling monitoring"
                     )
                 else:
-                    self._active_audio_notes.clear()
+                    if audio_flushed is not False:
+                        self._active_audio_notes.clear()
+                    else:
+                        logger.warning(
+                            "Audio monitoring remains active for notes that failed to release"
+                        )
             self.audio_enabled = enabled
 
     def set_overlay_window(self, win):
@@ -1617,7 +1622,8 @@ class RobloxPianoBot(QtCore.QObject):
                     logger.error("Audio note-off failed for %s: %s", midi_note, exc)
                 else:
                     if audio_keys is not None:
-                        audio_keys.discard(key)
+                        if audio_result is not False:
+                            audio_keys.discard(key)
 
             # New application instances track routes explicitly. Do not infer
             # the output backend from settings that may have changed mid-note.
@@ -1700,12 +1706,16 @@ class RobloxPianoBot(QtCore.QObject):
                     self.audio_enabled or (audio_keys is not None and audio_keys)
                 ):
                     try:
-                        self.audio_player.all_notes_off()
+                        audio_flushed = self.audio_player.all_notes_off()
                     except Exception:
                         logger.exception("Could not stop all audio notes")
                     else:
-                        if audio_keys is not None:
+                        if audio_keys is not None and audio_flushed is not False:
                             audio_keys.clear()
+                        elif audio_flushed is False:
+                            logger.warning(
+                                "Some audio notes remain active after emergency release"
+                            )
 
                 midi_keys = getattr(self, "_active_midi_output_keys", None)
                 keyboard_keys = getattr(self, "_active_keyboard_keys", None)
