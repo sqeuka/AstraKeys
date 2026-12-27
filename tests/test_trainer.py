@@ -174,6 +174,17 @@ def test_single_timed_note_is_a_baseline_not_a_perfect_rhythm_score():
     assert session.last_timing_error_ms is None
 
 
+def test_mixed_chord_uses_the_same_priority_order_as_playback():
+    note = extract_practice_notes("[J~sd]")[0]
+
+    assert note.keys == ("s", "J", "d")
+    assert note.modifier_groups == (
+        (frozenset({"ctrl"}), ("s",)),
+        (frozenset({"shift"}), ("J",)),
+        (frozenset(), ("d",)),
+    )
+
+
 def test_modifier_chord_is_split_into_ctrl_shift_then_plain_groups():
     note = extract_practice_notes("[d~sJG]")[0]
 
