@@ -14,6 +14,9 @@ from .notes import (
 )
 
 
+MAX_COMPOSITION_BEATS = 100_000.0
+
+
 def validate_no_same_key_overlaps(
     notes: Iterable[Mapping[str, Any]],
 ) -> None:
@@ -28,15 +31,19 @@ def validate_no_same_key_overlaps(
             duration = float(note.get("duration", 1))
         except (TypeError, ValueError, OverflowError) as exc:
             raise ValueError("note timing must be numeric") from exc
+        end = start + duration
         if (
             not math.isfinite(start)
             or not math.isfinite(duration)
+            or not math.isfinite(end)
             or start < 0
             or duration <= 0
+            or start > MAX_COMPOSITION_BEATS
+            or end > MAX_COMPOSITION_BEATS
         ):
             raise ValueError("note timing is outside the supported range")
         physical_key = SHIFT_SYMBOL_MAP.get(key, key.lower())
-        intervals.setdefault(physical_key, []).append((start, start + duration, index))
+        intervals.setdefault(physical_key, []).append((start, end, index))
 
     for key, key_intervals in intervals.items():
         key_intervals.sort(key=lambda item: (item[0], item[1], item[2]))
@@ -74,11 +81,18 @@ def serialize_composition(
             raise ValueError("note timing must be numeric") from exc
         if not math.isfinite(start) or not math.isfinite(duration):
             raise ValueError("note timing must be finite")
-        if start < 0 or duration <= 0 or start > 100_000:
+        end = start + duration
+        if (
+            start < 0
+            or duration <= 0
+            or not math.isfinite(end)
+            or start > MAX_COMPOSITION_BEATS
+            or end > MAX_COMPOSITION_BEATS
+        ):
             raise ValueError("note timing is outside the supported range")
 
         press_ms = round(start * beat_ms, 1)
-        release_ms = round((start + duration) * beat_ms, 1)
+        release_ms = round(end * beat_ms, 1)
         # On a shared timestamp, release an old note before starting the next
         # instance of the same key.
         events.append((press_ms, 1, key))
@@ -104,6 +118,7 @@ def composition_to_midi_notes(
 ) -> list[tuple[int, float, float, int]]:
     """Convert editor notes to (pitch, start_beats, duration_beats, velocity)."""
     source_notes = list(notes)
+    validate_no_same_key_overlaps(source_notes)
     result: list[tuple[int, float, float, int]] = []
     for note in source_notes:
         key = note.get("key")
@@ -120,7 +135,9 @@ def composition_to_midi_notes(
             or not math.isfinite(duration)
             or start < 0
             or duration <= 0
-            or start > 100_000
+            or start + duration > MAX_COMPOSITION_BEATS
+            or not math.isfinite(start + duration)
+            or start > MAX_COMPOSITION_BEATS
         ):
             raise ValueError("note timing is outside the supported range")
         result.append((pitch, start, duration, 100))
