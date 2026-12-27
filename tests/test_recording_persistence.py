@@ -271,3 +271,40 @@ def test_recording_index_can_recover_after_corrupt_file_backup_succeeds(
     assert json.loads(index_path.read_text(encoding="utf-8")) == store.entries
     assert backups[0].read_text(encoding="utf-8") == original
 
+
+def test_midi_exporter_exception_keeps_json_recording_and_removes_partial_sidecar(
+    tmp_path,
+):
+    recordings_dir = tmp_path / "recordings"
+    index_path = tmp_path / "recordings_index.json"
+    index_store = RecordingIndexStore(index_path)
+    file_store = RecordingFileStore(recordings_dir, index_store)
+
+    def fail_after_partial_write(_events, temporary_path):
+        with open(temporary_path, "wb") as target:
+            target.write(b"partial MIDI")
+        raise RuntimeError("simulated MIDI exporter failure")
+
+    name = file_store.save(
+        "Keyboard take",
+        [
+            {"time": 0.0, "key": "q", "action": "press"},
+            {"time": 0.3, "key": "q", "action": "release"},
+        ],
+        midi_exporter=fail_after_partial_write,
+    )
+
+    assert name == "Keyboard take"
+    assert len(index_store.entries) == 1
+    entry = index_store.entries[0]
+    assert entry["midi_file"] is None
+    recording = json.loads(
+        (recordings_dir / entry["json_file"]).read_text(encoding="utf-8")
+    )
+    assert [(event["action"], event["key"]) for event in recording["events"]] == [
+        ("press", "q"),
+        ("release", "q"),
+    ]
+    assert not list(recordings_dir.glob("*.mid"))
+    assert not list(recordings_dir.glob("*.mid.tmp"))
+
