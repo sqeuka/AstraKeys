@@ -448,3 +448,122 @@ def test_single_shifted_note_failure_releases_shift_only_after_successful_down()
     assert bot.active_keys == {}
     assert bot._active_midi_notes == {}
 
+def test_release_all_does_not_send_keyboard_keyups_for_midi_output_notes():
+    from threading import Lock
+
+    bot = _bare_bot()
+    bot._ctrl_active = False
+    bot._ctrl_pending = False
+    bot.keyboard_events = []
+
+    class Keyboard:
+        def release(self, key):
+            bot.keyboard_events.append(key)
+
+    class MidiService:
+        available = True
+        port = object()
+
+        def __init__(self):
+            self.all_notes_off_calls = 0
+
+        def all_notes_off(self):
+            self.all_notes_off_calls += 1
+
+    midi = MidiService()
+    bot.keyboard = Keyboard()
+    bot.midi_service = midi
+    bot.midi_out_enabled = True
+    bot.active_keys = {"q": True}
+    bot._active_keyboard_keys = set()
+    bot._active_midi_output_keys = {"q"}
+    bot._active_midi_notes = {"q": 53}
+    bot._mistake_key_map = {}
+    bot._mistake_key_ref_counts = {}
+    bot._mistake_stale_releases = {}
+    bot._mistake_lock = RLock()
+    bot._timers_lock = Lock()
+    bot.pending_timers = []
+    bot.audio_enabled = False
+    bot.audio_player = None
+    bot.lock = RLock()
+
+    bot.release_all()
+
+    assert midi.all_notes_off_calls == 1
+    assert bot.keyboard_events == []
+    assert bot.active_keys == {}
+    assert bot._active_midi_output_keys == set()
+    assert bot._active_keyboard_keys == set()
+    assert bot._active_midi_notes == {}
+
+
+def test_key_release_uses_original_backend_after_midi_setting_changes():
+    bot = _bare_bot()
+    midi_releases = []
+
+    class Keyboard:
+        def __init__(self):
+            self.events = []
+
+        def release(self, key):
+            self.events.append(key)
+
+    keyboard = Keyboard()
+    bot.keyboard = keyboard
+    bot.midi_service = SimpleNamespace(
+        available=True,
+        port=object(),
+        note_off=midi_releases.append,
+    )
+    bot.midi_out_enabled = False  # Output setting was disabled after key-down.
+    bot.active_keys = {"q": True}
+    bot._active_keyboard_keys = set()
+    bot._active_midi_output_keys = {"q"}
+    bot._active_midi_notes = {"q": 53}
+    bot.audio_enabled = False
+    bot.audio_player = None
+    bot.lock = RLock()
+
+    bot._release_key_direct("q")
+
+    assert midi_releases == [53]
+    assert keyboard.events == []
+    assert bot.active_keys["q"] is False
+    assert bot._active_midi_output_keys == set()
+
+
+def test_key_release_keeps_keyboard_route_after_midi_setting_changes():
+    bot = _bare_bot()
+    midi_releases = []
+
+    class Keyboard:
+        def __init__(self):
+            self.events = []
+
+        def release(self, key):
+            self.events.append(key)
+
+    keyboard = Keyboard()
+    bot.keyboard = keyboard
+    bot.midi_service = SimpleNamespace(
+        available=True,
+        port=object(),
+        note_off=midi_releases.append,
+    )
+    bot.midi_out_enabled = True  # MIDI was enabled after the physical key-down.
+    bot.active_keys = {"q": True}
+    bot._active_keyboard_keys = {"q"}
+    bot._active_midi_output_keys = set()
+    bot._active_midi_notes = {"q": 53}
+    bot.audio_enabled = False
+    bot.audio_player = None
+    bot.lock = RLock()
+
+    bot._release_key_direct("q")
+
+    assert keyboard.events == ["q"]
+    assert midi_releases == []
+    assert bot.active_keys["q"] is False
+    assert bot._active_keyboard_keys == set()
+

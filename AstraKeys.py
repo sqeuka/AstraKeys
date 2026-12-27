@@ -687,6 +687,10 @@ class RobloxPianoBot(QtCore.QObject):
         self.frozen_note_index = 0
         self.mode = 1
         self.active_keys = {}
+        # Remember the output route per held note. Settings and device state
+        # can change while a key is down; key-up must use the original route.
+        self._active_keyboard_keys = set()
+        self._active_midi_output_keys = set()
         self.game_mistakes_enabled = False
         self.game_mistake_percent = 0
         self._mistake_key_map = {}
@@ -1161,6 +1165,7 @@ class RobloxPianoBot(QtCore.QObject):
             ):
                 try:
                     self._midi_note_on(midi_note)
+                    self._active_midi_output_keys.add(key)
                     self.active_keys[key] = True
                     return True
                 except Exception as exc:
@@ -1184,6 +1189,7 @@ class RobloxPianoBot(QtCore.QObject):
                     self.keyboard.press(self.keyboard_backend.key.shift)
                     shift_pressed = True
                 self.keyboard.press(base_key)
+                self._active_keyboard_keys.add(key)
                 self.active_keys[key] = True
                 return True
             except Exception as exc:
@@ -1473,32 +1479,61 @@ class RobloxPianoBot(QtCore.QObject):
                 self._release_key_direct(target)
 
     def _release_key_direct(self, key):
-        """Release one actual key after the mistake router has resolved it."""
-        midi_note = self._active_midi_notes.pop(key, key_to_midi(key))
+        """Release a note through the same output backend that pressed it."""
+        midi_note = self._active_midi_notes.get(key, key_to_midi(key))
         with self.lock:
             if self.audio_enabled and self.audio_player and midi_note is not None:
                 self.audio_player.note_off(midi_note)
+
+            # New application instances track routes explicitly. Do not infer
+            # the output backend from settings that may have changed mid-note.
+            midi_keys = getattr(self, "_active_midi_output_keys", None)
+            keyboard_keys = getattr(self, "_active_keyboard_keys", None)
+            if midi_keys is not None and keyboard_keys is not None:
+                if key in midi_keys:
+                    try:
+                        self._midi_note_off(midi_note)
+                    except Exception as exc:
+                        logger.error(f"MIDI release error: {exc}")
+                    else:
+                        midi_keys.discard(key)
+
+                if key in keyboard_keys:
+                    base_key, _ = get_keyboard_parts(key)
+                    if base_key is not None and self.keyboard:
+                        try:
+                            self.keyboard.release(base_key)
+                        except Exception as exc:
+                            logger.error(f"Release error: {exc}")
+                        else:
+                            keyboard_keys.discard(key)
+                    elif base_key is None or self.keyboard is None:
+                        keyboard_keys.discard(key)
+
+                still_held = key in midi_keys or key in keyboard_keys
+                self.active_keys[key] = still_held
+                if not still_held:
+                    self._active_midi_notes.pop(key, None)
+                return
+
+            # Compatibility path for partially constructed legacy/test objects.
+            self._active_midi_notes.pop(key, None)
             if (self.midi_out_enabled and self.midi_service.available and self.midi_port
                     and midi_note is not None):
                 try:
                     self._midi_note_off(midi_note)
                     self.active_keys[key] = False
-                except Exception as e:
-                    logger.error(f"MIDI release error: {e}")
+                except Exception as exc:
+                    logger.error(f"MIDI release error: {exc}")
                 return
             base_key, _ = get_keyboard_parts(key)
-            if base_key is None:
+            if base_key is None or not self.keyboard:
                 self.active_keys[key] = False
                 return
-            if not self.keyboard:
-                self.active_keys[key] = False
-                return
-            # A safe key-up is preferable to a potentially stuck note after
-            # an interrupted playback cycle.
             try:
                 self.keyboard.release(base_key)
-            except Exception as e:
-                logger.error(f"Release error: {e}")
+            except Exception as exc:
+                logger.error(f"Release error: {exc}")
             self.active_keys[key] = False
 
     def release_all(self):
@@ -1515,27 +1550,66 @@ class RobloxPianoBot(QtCore.QObject):
             try:
                 self.audio_player.all_notes_off()
             except Exception:
-                pass
-        if self.midi_out_enabled and self.midi_port:
-            try:
-                self.midi_service.all_notes_off()
-            except Exception:
-                pass
-        with self._mistake_lock:
-            self._mistake_key_map.clear()
-            self._mistake_key_ref_counts.clear()
-            self._mistake_stale_releases.clear()
+                logger.exception("Could not stop all audio notes")
+
         with self.lock:
-            for k in list(self.active_keys.keys()):
-                if self.active_keys.get(k, False) and self.keyboard:
-                    base_key, _ = get_keyboard_parts(k)
-                    if base_key:
-                        try:
-                            self.keyboard.release(base_key)
-                        except Exception:
-                            pass
+            midi_keys = getattr(self, "_active_midi_output_keys", None)
+            keyboard_keys = getattr(self, "_active_keyboard_keys", None)
+
+            if self.midi_out_enabled and self.midi_port:
+                try:
+                    self.midi_service.all_notes_off()
+                    if midi_keys is not None:
+                        midi_keys.clear()
+                except Exception:
+                    logger.exception("Could not stop all MIDI notes")
+            elif midi_keys:
+                # MIDI output may have been disabled after the notes started.
+                # Still release those notes through the MIDI service.
+                for key in tuple(midi_keys):
+                    note = self._active_midi_notes.get(key, key_to_midi(key))
+                    try:
+                        self._midi_note_off(note)
+                    except Exception as exc:
+                        logger.error("Could not release MIDI note %r: %s", note, exc)
+                    else:
+                        midi_keys.discard(key)
+
+            if keyboard_keys is None:
+                # Legacy instances predating output-route tracking.
+                keyboard_keys = {
+                    key for key, is_active in self.active_keys.items() if is_active
+                }
+            for key in tuple(keyboard_keys):
+                base_key, _ = get_keyboard_parts(key)
+                if base_key and self.keyboard:
+                    try:
+                        self.keyboard.release(base_key)
+                    except Exception as exc:
+                        logger.error("Could not release keyboard key %r: %s", base_key, exc)
+                    else:
+                        if hasattr(self, "_active_keyboard_keys"):
+                            self._active_keyboard_keys.discard(key)
+                else:
+                    if hasattr(self, "_active_keyboard_keys"):
+                        self._active_keyboard_keys.discard(key)
+
+            with self._mistake_lock:
+                self._mistake_key_map.clear()
+                self._mistake_key_ref_counts.clear()
+                self._mistake_stale_releases.clear()
+
+            remaining_midi = set(midi_keys or ())
+            remaining_keyboard = set(
+                getattr(self, "_active_keyboard_keys", set())
+            )
+            remaining = remaining_midi | remaining_keyboard
             self.active_keys.clear()
-            self._active_midi_notes.clear()
+            for key in remaining:
+                self.active_keys[key] = True
+            for key in tuple(self._active_midi_notes):
+                if key not in remaining_midi:
+                    self._active_midi_notes.pop(key, None)
 
     def play_chord(self, chord):
         if not chord:
