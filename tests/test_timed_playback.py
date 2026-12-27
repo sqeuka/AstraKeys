@@ -3,7 +3,7 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import AstraKeys
-from AstraKeys import TIMED_MARKER, BotGUI, RobloxPianoBot
+from AstraKeys import TIMED_MARKER, BotGUI, PlaybackTransportState, RobloxPianoBot
 
 
 def test_roblox_activation_requires_a_found_and_focused_player_window(monkeypatch):
@@ -327,6 +327,10 @@ def test_timed_notes_f1_pauses_and_resumes_without_stopping_or_restarting():
         starts = 0
         stops = 0
 
+        def _toggle_play_locked(self):
+            if self.song.startswith(TIMED_MARKER) and self.is_playback:
+                self.toggle_playback_pause()
+
         def toggle_playback_pause(self):
             self.pause_toggles += 1
 
@@ -562,6 +566,7 @@ def test_start_playback_serializes_concurrent_hotkey_and_gui_starts():
     first_results = []
     bot = RobloxPianoBot.__new__(RobloxPianoBot)
     AstraKeys.QtCore.QObject.__init__(bot)
+    bot._transport_command_lock = RLock()
     bot._playback_start_lock = Lock()
     bot.playback_status_callback = messages.append
     bot._gui_update = lambda: None
@@ -606,6 +611,7 @@ def test_stop_playback_waits_for_an_in_progress_start_transaction():
 
     bot = RobloxPianoBot.__new__(RobloxPianoBot)
     AstraKeys.QtCore.QObject.__init__(bot)
+    bot._transport_command_lock = RLock()
     bot._playback_start_lock = Lock()
     bot.playback_status_callback = lambda _message: None
     bot._gui_update = lambda: None
@@ -621,7 +627,7 @@ def test_stop_playback_waits_for_an_in_progress_start_transaction():
         return True
 
     bot._start_playback_locked = blocking_start
-    bot._stop_playback_locked = stop_action
+    bot._stop_playback_transaction = stop_action
 
     starter = Thread(
         target=lambda: start_results.append(bot.start_playback())
@@ -795,6 +801,7 @@ def test_timed_playback_start_is_blocked_when_previous_output_release_fails():
     bot._transport_command_lock = RLock()
     bot._playback_start_lock = Lock()
     bot._trainer_active = False
+    bot._preview_active = False
     bot.is_playback = False
     bot.playback_events = [{"time": 0.0, "key": "q", "action": "press"}]
     bot.playback_thread = None
@@ -825,6 +832,7 @@ def test_text_playback_start_is_blocked_when_previous_output_release_fails():
     AstraKeys.QtCore.QObject.__init__(bot)
     bot._transport_command_lock = RLock()
     bot._trainer_active = False
+    bot._transport_state = PlaybackTransportState()
     bot.song = "q"
     bot.playing = False
     bot._has_playback_output = lambda **_kwargs: True
