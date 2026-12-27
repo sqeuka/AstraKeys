@@ -544,7 +544,7 @@ class TrainerPanel(QtWidgets.QWidget):
 
     def toggle_training(self):
         with self._transport_command_guard():
-            return self.__toggle_training_locked()
+            return self._toggle_training_locked()
 
     def _toggle_training_locked(self):
         if self._active:
@@ -575,7 +575,7 @@ class TrainerPanel(QtWidgets.QWidget):
 
     def stop_training(self):
         with self._transport_command_guard():
-            return self.__stop_training_locked()
+            return self._stop_training_locked()
 
     def _stop_training_locked(self):
         self._set_trainer_active(False)
@@ -592,7 +592,7 @@ class TrainerPanel(QtWidgets.QWidget):
 
     def restart_training(self):
         with self._transport_command_guard():
-            return self.__restart_training_locked()
+            return self._restart_training_locked()
 
     def _restart_training_locked(self):
         if self._session is None:
