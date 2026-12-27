@@ -70,6 +70,21 @@ def test_serialize_composition_rejects_overlapping_same_key_notes():
         composition_to_midi_notes(notes)
 
 
+@pytest.mark.parametrize(
+    ("first_key", "second_key"),
+    [("q", "Q"), ("1", "!"), ("-", "_"), ("/", "?")],
+)
+def test_serialize_composition_rejects_overlapping_shifted_aliases(
+    first_key, second_key
+):
+    notes = [
+        {"key": first_key, "start": 0.0, "duration": 1.0},
+        {"key": second_key, "start": 0.5, "duration": 1.0},
+    ]
+    with pytest.raises(ValueError, match="overlaps another note"):
+        serialize_composition(notes, bpm=120)
+
+
 def test_serialize_composition_allows_adjacent_same_key_notes():
     result = serialize_composition(
         [
