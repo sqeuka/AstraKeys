@@ -327,7 +327,7 @@ class NoteOverlayWindow(QtWidgets.QWidget):
                 settings.get("target_title", self.target_title)
             )
             target_anchor = settings.get("target_anchor", self.target_anchor)
-            if target_anchor in {
+            if isinstance(target_anchor, str) and target_anchor in {
                 "top-left",
                 "top-right",
                 "bottom-left",
