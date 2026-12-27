@@ -207,7 +207,7 @@ class TimedPlaybackService:
                         # is authoritative. When randomization is enabled,
                         # keep only its per-note start offsets inside this chord.
                         press_with_delays = host._press_chord_with_delays
-                        press_with_delays(
+                        pressed_delays = press_with_delays(
                             [] if ctrl_event else list(chord_str),
                             list(chord_str) if ctrl_event else [],
                             pedal_bound=True,
@@ -218,8 +218,14 @@ class TimedPlaybackService:
                                 or not bool(getattr(host, "hold_star", False))
                             ),
                         )
+                        if isinstance(pressed_delays, Mapping):
+                            for key in pressed_delays:
+                                active_note_refs[key] = (
+                                    active_note_refs.get(key, 0) + 1
+                                )
                         if callable(consume_restart) and consume_restart():
                             host.release_all()
+                            active_note_refs.clear()
                             host.playback_elapsed = 0.0
                             start = time.perf_counter()
                             event_index = 0
