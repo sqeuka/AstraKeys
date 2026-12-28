@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from PyQt6 import QtWidgets
+from PyQt6 import QtCore, QtGui, QtWidgets
 
 from astrakeys_ui.hotkey_settings import HotkeySettingsDialog
 
@@ -80,3 +80,61 @@ def test_hotkey_dialog_accept_calls_injected_save_callback():
     dialog.accept()
 
     assert saved == [DEFAULTS]
+
+def test_hotkey_dialog_rejects_duplicate_shortcut_while_capturing():
+    _get_application()
+    bot = FakeBot()
+    saved = []
+    dialog = _create_dialog(bot, saved)
+    dialog._capturing = ("toggle_play", 0)
+
+    event = QtGui.QKeyEvent(
+        QtCore.QEvent.Type.KeyPress,
+        QtCore.Qt.Key.Key_F2,
+        QtCore.Qt.KeyboardModifier.NoModifier,
+    )
+    dialog.keyPressEvent(event)
+
+    assert bot.hotkeys["toggle_play"] == "f1"
+    assert bot.hotkeys["restart"] == "f2"
+    assert dialog.table.item(0, 1).text() == "f1"
+    assert dialog._capturing == ("toggle_play", 0)
+    assert "F2 restart" in dialog.feedback_label.text()
+    assert saved == []
+    dialog.close()
+
+
+def test_hotkey_dialog_allows_same_key_with_different_modifiers():
+    _get_application()
+    bot = FakeBot()
+    saved = []
+    dialog = _create_dialog(bot, saved)
+    dialog._capturing = ("toggle_play", 0)
+
+    event = QtGui.QKeyEvent(
+        QtCore.QEvent.Type.KeyPress,
+        QtCore.Qt.Key.Key_F2,
+        QtCore.Qt.KeyboardModifier.ControlModifier,
+    )
+    dialog.keyPressEvent(event)
+
+    assert bot.hotkeys["toggle_play"] == "ctrl+f2"
+    assert bot.hotkeys["restart"] == "f2"
+    assert dialog._capturing is None
+    assert dialog.feedback_label.text() == ""
+    dialog.close()
+
+
+def test_hotkey_dialog_does_not_save_existing_duplicate_assignments():
+    _get_application()
+    bot = FakeBot()
+    bot.hotkeys["toggle_play"] = "CTRL+F2"
+    saved = []
+    dialog = _create_dialog(bot, saved)
+
+    dialog.accept()
+
+    assert saved == []
+    assert "F1 play/pause" in dialog.feedback_label.text()
+    dialog.close()
+

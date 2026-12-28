@@ -72,3 +72,33 @@ def test_save_rejects_non_mapping_values(tmp_path):
         pass
     else:
         raise AssertionError("non-mapping hotkey settings must be rejected")
+
+def test_load_falls_back_to_defaults_when_shortcuts_collide_case_insensitively(tmp_path):
+    path = tmp_path / "hotkeys.json"
+    path.write_text(
+        json.dumps(
+            {
+                "toggle_play": "CTRL+F2",
+                "restart": "f2",
+                "next_song": "f8",
+            }
+        ),
+        encoding="utf-8",
+    )
+    store = HotkeyStore(path, DEFAULTS)
+
+    assert store.load() == DEFAULTS
+
+
+def test_save_rejects_duplicate_shortcuts_with_different_modifier_order(tmp_path):
+    path = tmp_path / "hotkeys.json"
+    store = HotkeyStore(path, DEFAULTS)
+    shortcuts = {
+        "toggle_play": "ctrl+shift+f2",
+        "restart": "shift+CTRL+F2",
+        "next_song": "f8",
+    }
+
+    assert store.save(shortcuts) is False
+    assert not path.exists()
+
