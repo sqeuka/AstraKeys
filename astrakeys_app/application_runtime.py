@@ -49,6 +49,10 @@ class ApplicationRuntime:
         self._started = False
         self._stopped = False
         self._shutdown_finalization_ready = False
+        # If a worker outlives the first join timeout, it may emit a final
+        # output edge after the initial release_all(). Retry release once all
+        # managed workers have actually exited, before closing shared devices.
+        self._release_after_worker_exit = False
         self._resources_closing = False
         self._resources_closed = False
 
@@ -156,12 +160,35 @@ class ApplicationRuntime:
             ):
                 return False
             self._resources_closing = True
+            retry_output_release = self._release_after_worker_exit
 
         succeeded = True
+        if retry_output_release:
+            # At least one managed worker was still alive during the initial
+            # shutdown release. Clear any output it may have emitted before
+            # allowing the shared MIDI/audio devices to close.
+            release_all = getattr(self.host, "release_all", None)
+            if callable(release_all):
+                try:
+                    succeeded = release_all() is not False
+                except Exception:
+                    succeeded = False
+                    logger.exception(
+                        "Could not release output after the final worker exited"
+                    )
+            if not succeeded:
+                logger.warning(
+                    "Output routes remain active after worker shutdown; "
+                    "platform resources will remain open for retry"
+                )
+            else:
+                with self._lock:
+                    self._release_after_worker_exit = False
+
         close_resources = getattr(
             self.host, "close_runtime_resources", None
         )
-        if callable(close_resources):
+        if succeeded and callable(close_resources):
             try:
                 result = close_resources()
                 succeeded = result is not False
@@ -282,6 +309,13 @@ class ApplicationRuntime:
                         worker.name,
                         self.join_timeout,
                     )
+
+            # If any managed worker survived its join timeout, it may still
+            # produce output. Record that fact before the release attempt; the
+            # final worker callback will perform one last release before devices
+            # are closed. When no workers remain, this release is already final.
+            with self._lock:
+                self._release_after_worker_exit = bool(self._active_workers)
 
             # Retry every owned output route on each shutdown attempt. The host
             # and platform backends retain state for any release that failed.
