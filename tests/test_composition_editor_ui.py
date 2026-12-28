@@ -603,7 +603,8 @@ def test_composer_quantize_rejects_new_same_key_overlap_without_history():
     editor = CompositionEditorWidget(translate=_translate)
     editor.notes = [
         {"key": "q", "start": 0.24, "duration": 0.3},
-        {"key": "q", "start": 0.56, "duration": 0.1},
+        # Uppercase Q is the Shift alias of the same physical Q key.
+        {"key": "Q", "start": 0.56, "duration": 0.1},
     ]
     editor._render()
     original = [dict(note) for note in editor.notes]
