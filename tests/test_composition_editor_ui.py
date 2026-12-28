@@ -355,6 +355,9 @@ def test_composer_paste_snaps_forward_without_overlapping_selected_note():
 def test_composer_timeline_keeps_long_compositions_visible_and_scrollable():
     app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
     editor = CompositionEditorWidget(translate=_translate)
+    editor.resize(1000, 800)
+    editor.show()
+    app.processEvents()
 
     editor.notes = [{"key": "q", "start": 300.0, "duration": 0.5}]
     editor.next_step = 300.5
