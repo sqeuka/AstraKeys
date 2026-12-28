@@ -307,6 +307,36 @@ class TrainerPanel(QtWidgets.QWidget):
         stats.addWidget(self.duration_label)
         root.addLayout(stats)
 
+        self.error_history_frame = QtWidgets.QFrame()
+        self.error_history_frame.setObjectName("trainer_card")
+        error_history_layout = QtWidgets.QVBoxLayout(self.error_history_frame)
+        error_history_layout.setContentsMargins(10, 7, 10, 8)
+        error_history_layout.setSpacing(5)
+        self.error_history_title = QtWidgets.QLabel(
+            self._tr("trainer.error_history")
+        )
+        self.error_history_title.setObjectName("status_normal")
+        error_history_layout.addWidget(self.error_history_title)
+        self.error_history_list = QtWidgets.QListWidget()
+        self.error_history_list.setObjectName("trainer_error_history_list")
+        self.error_history_list.setMinimumHeight(42)
+        self.error_history_list.setMaximumHeight(132)
+        self.error_history_list.setSelectionMode(
+            QtWidgets.QAbstractItemView.SelectionMode.NoSelection
+        )
+        self.error_history_list.setFocusPolicy(
+            QtCore.Qt.FocusPolicy.NoFocus
+        )
+        self.error_history_list.setHorizontalScrollBarPolicy(
+            QtCore.Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+        )
+        self.error_history_list.setVerticalScrollBarPolicy(
+            QtCore.Qt.ScrollBarPolicy.ScrollBarAsNeeded
+        )
+        error_history_layout.addWidget(self.error_history_list)
+        root.addWidget(self.error_history_frame)
+        self.error_history_frame.hide()
+
         self.feedback_label = QtWidgets.QLabel(self._tr("trainer.ready"))
         self.feedback_label.setObjectName("status_normal")
         self.feedback_label.setWordWrap(True)
@@ -503,6 +533,8 @@ class TrainerPanel(QtWidgets.QWidget):
         self.wrong_label.setText("✕ 0")
         self.accuracy_label.setText("—")
         self.rhythm_label.setText(self._tr("trainer.rhythm_unavailable"))
+        self.duration_label.setText(self._tr("trainer.duration_unavailable"))
+        self._render_mistake_history()
         while self.upcoming_layout.count():
             item = self.upcoming_layout.takeAt(0)
             widget = item.widget()
@@ -601,6 +633,8 @@ class TrainerPanel(QtWidgets.QWidget):
         self.notes_overlay.hide()
         self.start_btn.setText(self._tr("trainer.start"))
         self.feedback_label.setText(self._tr("trainer.stopped"))
+        if self._session is not None:
+            self._render_session()
 
     def deactivate(self):
         """Stop listening when the user leaves the trainer section."""
@@ -717,6 +751,9 @@ class TrainerPanel(QtWidgets.QWidget):
         self._update_feedback_color_control()
         self.target_caption.setText(self._tr("trainer.target_now"))
         self.upcoming_title.setText(self._tr("trainer.next_notes"))
+        self.error_history_title.setText(
+            self._tr("trainer.error_history")
+        )
         self.rhythm_label.setText(
             self._tr("trainer.rhythm_score", score=self._session.timing_accuracy)
             if self._session is not None
@@ -814,3 +851,72 @@ class TrainerPanel(QtWidgets.QWidget):
                 )
             self.upcoming_layout.addWidget(chip)
         self.upcoming_layout.addStretch(1)
+        self._render_mistake_history()
+
+    def _render_mistake_history(self):
+        """Show the completed session's actionable mistake review."""
+        session = self._session
+        if session is None:
+            self.error_history_list.clear()
+            self.error_history_frame.hide()
+            return
+
+        should_show = bool(
+            not self._active and (session.completed or session.mistakes)
+        )
+        self.error_history_list.clear()
+        if not should_show:
+            self.error_history_frame.hide()
+            return
+
+        if not session.mistakes:
+            self.error_history_list.addItem(
+                self._tr("trainer.error_history_empty")
+            )
+        else:
+            for mistake in session.mistakes:
+                if mistake.kind == "wrong_key":
+                    message = self._tr(
+                        "trainer.error_key",
+                        note=mistake.note_number,
+                        expected=mistake.expected,
+                        actual=mistake.actual,
+                    )
+                elif mistake.kind == "wrong_modifier":
+                    message = self._tr(
+                        "trainer.error_modifier",
+                        note=mistake.note_number,
+                        expected=mistake.expected,
+                        actual=mistake.actual,
+                    )
+                elif mistake.kind == "timing":
+                    error_ms = float(mistake.error_ms or 0.0)
+                    direction = self._tr(
+                        "trainer.error_late"
+                        if error_ms > 0
+                        else "trainer.error_early"
+                    )
+                    message = self._tr(
+                        "trainer.error_timing",
+                        note=mistake.note_number,
+                        expected=mistake.expected,
+                        direction=direction,
+                        error_ms=round(abs(error_ms)),
+                    )
+                elif mistake.kind == "duration":
+                    message = self._tr(
+                        "trainer.error_duration",
+                        note=mistake.note_number,
+                        key=mistake.key or mistake.expected,
+                        actual_ms=round(mistake.actual_duration_ms or 0.0),
+                        expected_ms=round(mistake.expected_duration_ms or 0.0),
+                    )
+                else:
+                    _LOGGER.warning(
+                        "Ignoring unknown trainer mistake type: %s",
+                        mistake.kind,
+                    )
+                    continue
+                self.error_history_list.addItem(message)
+
+        self.error_history_frame.setVisible(True)
