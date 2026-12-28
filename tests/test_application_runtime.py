@@ -204,3 +204,27 @@ def test_runtime_closes_host_resources_only_after_all_workers_exit():
 
     assert not worker.is_alive()
     assert host.resource_close_calls == 1
+
+def test_runtime_retries_resource_cleanup_after_transient_failure(monkeypatch):
+    host = FakeRuntimeHost()
+    runtime = ApplicationRuntime(host)
+    attempts = []
+
+    def flaky_close():
+        attempts.append(None)
+        if len(attempts) == 1:
+            raise OSError("device is temporarily busy")
+
+    monkeypatch.setattr(host, "close_runtime_resources", flaky_close)
+
+    runtime.stop()
+    assert len(attempts) == 1
+
+    # A second shutdown pass retries cleanup instead of permanently skipping it.
+    runtime.stop()
+    assert len(attempts) == 2
+
+    # Once cleanup succeeds, additional stop() calls remain idempotent.
+    runtime.stop()
+    assert len(attempts) == 2
+
