@@ -316,20 +316,14 @@ def build_timed_playback_schedule(
             for deadline, key, action, ctrl in native_schedule
         ]
 
-    # Keep the original Python implementation as a complete fallback when the
-    # optional Rust library is missing or fails to load.
-    if playback_limit:
-        prepared = [
-            item for item in prepared
-            if item[0] / playback_speed <= playback_limit
-        ]
-
     # Stable sorting protects playback from malformed ordering without changing
     # the original order of simultaneous press/release events.
     prepared.sort(key=lambda item: (item[0], item[1]))
     if not prepared:
         return []
 
+    # The selected event is the new playback origin, including when seeking
+    # into the middle of a recording. Apply the limit to that rebased timeline.
     origin = prepared[0][0]
     return [
         ScheduledPlaybackEvent(
@@ -339,6 +333,8 @@ def build_timed_playback_schedule(
             ctrl=ctrl,
         )
         for event_time, _order, key, action, ctrl in prepared
+        if not playback_limit
+        or (event_time - origin) / playback_speed <= playback_limit
     ]
 
 def normalize_bpm(value: object, default: int = 120) -> int:
