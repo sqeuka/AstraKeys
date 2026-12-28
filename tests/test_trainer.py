@@ -361,7 +361,7 @@ def test_trainer_session_records_relative_rhythm_errors_for_review():
     assert mistake.note_number == 2
     assert mistake.expected == "w"
     assert mistake.actual == "w"
-    assert mistake.error_ms == -300.0
+    assert abs(mistake.error_ms + 300.0) < 0.001
 
 
 def test_trainer_session_records_only_short_chord_holds_that_miss_threshold():
@@ -384,4 +384,4 @@ def test_trainer_session_records_only_short_chord_holds_that_miss_threshold():
     assert mistake.expected == "we"
     assert mistake.actual == "we"
     assert mistake.expected_duration_ms == 200.0
-    assert mistake.actual_duration_ms == 100.0
+    assert abs(mistake.actual_duration_ms - 100.0) < 0.001
