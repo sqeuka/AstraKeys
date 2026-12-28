@@ -177,18 +177,19 @@ def test_no_pedal_timed_stream_follows_dense_recorded_deadlines_without_bpm_gaps
     monkeypatch,
 ):
     from astrakeys_app import playback_service
+    from astrakeys_core.notes import parse_timed_note_text
 
     host = FakePlaybackHost()
     host.auto_play_no_pedal = True
     host.speed = 2.0
     host.bpm = 60
-    host.playback_events = [
-        {"time": 0.0, "key": "q", "action": "press"},
-        {"time": 0.040, "key": "q", "action": "release"},
-        {"time": 0.041, "key": "w", "action": "press"},
-        {"time": 0.080, "key": "w", "action": "release"},
-        {"time": 0.082, "key": "e", "action": "press"},
-        {"time": 0.120, "key": "e", "action": "release"},
+    host.playback_events = parse_timed_note_text(
+        "q {0g press} q {400g release} "
+        "w {410g press} w {800g release} "
+        "e {820g press} e {1200g release}"
+    )
+    assert [event["time"] for event in host.playback_events] == [
+        0.0, 0.04, 0.041, 0.08, 0.082, 0.12
     ]
     clock = {"now": 100.0}
     deadlines = []
