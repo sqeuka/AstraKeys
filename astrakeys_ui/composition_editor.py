@@ -479,6 +479,7 @@ class CompositionEditorWidget(QtWidgets.QWidget):
         self.notes = []
         self.next_step = 0
         self.selected_index = -1
+        self.selected_indices = []
         self._undo_stack = []
         self._redo_stack = []
         self._clipboard = None
@@ -573,8 +574,10 @@ class CompositionEditorWidget(QtWidgets.QWidget):
         self.grid_combo.currentIndexChanged.connect(self._change_grid)
         self._change_grid(self.grid_combo.currentIndex())
         self.roll.note_selected.connect(self._select_note)
+        self.roll.notes_selected.connect(self._select_notes)
         self.roll.note_drag_started.connect(self._begin_note_drag)
         self.roll.note_dragged.connect(self._move_note)
+        self.roll.notes_dragged.connect(self._move_notes)
         self.roll.note_drag_finished.connect(self._end_note_drag)
         self.roll.step_selected.connect(self._select_step)
         root.addWidget(self.roll_scroll, 1)
@@ -631,11 +634,12 @@ class CompositionEditorWidget(QtWidgets.QWidget):
             copy.deepcopy(self.notes),
             float(self.next_step),
             int(self.selected_index),
+            list(self.selected_indices),
             selected_duration,
         )
 
     def _restore_history_state(self, state):
-        notes, next_step, selected_index, duration = state
+        notes, next_step, selected_index, selected_indices, duration = state
         self.notes = notes
         self.next_step = max(0.0, float(next_step))
         self.selected_index = (
@@ -643,6 +647,15 @@ class CompositionEditorWidget(QtWidgets.QWidget):
             if 0 <= int(selected_index) < len(self.notes)
             else -1
         )
+        self.selected_indices = sorted({
+            int(index)
+            for index in selected_indices
+            if 0 <= int(index) < len(self.notes)
+        })
+        if self.selected_index not in self.selected_indices:
+            self.selected_index = (
+                self.selected_indices[-1] if self.selected_indices else -1
+            )
         self._syncing_duration = True
         self.duration_spin.setValue(float(duration))
         self._syncing_duration = False
@@ -671,22 +684,39 @@ class CompositionEditorWidget(QtWidgets.QWidget):
         if not (modifiers & QtCore.Qt.KeyboardModifier.ControlModifier):
             self.next_step = round(note["start"] + 1.0, 6)
         self.selected_index = len(self.notes) - 1
+        self.selected_indices = [self.selected_index]
         self._render()
         self.status_label.setText(
             self._tr("composer.note_added", key=key, step=self.next_step + 1)
         )
 
     def _select_note(self, index):
-        self.selected_index = int(index)
-        self.next_step = float(self.notes[index]["start"])
-        self._syncing_duration = True
-        self.duration_spin.setValue(float(self.notes[index]["duration"]))
-        self._syncing_duration = False
+        self._select_notes([int(index)], int(index))
+
+    def _select_notes(self, indices, primary_index=-1):
+        self.selected_indices = sorted({
+            int(index)
+            for index in indices
+            if 0 <= int(index) < len(self.notes)
+        })
+        self.selected_index = (
+            int(primary_index)
+            if int(primary_index) in self.selected_indices
+            else (self.selected_indices[-1] if self.selected_indices else -1)
+        )
+        if 0 <= self.selected_index < len(self.notes):
+            selected_note = self.notes[self.selected_index]
+            self.next_step = float(selected_note["start"])
+            self._syncing_duration = True
+            self.duration_spin.setValue(float(selected_note["duration"]))
+            self._syncing_duration = False
         self._render()
 
     def _apply_selected_duration(self, duration):
-        if self._syncing_duration or not (
-            0 <= self.selected_index < len(self.notes)
+        if (
+            self._syncing_duration
+            or len(self.selected_indices) > 1
+            or not 0 <= self.selected_index < len(self.notes)
         ):
             return
         if abs(
@@ -719,23 +749,32 @@ class CompositionEditorWidget(QtWidgets.QWidget):
         self._drag_snapshot_saved = False
 
     def _move_note(self, index, start, key):
-        index = int(index)
-        if not 0 <= index < len(self.notes):
-            return
+        self._move_notes([(int(index), float(start), str(key))])
+
+    def _move_notes(self, updates):
         candidate = copy.deepcopy(self.notes)
-        candidate[index]["start"] = self.roll._snap_beat(max(0.0, float(start)))
-        candidate[index]["key"] = str(key)
+        changed = False
+        for index, start, key in updates:
+            index = int(index)
+            if not 0 <= index < len(candidate):
+                return
+            new_start = self.roll._snap_beat(max(0.0, float(start)))
+            new_key = str(key)
+            if (
+                abs(new_start - float(candidate[index]["start"])) >= 0.001
+                or new_key != candidate[index]["key"]
+            ):
+                candidate[index]["start"] = new_start
+                candidate[index]["key"] = new_key
+                changed = True
+        if not changed:
+            return
         try:
             validate_no_same_key_overlaps(candidate)
         except ValueError:
             self.status_label.setText(self._tr("composer.same_key_overlap"))
             return
 
-        if (
-            abs(candidate[index]["start"] - float(self.notes[index]["start"])) < 0.001
-            and candidate[index]["key"] == self.notes[index]["key"]
-        ):
-            return
         if self._drag_in_progress:
             if not self._drag_snapshot_saved:
                 self._snapshot()
@@ -744,16 +783,21 @@ class CompositionEditorWidget(QtWidgets.QWidget):
             self._snapshot()
 
         self.notes = candidate
-        if index == self.selected_index:
-            self.next_step = float(self.notes[index]["start"])
+        if self.selected_index in {
+            int(index) for index, _start, _key in updates
+        }:
+            self.next_step = float(self.notes[self.selected_index]["start"])
             self._syncing_duration = True
-            self.duration_spin.setValue(float(self.notes[index]["duration"]))
+            self.duration_spin.setValue(
+                float(self.notes[self.selected_index]["duration"])
+            )
             self._syncing_duration = False
         self._render()
 
     def _select_step(self, step):
         self.next_step = self.roll._snap_beat(max(0.0, float(step)))
         self.selected_index = -1
+        self.selected_indices = []
         self._render()
 
     def undo(self):
@@ -773,33 +817,85 @@ class CompositionEditorWidget(QtWidgets.QWidget):
         self._render()
 
     def copy_selected(self):
-        if not 0 <= self.selected_index < len(self.notes):
+        selected = [
+            index for index in self.selected_indices
+            if 0 <= index < len(self.notes)
+        ]
+        if not selected and 0 <= self.selected_index < len(self.notes):
+            selected = [self.selected_index]
+        if not selected:
             self.status_label.setText(self._tr("composer.select_note_to_copy"))
             return
-        self._clipboard = copy.deepcopy(self.notes[self.selected_index])
+
+        ordered = sorted(
+            selected,
+            key=lambda index: (
+                float(self.notes[index]["start"]),
+                index,
+            ),
+        )
+        if len(ordered) == 1:
+            self._clipboard = copy.deepcopy(self.notes[ordered[0]])
+            self.status_label.setText(self._tr("composer.note_copied"))
+        else:
+            base_start = min(float(self.notes[index]["start"]) for index in ordered)
+            self._clipboard = [
+                {
+                    "key": self.notes[index]["key"],
+                    "offset": round(float(self.notes[index]["start"]) - base_start, 6),
+                    "duration": float(self.notes[index]["duration"]),
+                }
+                for index in ordered
+            ]
+            self.status_label.setText(
+                self._tr("composer.notes_copied", count=len(ordered))
+            )
         self._render()
-        self.status_label.setText(self._tr("composer.note_copied"))
 
     def paste_note(self):
         if self._clipboard is None:
             self.status_label.setText(self._tr("composer.clipboard_empty"))
             return
 
-        note = copy.deepcopy(self._clipboard)
-        if 0 <= self.selected_index < len(self.notes):
-            selected = self.notes[self.selected_index]
+        if isinstance(self._clipboard, list):
+            clipboard_notes = copy.deepcopy(self._clipboard)
+        else:
+            clipboard_notes = [
+                {
+                    "key": self._clipboard["key"],
+                    "offset": 0.0,
+                    "duration": float(self._clipboard["duration"]),
+                }
+            ]
+
+        selected = [
+            index for index in self.selected_indices
+            if 0 <= index < len(self.notes)
+        ]
+        if not selected and 0 <= self.selected_index < len(self.notes):
+            selected = [self.selected_index]
+        if selected:
+            selection_end = max(
+                float(self.notes[index]["start"])
+                + float(self.notes[index]["duration"])
+                for index in selected
+            )
             start = self.roll._snap_beat(
-                max(
-                    float(self.next_step),
-                    float(selected["start"]) + float(selected["duration"]),
-                ),
+                max(float(self.next_step), selection_end),
                 direction="ceil",
             )
         else:
             start = self.roll._snap_beat(max(0.0, float(self.next_step)))
 
-        note["start"] = start
-        candidate = [*self.notes, note]
+        pasted_notes = [
+            {
+                "key": note["key"],
+                "start": round(start + float(note["offset"]), 6),
+                "duration": float(note["duration"]),
+            }
+            for note in clipboard_notes
+        ]
+        candidate = [*self.notes, *pasted_notes]
         try:
             validate_no_same_key_overlaps(candidate)
         except ValueError:
@@ -807,26 +903,52 @@ class CompositionEditorWidget(QtWidgets.QWidget):
             return
 
         self._snapshot()
+        first_index = len(self.notes)
         self.notes = candidate
-        self.selected_index = len(self.notes) - 1
-        self.next_step = round(
-            max(start + 1.0, start + float(note["duration"])),
-            6,
+        self.selected_indices = list(
+            range(first_index, first_index + len(pasted_notes))
         )
+        self.selected_index = self.selected_indices[-1]
+        end = max(
+            float(note["start"]) + float(note["duration"])
+            for note in pasted_notes
+        )
+        self.next_step = round(max(start + 1.0, end), 6)
         self._syncing_duration = True
-        self.duration_spin.setValue(float(note["duration"]))
+        self.duration_spin.setValue(
+            float(self.notes[self.selected_index]["duration"])
+        )
         self._syncing_duration = False
         self._render()
-        self.status_label.setText(
-            self._tr("composer.note_pasted", key=note["key"], step=self.next_step + 1)
-        )
+        if len(pasted_notes) == 1:
+            note = pasted_notes[0]
+            self.status_label.setText(
+                self._tr(
+                    "composer.note_pasted",
+                    key=note["key"],
+                    step=self.next_step + 1,
+                )
+            )
+        else:
+            self.status_label.setText(
+                self._tr("composer.notes_pasted", count=len(pasted_notes))
+            )
 
     def delete_selected(self):
-        if not 0 <= self.selected_index < len(self.notes):
+        selected = sorted({
+            index
+            for index in self.selected_indices
+            if 0 <= index < len(self.notes)
+        }, reverse=True)
+        if not selected and 0 <= self.selected_index < len(self.notes):
+            selected = [self.selected_index]
+        if not selected:
             return
         self._snapshot()
-        self.notes.pop(self.selected_index)
+        for index in selected:
+            self.notes.pop(index)
         self.selected_index = -1
+        self.selected_indices = []
         self._render()
 
     def clear(self):
@@ -836,12 +958,16 @@ class CompositionEditorWidget(QtWidgets.QWidget):
         self.notes.clear()
         self.next_step = 0
         self.selected_index = -1
+        self.selected_indices = []
         self._render()
         self.status_label.setText(self._tr("composer.empty"))
 
     def _render(self):
         self.roll.set_composition(
-            self.notes, self.next_step, self.selected_index
+            self.notes,
+            self.next_step,
+            self.selected_index,
+            self.selected_indices,
         )
         self.roll_scroll.ensureVisible(
             int(self.roll.LEFT + self.next_step * self.roll.STEP_WIDTH),
@@ -854,11 +980,14 @@ class CompositionEditorWidget(QtWidgets.QWidget):
         )
         self.undo_btn.setEnabled(bool(self._undo_stack))
         self.redo_btn.setEnabled(bool(self._redo_stack))
-        has_selection = 0 <= self.selected_index < len(self.notes)
+        has_selection = bool(self.selected_indices) or (
+            0 <= self.selected_index < len(self.notes)
+        )
         self.copy_btn.setEnabled(has_selection)
         self.paste_btn.setEnabled(self._clipboard is not None)
         self.delete_btn.setEnabled(has_selection)
         self.clear_btn.setEnabled(bool(self.notes))
+        self.duration_spin.setEnabled(len(self.selected_indices) <= 1)
 
     def retranslate(self):
         current_default = self.name_edit.text() == self._default_name
