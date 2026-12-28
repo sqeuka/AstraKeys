@@ -23,9 +23,19 @@ def _host(existing, *, save_result):
         frozen_note_index=3,
         playback_start_index=2,
         progress=60,
+        playing=True,
+        is_playback=True,
+        current_transpose=0,
+        initial_transpose=0,
         sanitize_song=lambda content: str(content or ""),
+        _log_play_end=lambda: calls.append("log_end"),
+        stop_playback=lambda: (
+            calls.append("stop_playback"),
+            setattr(bot, "is_playback", False),
+        ),
         _reset_ctrl_state=lambda: calls.append("reset_ctrl"),
         _apply_song_profile=lambda: calls.append("profile"),
+        _handle_transpose=lambda _target: calls.append("transpose"),
     )
     host = SimpleNamespace(
         bot=bot,
@@ -38,6 +48,7 @@ def _host(existing, *, save_result):
         ),
         song_input=SimpleNamespace(clear=lambda: calls.append("clear_input")),
         refresh=lambda: calls.append("refresh"),
+        _apply_profile_to_ui=lambda: calls.append("apply_profile_ui"),
         status_label=SimpleNamespace(setText=lambda value: calls.append(("status", value))),
         _song_display_cache="stale",
         _song_display_last_pos=5,
@@ -115,12 +126,17 @@ def test_new_converted_song_becomes_active_only_after_successful_save():
     assert host._song_display_cache is None
     assert host._song_display_last_pos == -1
     assert host.calls == [
-        ("save", [("Imported MIDI", "q w e")]),
+        ("save", [("Current", "q w e"), ("Imported MIDI", "r t y")]),
+        "log_end",
+        "stop_playback",
         "reset_ctrl",
         "profile",
+        "apply_profile_ui",
         "refresh_list",
         "refresh_trainer",
         "clear_input",
         "refresh",
         ("status", "converter.added"),
     ]
+    assert host.bot.playing is False
+    assert host.bot.is_playback is False
