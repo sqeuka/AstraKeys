@@ -205,6 +205,9 @@ class WindowsWindowBackend:
 class WindowsKeyStateBackend:
     """Poll physical key state through GetAsyncKeyState on Windows."""
 
+    # Virtual-key codes for the unshifted US keyboard layout. AstraKeys note
+    # notation is based on physical QWERTY positions, not the active Windows
+    # text layout, so these common keys must not be resolved via VkKeyScanA.
     _KNOWN_VK: ClassVar[dict[str, int]] = {
         "-": 0xBD,
         "=": 0xBB,
@@ -218,6 +221,35 @@ class WindowsKeyStateBackend:
         "\\": 0xDC,
         "`": 0xC0,
     }
+    _SHIFTED_VK: ClassVar[dict[str, int]] = {
+        "!": 0x31,
+        "@": 0x32,
+        "#": 0x33,
+        "$": 0x34,
+        "%": 0x35,
+        "^": 0x36,
+        "&": 0x37,
+        "*": 0x38,
+        "(": 0x39,
+        ")": 0x30,
+        "_": 0xBD,
+        "+": 0xBB,
+        "{": 0xDB,
+        "}": 0xDD,
+        ":": 0xBA,
+        '"': 0xDE,
+        "<": 0xBC,
+        ">": 0xBE,
+        "?": 0xBF,
+        "|": 0xDC,
+        "~": 0xC0,
+    }
+    _VK_SHIFT = 0x10
+    _VK_CONTROL = 0x11
+    _VK_MENU = 0x12
+    _MOD_SHIFT = 0x01
+    _MOD_CONTROL = 0x02
+    _MOD_ALT = 0x04
 
     def __init__(
         self,
@@ -243,25 +275,52 @@ class WindowsKeyStateBackend:
     def available(self) -> bool:
         return self._user32 is not None
 
-    def _virtual_key(self, key: str) -> int | None:
+    def _virtual_key(self, key: str) -> tuple[int, int] | None:
+        """Return (virtual-key, required modifier flags) for a notation key."""
         if key in self._KNOWN_VK:
-            return self._KNOWN_VK[key]
+            return self._KNOWN_VK[key], 0
+        if key in self._SHIFTED_VK:
+            return self._SHIFTED_VK[key], self._MOD_SHIFT
         if len(key) != 1:
             return None
-        normalized = key.lower()
-        if "a" <= normalized <= "z":
-            return ord(normalized.upper())
+
+        # Preserve physical QWERTY mapping regardless of the active Windows
+        # input language. Uppercase notation means Shift + the same letter.
+        if "a" <= key <= "z" or "A" <= key <= "Z":
+            return ord(key.upper()), self._MOD_SHIFT if key.isupper() else 0
         if "0" <= key <= "9":
-            return ord(key)
+            return ord(key), 0
+
         try:
             value = int(self._user32.VkKeyScanA(ord(key)))
             if value == -1:
                 return None
-            virtual_key = value & 0xFF
-            return virtual_key or None
+            scan = value & 0xFFFF
+            virtual_key = scan & 0xFF
+            modifiers = (scan >> 8) & 0xFF
+            return (virtual_key, modifiers) if virtual_key else None
         except Exception as exc:  # noqa: BLE001 - key may not map in the active layout
             logger.debug("Could not resolve virtual key for %r: %s", key, exc)
             return None
+
+    def _is_key_down(self, virtual_key: int) -> bool:
+        try:
+            return bool(int(self._user32.GetAsyncKeyState(virtual_key)) & 0x8000)
+        except Exception as exc:  # noqa: BLE001 - polling can fail for a single key
+            logger.debug("Could not poll virtual key %s: %s", virtual_key, exc)
+            return False
+
+    def _required_modifiers_down(self, modifiers: int) -> bool:
+        required = (
+            (self._MOD_SHIFT, self._VK_SHIFT),
+            (self._MOD_CONTROL, self._VK_CONTROL),
+            (self._MOD_ALT, self._VK_MENU),
+        )
+        return all(
+            self._is_key_down(virtual_key)
+            for flag, virtual_key in required
+            if modifiers & flag
+        )
 
     def any_pressed(self, keys: Iterable[str]) -> bool:
         if not self.available:
@@ -271,16 +330,14 @@ class WindowsKeyStateBackend:
         if current_keys != self._cached_keys:
             self._cached_vk = {}
             for key in current_keys:
-                virtual_key = self._virtual_key(key)
-                if virtual_key is not None:
-                    self._cached_vk[key] = virtual_key
+                mapping = self._virtual_key(key)
+                if mapping is not None:
+                    self._cached_vk[key] = mapping
             self._cached_keys = current_keys
 
-        for virtual_key in self._cached_vk.values():
-            try:
-                if int(self._user32.GetAsyncKeyState(virtual_key)) & 0x8000:
-                    return True
-            except Exception as exc:  # noqa: BLE001 - polling can fail for a single key
-                logger.debug("Could not poll virtual key %s: %s", virtual_key, exc)
+        for virtual_key, required_modifiers in self._cached_vk.values():
+            if not self._required_modifiers_down(required_modifiers):
                 continue
+            if self._is_key_down(virtual_key):
+                return True
         return False
