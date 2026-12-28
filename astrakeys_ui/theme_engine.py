@@ -75,6 +75,9 @@ THEMES = {
         "#f4f1e9", "#ebe7dc", "#fffdf8", "#f8f6ef", "#ffffff",
         "#28312f", "#566d62", "#536b60",
         "#4a6e5d", "#426b56", "#365846", "#fffdf8", "#d9e0da",
+        danger="#a8322a",
+        danger_hover="#9f3028",
+        success="#386b48",
     ),
 }
 
