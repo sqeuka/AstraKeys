@@ -184,3 +184,93 @@ def test_composer_requests_mid_export_with_notes_tempo_and_path(monkeypatch):
     )]
     editor.deleteLater()
     app.processEvents()
+
+
+
+def test_composer_redo_restores_undone_changes_and_new_edit_clears_redo():
+    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    editor = CompositionEditorWidget(translate=_translate)
+
+    editor._add_from_keyboard("q", QtCore.Qt.KeyboardModifier.NoModifier)
+    editor._add_from_keyboard("w", QtCore.Qt.KeyboardModifier.NoModifier)
+    assert len(editor.notes) == 2
+
+    editor.undo()
+    assert [note["key"] for note in editor.notes] == ["q"]
+    assert editor.redo_btn.isEnabled()
+
+    editor.redo()
+    assert [note["key"] for note in editor.notes] == ["q", "w"]
+    assert not editor.redo_btn.isEnabled()
+
+    editor.undo()
+    editor._add_from_keyboard("e", QtCore.Qt.KeyboardModifier.NoModifier)
+    assert [note["key"] for note in editor.notes] == ["q", "e"]
+    assert not editor.redo_btn.isEnabled()
+
+    editor.deleteLater()
+    app.processEvents()
+
+
+def test_composer_copies_and_pastes_selected_note_adjacent_to_it():
+    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    editor = CompositionEditorWidget(translate=_translate)
+
+    editor._add_from_keyboard("q", QtCore.Qt.KeyboardModifier.NoModifier)
+    editor._select_note(0)
+    editor.copy_selected()
+
+    assert editor._clipboard == {
+        "key": "q",
+        "start": 0,
+        "duration": 1.0,
+    }
+    assert editor.paste_btn.isEnabled()
+
+    editor.paste_note()
+
+    assert editor.notes == [
+        {"key": "q", "start": 0, "duration": 1.0},
+        {"key": "q", "start": 1.0, "duration": 1.0},
+    ]
+    assert editor.selected_index == 1
+    assert editor.next_step == 2.0
+
+    editor.undo()
+    assert len(editor.notes) == 1
+    editor.redo()
+    assert len(editor.notes) == 2
+
+    editor.deleteLater()
+    app.processEvents()
+
+
+def test_composer_rejects_pasting_a_clipboard_note_into_an_overlapping_interval():
+    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    editor = CompositionEditorWidget(translate=_translate)
+
+    editor._add_from_keyboard("q", QtCore.Qt.KeyboardModifier.NoModifier)
+    editor.copy_selected()
+    editor._select_step(0)
+    editor.paste_note()
+
+    assert len(editor.notes) == 1
+    assert editor.status_label.text() == "composer.same_key_overlap"
+    assert editor.undo_btn.isEnabled() is False
+
+    editor.deleteLater()
+    app.processEvents()
+
+
+def test_composer_shows_clear_clipboard_feedback_when_paste_is_used_without_copy():
+    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    editor = CompositionEditorWidget(translate=_translate)
+
+    assert editor.paste_btn.isEnabled() is False
+    editor.paste_note()
+
+    assert editor.notes == []
+    assert editor.status_label.text() == "composer.clipboard_empty"
+
+    editor.deleteLater()
+    app.processEvents()
