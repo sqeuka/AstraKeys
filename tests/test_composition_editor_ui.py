@@ -303,3 +303,52 @@ def test_composer_undo_and_redo_restore_selected_note_duration():
 
     editor.deleteLater()
     app.processEvents()
+
+def test_composer_grid_controls_note_snapping_and_short_durations():
+    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    editor = CompositionEditorWidget(translate=_translate)
+
+    assert editor.grid_combo.currentText() == "1/16"
+    assert editor.roll.snap_beats == 0.25
+
+    editor.grid_combo.setCurrentIndex(editor.grid_combo.findData(0.125))
+    assert editor.roll.snap_beats == 0.125
+    assert editor.duration_spin.singleStep() == 0.125
+    assert editor.duration_spin.minimum() == 0.125
+
+    editor._select_step(0.31)
+    assert editor.next_step == 0.25
+    editor._add_from_keyboard("q", QtCore.Qt.KeyboardModifier.NoModifier)
+    assert editor.notes[0]["start"] == 0.25
+    assert editor.next_step == 1.25
+
+    editor._move_note(0, 0.37, "w")
+    assert editor.notes[0]["start"] == 0.375
+    assert editor.notes[0]["key"] == "w"
+
+    editor.duration_spin.setValue(0.125)
+    assert editor.notes[0]["duration"] == 0.125
+
+    editor.deleteLater()
+    app.processEvents()
+
+
+def test_composer_paste_snaps_forward_without_overlapping_selected_note():
+    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    editor = CompositionEditorWidget(translate=_translate)
+    editor.grid_combo.setCurrentIndex(editor.grid_combo.findData(0.125))
+
+    editor._add_from_keyboard("q", QtCore.Qt.KeyboardModifier.NoModifier)
+    editor._select_note(0)
+    editor.duration_spin.setValue(0.3)
+    editor.copy_selected()
+    editor.paste_note()
+
+    assert editor.notes[1]["start"] == 1.375
+    assert editor.notes[1]["start"] >= (
+        editor.notes[0]["start"] + editor.notes[0]["duration"]
+    )
+
+    editor.deleteLater()
+    app.processEvents()
+
