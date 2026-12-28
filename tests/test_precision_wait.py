@@ -186,3 +186,57 @@ def test_wait_until_uses_native_spin_for_the_final_short_window(monkeypatch):
     assert len(waits) == 1
     assert waits[0] == 400_000
 
+class RetryingCloseKernel32(FakeKernel32):
+    def __init__(self):
+        super().__init__()
+        self.close_results = [False, True]
+
+    def CloseHandle(self, handle):
+        self.closed.append(handle)
+        return self.close_results.pop(0)
+
+
+def test_close_preserves_timer_handle_when_windows_closehandle_fails():
+    import pytest
+
+    api = RetryingCloseKernel32()
+    waiter = PrecisionWaiter(platform_name="Windows", kernel32=api)
+
+    with pytest.raises(OSError, match="CloseHandle failed"):
+        waiter.close()
+
+    assert waiter.waitable_timer_available is True
+    assert api.closed == [123]
+
+    waiter.close()
+
+    assert waiter.waitable_timer_available is False
+    assert api.closed == [123, 123]
+
+
+def test_close_preserves_timer_handle_when_closehandle_raises():
+    import pytest
+
+    class RaisingCloseKernel32(FakeKernel32):
+        def __init__(self):
+            super().__init__()
+            self.fail = True
+
+        def CloseHandle(self, handle):
+            self.closed.append(handle)
+            if self.fail:
+                self.fail = False
+                raise OSError("temporary handle failure")
+            return True
+
+    api = RaisingCloseKernel32()
+    waiter = PrecisionWaiter(platform_name="Windows", kernel32=api)
+
+    with pytest.raises(OSError, match="Could not close"):
+        waiter.close()
+
+    assert waiter.waitable_timer_available is True
+    waiter.close()
+    assert waiter.waitable_timer_available is False
+    assert api.closed == [123, 123]
+
