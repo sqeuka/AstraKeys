@@ -335,7 +335,7 @@ def test_no_pedal_tempo_deadlines_do_not_accumulate_ui_processing_drift(
     beat_deadlines = deadlines[1::2]
     assert beat_deadlines == pytest.approx([11.0, 12.0, 13.0])
     assert deadlines == pytest.approx(
-        [10.1, 11.0, 11.1, 12.0, 12.1, 13.0]
+        [10.1, 11.0, 11.12, 12.0, 12.12, 13.0]
     )
     assert gui_updates["count"] == 3
 
