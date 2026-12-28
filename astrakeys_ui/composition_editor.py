@@ -115,8 +115,10 @@ class PianoRollWidget(QtWidgets.QWidget):
     """Scrollable piano-roll canvas displaying notes as timed coloured blocks."""
 
     note_selected = QtCore.pyqtSignal(int)
+    notes_selected = QtCore.pyqtSignal(object, int)
     note_drag_started = QtCore.pyqtSignal(int)
     note_dragged = QtCore.pyqtSignal(int, float, str)
+    notes_dragged = QtCore.pyqtSignal(object)
     note_drag_finished = QtCore.pyqtSignal()
     step_selected = QtCore.pyqtSignal(float)
 
@@ -133,6 +135,7 @@ class PianoRollWidget(QtWidgets.QWidget):
         self._note_starts = []
         self._max_note_duration = 0.0
         self.selected_index = -1
+        self.selected_indices = set()
         self.next_step = 0
         self.steps = 16
         self.snap_beats = 0.25
@@ -164,7 +167,13 @@ class PianoRollWidget(QtWidgets.QWidget):
         )
         self.resize(self.minimumSizeHint())
 
-    def set_composition(self, notes, next_step, selected_index=-1):
+    def set_composition(
+        self,
+        notes,
+        next_step,
+        selected_index=-1,
+        selected_indices=None,
+    ):
         self.notes = list(notes)
         self._note_order = sorted(
             (
@@ -181,6 +190,17 @@ class PianoRollWidget(QtWidgets.QWidget):
         )
         self.next_step = max(0.0, float(next_step))
         self.selected_index = int(selected_index)
+        if selected_indices is None:
+            selected_indices = (
+                [self.selected_index]
+                if 0 <= self.selected_index < len(self.notes)
+                else []
+            )
+        self.selected_indices = {
+            int(index)
+            for index in selected_indices
+            if 0 <= int(index) < len(self.notes)
+        }
         self._refresh_size()
         self.update()
 
@@ -302,7 +322,7 @@ class PianoRollWidget(QtWidgets.QWidget):
             width = max(8.0, float(note["duration"]) * self.STEP_WIDTH - 4)
             rect = QtCore.QRectF(x, y, width, self.ROW_HEIGHT - 4)
             fill = QtGui.QColor(accent)
-            if index == self.selected_index:
+            if index in self.selected_indices:
                 fill = fill.lighter(145)
             painter.setPen(QtGui.QPen(fill.darker(125), 1))
             painter.setBrush(fill)
@@ -342,14 +362,43 @@ class PianoRollWidget(QtWidgets.QWidget):
             if left <= x <= right and top <= y <= bottom:
                 selected = index
                 break
-        if selected >= 0:
-            self.note_selected.emit(selected)
-            note = self.notes[selected]
+
+        control_pressed = bool(
+            event.modifiers() & QtCore.Qt.KeyboardModifier.ControlModifier
+        )
+        if selected >= 0 and control_pressed:
+            indices = set(self.selected_indices)
+            if selected in indices:
+                indices.remove(selected)
+            else:
+                indices.add(selected)
+            primary = (
+                selected
+                if selected in indices
+                else (max(indices) if indices else -1)
+            )
+            self._drag_context = None
+            self._drag_changed = False
+            self.notes_selected.emit(sorted(indices), primary)
+        elif selected >= 0:
+            if selected not in self.selected_indices:
+                self.note_selected.emit(selected)
+                selected_indices = [selected]
+            else:
+                selected_indices = sorted(self.selected_indices)
+                if selected != self.selected_index:
+                    self.notes_selected.emit(selected_indices, selected)
             self._drag_context = (
-                selected,
+                selected_indices,
                 point,
-                float(note["start"]),
-                str(note["key"]),
+                [
+                    (
+                        index,
+                        float(self.notes[index]["start"]),
+                        str(self.notes[index]["key"]),
+                    )
+                    for index in selected_indices
+                ],
             )
             self._drag_changed = False
         elif x >= self.LEFT:
@@ -363,28 +412,53 @@ class PianoRollWidget(QtWidgets.QWidget):
         ):
             super().mouseMoveEvent(event)
             return
-        index, origin, original_start, original_key = self._drag_context
+        indices, origin, original_notes = self._drag_context
         point = event.position()
         beat_delta = self._snap_beat(
             (point.x() - origin.x()) / self.STEP_WIDTH
         )
-        original_row = self._rows.get(original_key, 0)
         row_delta = round((point.y() - origin.y()) / self.ROW_HEIGHT)
-        target_row = max(
-            0, min(len(self._ordered_keys) - 1, original_row + row_delta)
-        )
-        new_start = self._snap_beat(max(0.0, original_start + beat_delta))
-        new_key = self._ordered_keys[target_row]
-        note = self.notes[index]
-        if (
-            abs(new_start - float(note["start"])) < 0.001
-            and new_key == note["key"]
-        ):
+
+        if len(original_notes) > 1:
+            earliest_start = min(start for _index, start, _key in original_notes)
+            beat_delta = max(beat_delta, -earliest_start)
+            top_limit = -min(
+                self._rows.get(key, 0) for _index, _start, key in original_notes
+            )
+            bottom_limit = min(
+                len(self._ordered_keys) - 1 - self._rows.get(key, 0)
+                for _index, _start, key in original_notes
+            )
+            row_delta = max(top_limit, min(bottom_limit, row_delta))
+
+        updates = []
+        for index, original_start, original_key in original_notes:
+            original_row = self._rows.get(original_key, 0)
+            target_row = max(
+                0,
+                min(len(self._ordered_keys) - 1, original_row + row_delta),
+            )
+            new_start = self._snap_beat(
+                max(0.0, original_start + beat_delta)
+            )
+            new_key = self._ordered_keys[target_row]
+            current = self.notes[index]
+            if (
+                abs(new_start - float(current["start"])) >= 0.001
+                or new_key != current["key"]
+            ):
+                updates.append((index, new_start, new_key))
+
+        if not updates:
             return
         if not self._drag_changed:
-            self.note_drag_started.emit(index)
+            self.note_drag_started.emit(indices[0])
             self._drag_changed = True
-        self.note_dragged.emit(index, new_start, new_key)
+        if len(indices) == 1:
+            index, start, key = updates[0]
+            self.note_dragged.emit(index, start, key)
+        else:
+            self.notes_dragged.emit(updates)
 
     def mouseReleaseEvent(self, event):
         self._drag_context = None
