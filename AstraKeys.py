@@ -3240,7 +3240,7 @@ class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
         if not 0 <= index < len(self.bot.playlist):
             return
         _name, content = self.bot.playlist[index]
-        dialog = SongNotesEditorDialog(content, self)
+        dialog = SongNotesEditorDialog(content, self, translate=tr)
         dialog.seek_requested.connect(
             lambda offset: self._seek_song_note(index, offset)
         )
@@ -3275,16 +3275,29 @@ class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
     def _save_edited_song(self, index, updated, start_offset=0):
         if not 0 <= index < len(self.bot.playlist):
             return
+
+        name, old_content = self.bot.playlist[index]
+        is_current = index == self.bot.song_index
+        previous_playback_state = (
+            self.bot.song,
+            self.bot.note_index,
+            self.bot.playback_start_index,
+            self.bot.progress,
+            self.bot.frozen_note_index,
+        ) if is_current else None
+
+        # Stop output before changing the current event stream. A failed disk
+        # save must restore its logical cursor without resuming held keys.
         self.bot.playing = False
         if self.bot.is_playback:
             self.bot.stop_playback()
         self.bot.release_all()
-        name, old_content = self.bot.playlist[index]
+
         self.bot.playlist[index] = (name, updated)
         item = self.song_list.item(index)
         if item is not None:
             item.setData(QtCore.Qt.ItemDataRole.UserRole, updated)
-        if index == self.bot.song_index:
+        if is_current:
             self.bot.song = updated
             self.bot.note_index = max(0, min(int(start_offset), len(updated)))
             self.bot.playback_start_index = self._timed_playback_event_index(
@@ -3295,24 +3308,39 @@ class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
             )
             self.bot.frozen_note_index = self.bot.note_index
             self.bot._reset_ctrl_state()
-        if not self._save_playlist_silent():
+
+        try:
+            saved = bool(self._save_playlist_silent())
+        except Exception:
+            logger.exception("Could not save edited playlist entry")
+            saved = False
+
+        if not saved:
             self.bot.playlist[index] = (name, old_content)
             if item is not None:
                 item.setData(QtCore.Qt.ItemDataRole.UserRole, old_content)
-            if index == self.bot.song_index:
-                self.bot.song = old_content
-                self.bot.note_index = 0
-                self.bot.progress = 0
-                self.bot.frozen_note_index = 0
+            if is_current and previous_playback_state is not None:
+                (
+                    self.bot.song,
+                    self.bot.note_index,
+                    self.bot.playback_start_index,
+                    self.bot.progress,
+                    self.bot.frozen_note_index,
+                ) = previous_playback_state
+                self.bot._reset_ctrl_state()
             QtWidgets.QMessageBox.warning(
                 self, tr("ui.error"), tr("playlist.save_failed")
             )
             self.refresh()
-            return
+            return False
+
         self._song_display_cache = None
         self._song_display_last_pos = -1
         self.refresh()
+        if hasattr(self, "trainer_panel"):
+            self.trainer_panel.refresh_songs()
         self.status_label.setText(tr("player.notes_saved"))
+        return True
 
     def toggle_recording(self):
         if self.bot.is_recording:
