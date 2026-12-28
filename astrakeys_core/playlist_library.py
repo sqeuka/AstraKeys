@@ -292,6 +292,43 @@ def load_bundled_playlist(path: str | Path) -> tuple[list[tuple[str, str]], str]
     return songs, hashlib.sha256(compressed).hexdigest()
 
 
+def normalize_playlist_entries(
+    entries: Iterable[object],
+    sanitize: Callable[[str], object],
+) -> list[tuple[str, str]]:
+    """Normalize saved JSON playlist records without letting one bad row abort loading.
+
+    The legacy `song` field remains supported. Non-string/empty note values,
+    invalid objects and entries rejected by the supplied sanitizer are skipped.
+    """
+    if not callable(sanitize):
+        raise TypeError("sanitize must be callable")
+
+    normalized: list[tuple[str, str]] = []
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+
+        content = entry.get("content")
+        if not isinstance(content, str) or not content.strip():
+            content = entry.get("song")
+        if not isinstance(content, str) or not content.strip():
+            continue
+
+        try:
+            cleaned = sanitize(content)
+        except (TypeError, ValueError, UnicodeError):
+            continue
+        if not isinstance(cleaned, str) or not cleaned.strip():
+            continue
+
+        raw_name = entry.get("name")
+        name = raw_name.strip() if isinstance(raw_name, str) else ""
+        normalized.append((name or "Song", cleaned))
+
+    return normalized
+
+
 def song_fingerprint(content: str) -> str:
     """Stable identity for a song's converted note sequence."""
     normalized = content.strip().replace("\r\n", "\n")
