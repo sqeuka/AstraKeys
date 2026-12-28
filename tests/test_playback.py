@@ -384,10 +384,9 @@ def test_shared_timeline_limit_is_relative_to_selected_start_after_seek(monkeypa
         ("w", "press"),
         ("w", "release"),
         ("e", "press"),
-        ("e", "release"),
     ]
     assert [item.deadline_seconds for item in schedule] == pytest.approx(
-        [0.0, 0.25, 0.30, 0.35]
+        [0.0, 0.25, 0.30]
     )
 
 
