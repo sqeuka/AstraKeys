@@ -74,6 +74,11 @@ def test_converted_song_does_not_change_playlist_or_active_song_when_save_fails(
         "warning",
         lambda *args: warnings.append(args),
     )
+    monkeypatch.setattr(
+        AstraKeys,
+        "tr",
+        lambda key, **values: key.format(**values) if values else key,
+    )
     original = [("Current", "q w e")]
     host = _host(original, save_result=False)
 
@@ -101,8 +106,13 @@ def test_converted_song_does_not_change_playlist_or_active_song_when_save_fails(
     assert warnings[0][2] == "playlist.save_failed"
 
 
-def test_new_converted_song_becomes_active_only_after_successful_save():
+def test_new_converted_song_becomes_active_only_after_successful_save(monkeypatch):
     _app()
+    monkeypatch.setattr(
+        AstraKeys,
+        "tr",
+        lambda key, **values: key.format(**values) if values else key,
+    )
     host = _host([("Current", "q w e")], save_result=True)
 
     result = AstraKeys.BotGUI._add_converted_song(
