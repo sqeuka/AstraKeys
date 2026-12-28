@@ -192,12 +192,12 @@ class PianoRollWidget(QtWidgets.QWidget):
         self.update()
 
     def _snap_beat(self, beat, *, direction="nearest"):
-        units = max(0.0, float(beat)) / self.snap_beats
+        units = float(beat) / self.snap_beats
         if direction == "ceil":
             units = math.ceil(units - 1e-9)
         else:
             units = round(units)
-        return round(max(0.0, units * self.snap_beats), 6)
+        return round(units * self.snap_beats, 6)
 
     def minimumSizeHint(self):
         return QtCore.QSize(
@@ -364,7 +364,7 @@ class PianoRollWidget(QtWidgets.QWidget):
         target_row = max(
             0, min(len(self._ordered_keys) - 1, original_row + row_delta)
         )
-        new_start = self._snap_beat(original_start + beat_delta)
+        new_start = self._snap_beat(max(0.0, original_start + beat_delta))
         new_key = self._ordered_keys[target_row]
         note = self.notes[index]
         if (
