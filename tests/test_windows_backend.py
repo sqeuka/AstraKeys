@@ -14,6 +14,7 @@ class FakeWin32Gui:
             6: {"title": "Desktop", "visible": True, "minimized": False, "bounds": (0, 0, 100, 100), "class": "Progman"},
         }
         self.activated = []
+        self.foreground_result = True
 
     def EnumWindows(self, callback, extra):
         for handle in self.windows:
@@ -42,6 +43,7 @@ class FakeWin32Gui:
 
     def SetForegroundWindow(self, handle):
         self.activated.append(("focus", handle))
+        return self.foreground_result
 
 
 class FakeUser32:
@@ -231,3 +233,79 @@ def test_physical_key_backend_does_not_match_unshifted_key_when_shift_is_down():
 
     assert backend.any_pressed({"-"}) is False
     assert backend.any_pressed({"_"}) is True
+
+def test_window_backend_reports_foreground_activation_denied():
+    gui = FakeWin32Gui()
+    gui.foreground_result = False
+    backend = WindowsWindowBackend(
+        win32gui=gui,
+        win32con=SimpleNamespace(SW_RESTORE=9),
+        platform_name="Windows",
+    )
+
+    assert backend.activate_window(1) is False
+
+
+class FakeNativeFunction:
+    def __init__(self, callback):
+        self.callback = callback
+        self.argtypes = None
+        self.restype = None
+
+    def __call__(self, *args):
+        return self.callback(*args)
+
+
+class FakeDwmApi:
+    def __init__(self, results):
+        self.results = list(results)
+        self.attributes = []
+        self.DwmSetWindowAttribute = FakeNativeFunction(self._set_attribute)
+
+    def _set_attribute(self, handle, attribute, value, size):
+        self.attributes.append((handle.value, attribute, size))
+        return self.results.pop(0)
+
+
+def test_window_backend_reports_caption_color_success_only_for_successful_hresult(
+    monkeypatch,
+):
+    import ctypes
+
+    api = FakeDwmApi([0, 0, 0])
+    monkeypatch.setattr(ctypes, "WinDLL", lambda _name: api, raising=False)
+    backend = WindowsWindowBackend(
+        win32gui=FakeWin32Gui(),
+        win32con=SimpleNamespace(SW_RESTORE=9),
+        platform_name="Windows",
+    )
+
+    assert backend.set_caption_colors(
+        123,
+        background=(10, 20, 30),
+        text=(40, 50, 60),
+        border=(70, 80, 90),
+    ) is True
+    assert [item[1] for item in api.attributes] == [35, 36, 34]
+    assert all(item[0] == 123 for item in api.attributes)
+
+
+def test_window_backend_reports_dwm_hresult_failure(monkeypatch):
+    import ctypes
+
+    api = FakeDwmApi([0, -2147024809, 0])
+    monkeypatch.setattr(ctypes, "WinDLL", lambda _name: api, raising=False)
+    backend = WindowsWindowBackend(
+        win32gui=FakeWin32Gui(),
+        win32con=SimpleNamespace(SW_RESTORE=9),
+        platform_name="Windows",
+    )
+
+    assert backend.set_caption_colors(
+        123,
+        background=(10, 20, 30),
+        text=(40, 50, 60),
+        border=(70, 80, 90),
+    ) is False
+    assert [item[1] for item in api.attributes] == [35, 36]
+
