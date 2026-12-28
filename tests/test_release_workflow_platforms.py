@@ -3,9 +3,7 @@ def test_release_workflow_builds_and_publishes_windows_only_packages():
 
     repository_root = Path(__file__).resolve().parents[1]
     build_path = repository_root / ".github" / "workflows" / "build.yml"
-    tests_path = repository_root / ".github" / "workflows" / "tests.yml"
     build_workflow = build_path.read_text(encoding="utf-8")
-    tests_workflow = tests_path.read_text(encoding="utf-8")
 
     assert "  build:" in build_workflow
     assert "  publish:" in build_workflow
