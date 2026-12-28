@@ -11,6 +11,9 @@ def test_release_workflow_builds_and_publishes_windows_only_packages():
     assert "  publish:" in build_workflow
     assert "needs: [gate, prepare_release, build]" in build_workflow
     assert "Publish stable Windows Full/Lite release" in build_workflow
+    # Rebuilds must clear their one-time marker after a successful publication.
+    assert "needs.prepare_release.outputs.rebuild_release == 'true'" in build_workflow
+    assert "git rm .release-rebuild" in build_workflow
     assert "prerelease: false" in build_workflow
     assert "prerelease: true" not in build_workflow
 
