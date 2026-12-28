@@ -607,8 +607,10 @@ def test_trainer_error_review_explains_early_or_late_rhythm():
     panel = _panel(FakeBot(playlist=[
         (
             "Timed phrase",
-            "\x03TIMED\x03q {0ms press} q {100ms release} "
-            "w {500ms press} w {600ms release}",
+            (
+                "\x03TIMED\x03q {0ms press} q {100ms release} "
+                "w {500ms press} w {600ms release}"
+            ),
         ),
     ]))
 
