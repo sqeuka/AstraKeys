@@ -310,3 +310,95 @@ def test_timed_practice_rejects_a_note_held_too_long():
     assert session.release("q", timestamp=1.24) == "wrong_duration"
     assert session.wrong == 1
     assert session.duration_accuracy == 80
+
+
+
+def test_trainer_session_records_wrong_keys_and_wrong_modifiers():
+    session = TrainerSession(extract_practice_notes("q ~s"))
+
+    assert session.press("x", modifiers=frozenset()) == "wrong"
+    assert session.mistakes[-1].kind == "wrong_key"
+    assert session.mistakes[-1].note_number == 1
+    assert session.mistakes[-1].expected == "q"
+    assert session.mistakes[-1].actual == "x"
+
+    assert session.press("q", modifiers=frozenset({"shift"})) == "wrong"
+    assert session.mistakes[-1].kind == "wrong_modifier"
+    assert session.mistakes[-1].expected == "q"
+    assert session.mistakes[-1].actual == "Shift+q"
+
+    assert session.press("q", modifiers=frozenset()) == "correct"
+    assert session.press("s", modifiers=frozenset()) == "wrong"
+    assert session.mistakes[-1].note_number == 2
+    assert session.mistakes[-1].kind == "wrong_modifier"
+    assert session.mistakes[-1].expected == "Ctrl+s"
+    assert session.mistakes[-1].actual == "s"
+
+    assert session.press("s", modifiers=frozenset({"ctrl"})) == "completed"
+    assert len(session.mistakes) == 3
+
+    session.restart()
+    assert session.mistakes == []
+
+
+def test_trainer_session_records_relative_rhythm_errors_for_review():
+    session = TrainerSession(
+        extract_practice_notes(
+            TIMED_MARKER
+            + "q {0ms press} q {100ms release} "
+            + "w {500ms press} w {600ms release}"
+        ),
+        timing_tolerance_ms=100,
+    )
+
+    assert session.press("q", timestamp=10.0) == "awaiting_release"
+    assert session.release("q", timestamp=10.1) == "correct"
+    assert session.press("w", timestamp=10.2) == "awaiting_release"
+    assert session.release("w", timestamp=10.3) == "completed"
+
+    mistake = session.mistakes[-1]
+    assert mistake.kind == "timing"
+    assert mistake.note_number == 2
+    assert mistake.expected == "w"
+    assert mistake.actual == "w"
+    assert abs(mistake.error_ms + 300.0) < 0.001
+
+
+def test_trainer_session_records_only_short_chord_holds_that_miss_threshold():
+    session = TrainerSession(
+        extract_practice_notes(
+            TIMED_MARKER + "[we] {0ms press} [we] {200ms release}"
+        )
+    )
+
+    assert session.press("w", timestamp=1.0) == "partial"
+    assert session.press("e", timestamp=1.01) == "awaiting_release"
+    assert session.release("w", timestamp=1.1) == "awaiting_release"
+    assert session.release("e", timestamp=1.2) == "wrong_duration"
+
+    assert len(session.mistakes) == 1
+    mistake = session.mistakes[0]
+    assert mistake.kind == "duration"
+    assert mistake.note_number == 1
+    assert mistake.key == "w"
+    assert mistake.expected == "we"
+    assert mistake.actual == "we"
+    assert mistake.expected_duration_ms == 200.0
+    assert abs(mistake.actual_duration_ms - 100.0) < 0.001
+
+
+
+def test_timed_practice_accepts_exact_85_percent_hold_duration_boundary():
+    session = TrainerSession(
+        extract_practice_notes(
+            TIMED_MARKER + "q {0ms press} q {200ms release}"
+        ),
+        duration_match_threshold=85.0,
+    )
+
+    assert session.press("q", timestamp=10.0) == "awaiting_release"
+    assert session.release("q", timestamp=10.17) == "completed"
+    assert session.correct == 1
+    assert session.wrong == 0
+    assert session.duration_accuracy == 85
+    assert session.mistakes == []
