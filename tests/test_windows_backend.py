@@ -163,7 +163,7 @@ def test_physical_key_backend_requires_shift_for_symbols():
     assert backend.any_pressed({"!"}) is False
     assert backend._cached_vk == {"!": (ord("1"), backend._MOD_SHIFT)}
 
-    shifted = FakeUser32(pressed={ord("1"), backend._MOD_SHIFT})
+    shifted = FakeUser32(pressed={ord("1"), backend._VK_SHIFT})
     shifted_backend = WindowsKeyStateBackend(
         user32=shifted, platform_name="Windows"
     )
