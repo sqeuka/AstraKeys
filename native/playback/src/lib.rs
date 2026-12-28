@@ -60,12 +60,6 @@ fn build_timed_schedule(
             return Err(ERR_INVALID_EVENT);
         }
 
-        if limit_seconds > 0.0
-            && event.event_time_seconds / speed > limit_seconds
-        {
-            continue;
-        }
-
         prepared.push((event.event_time_seconds, source_order, event));
     }
 
@@ -83,11 +77,17 @@ fn build_timed_schedule(
 
     Ok(prepared
         .into_iter()
-        .map(|(event_time, _, event)| ScheduledPlaybackEvent {
-            deadline_seconds: (event_time - origin) / speed,
-            key_id: event.key_id,
-            action: event.action,
-            ctrl: event.ctrl,
+        .filter_map(|(event_time, _, event)| {
+            let deadline_seconds = (event_time - origin) / speed;
+            if limit_seconds > 0.0 && deadline_seconds > limit_seconds {
+                return None;
+            }
+            Some(ScheduledPlaybackEvent {
+                deadline_seconds,
+                key_id: event.key_id,
+                action: event.action,
+                ctrl: event.ctrl,
+            })
         })
         .collect())
 }
@@ -211,6 +211,30 @@ mod tests {
         assert_eq!(output.len(), 2);
         assert_eq!(output[1].key_id, 2);
         assert_eq!(output[1].deadline_seconds, 0.95);
+    }
+
+    #[test]
+    fn timed_schedule_applies_limit_relative_to_selected_start_time() {
+        let events = [
+            event(12.0, 1, 1),
+            event(20.0, 2, 1),
+            event(20.5, 3, 2),
+            event(20.7, 4, 1),
+            event(21.0, 5, 2),
+        ];
+
+        // The caller has already sliced the event list at the seek index.
+        // Its first event therefore defines t=0, not absolute song time 20s.
+        let selected = &events[1..];
+        let output = build_timed_schedule(selected, 2.0, 0.3).unwrap();
+
+        assert_eq!(output.len(), 3);
+        assert_eq!(output[0].key_id, 2);
+        assert_eq!(output[0].deadline_seconds, 0.0);
+        assert_eq!(output[1].key_id, 3);
+        assert_eq!(output[1].deadline_seconds, 0.25);
+        assert_eq!(output[2].key_id, 4);
+        assert_eq!(output[2].deadline_seconds, 0.35_f64.min(0.3));
     }
 
     #[test]
