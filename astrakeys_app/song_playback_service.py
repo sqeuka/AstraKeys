@@ -312,6 +312,7 @@ class SongPlaybackService:
                     pedal_was_down and host._pedal_generation != pedal_generation
                 ):
                     pedal_was_down = True
+                    no_pedal_next_start_deadline = None
                     host._wait_pedal_release(timeout=10.0)
                 elif host.auto_play_no_pedal and not pedal_was_down:
                     if no_pedal_deadline is None:
