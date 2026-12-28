@@ -73,8 +73,8 @@ THEMES = {
     "light": _mk_theme(
         "light", "theme.light", False,
         "#f4f1e9", "#ebe7dc", "#fffdf8", "#f8f6ef", "#ffffff",
-        "#28312f", "#697773", "#929d98",
-        "#8eaa9b", "#a8c1b2", "#6f9281", "#17231d", "#d9e0da",
+        "#28312f", "#5b7167", "#5d7068",
+        "#4f7463", "#426b56", "#365846", "#fffdf8", "#d9e0da",
     ),
 }
 
