@@ -1228,7 +1228,7 @@ def test_pedal_up_uses_route_aware_release_without_keying_up_midi_only_notes():
     bot.midi_out_enabled = True
     bot.midi_service = SimpleNamespace(
         available=True,
-        port=bot.midi_port,
+        port=object(),
         all_notes_off=lambda: midi_flushes.append("all_notes_off") or True,
     )
 
@@ -1269,7 +1269,7 @@ def test_emergency_release_preserves_mistake_source_mapping_for_failed_route_ret
     bot.midi_out_enabled = True
     bot.midi_service = SimpleNamespace(
         available=True,
-        port=bot.midi_port,
+        port=object(),
         all_notes_off=lambda: False,
     )
     note_off_calls = []
@@ -1316,7 +1316,7 @@ def test_emergency_release_swallows_late_keyup_for_already_released_mistake_targ
     bot.midi_out_enabled = True
     bot.midi_service = SimpleNamespace(
         available=True,
-        port=bot.midi_port,
+        port=object(),
         all_notes_off=lambda: True,
     )
     note_off_calls = []
