@@ -3395,11 +3395,11 @@ class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
 
     def _add_converted_song(self, content, suggested_name):
         sanitized = self.bot.sanitize_song(content)
-        if not sanitized.strip():
+        if not isinstance(sanitized, str) or not sanitized.strip():
             QtWidgets.QMessageBox.warning(
                 self, tr('ui.error'), tr('recording.empty')
             )
-            return
+            return False
 
         base_name = (suggested_name or "MIDI").strip() or "MIDI"
         existing = {name.casefold() for name, _song in self.bot.playlist}
@@ -3409,23 +3409,23 @@ class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
             name = f"{base_name} ({suffix})"
             suffix += 1
 
-        self.bot.playlist.append((name, sanitized))
-        self.bot.song_index = len(self.bot.playlist) - 1
-        self.bot.song_name = name
-        self.bot.song = sanitized
-        self.bot.note_index = 0
-        self.bot.frozen_note_index = 0
-        self.bot.progress = 0
-        self.bot._reset_ctrl_state()
-        self.bot._apply_song_profile()
+        candidate = [*self.bot.playlist, (name, sanitized)]
+        if not self.playlist_controller._commit_playlist(candidate):
+            QtWidgets.QMessageBox.warning(
+                self, tr('ui.error'), tr('playlist.save_failed')
+            )
+            return False
+
+        self.playlist_controller._on_song_selected(len(candidate) - 1)
+
         self._song_display_cache = None
         self._song_display_last_pos = -1
         self.refresh_list()
         self.trainer_panel.refresh_songs()
-        self._save_playlist_silent()
         self.song_input.clear()
         self.refresh()
         self.status_label.setText(tr('converter.added', name=name))
+        return True
 
     def _apply_profile_to_ui(self):
         try:
