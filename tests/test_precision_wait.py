@@ -240,3 +240,20 @@ def test_close_preserves_timer_handle_when_closehandle_raises():
     assert waiter.waitable_timer_available is False
     assert api.closed == [123, 123]
 
+def test_wait_ignores_non_finite_durations_without_touching_timer_or_sleep(
+    monkeypatch,
+):
+    api = FakeKernel32()
+    waiter = PrecisionWaiter(platform_name="Windows", kernel32=api)
+    sleeps = []
+    monkeypatch.setattr(
+        "astrakeys_platform.precision_wait.time.sleep",
+        lambda seconds: sleeps.append(seconds),
+    )
+
+    for duration in (float("nan"), float("inf"), float("-inf")):
+        waiter.wait(duration)
+
+    assert api.waits == []
+    assert sleeps == []
+
