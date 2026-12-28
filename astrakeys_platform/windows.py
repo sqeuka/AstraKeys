@@ -103,7 +103,12 @@ class WindowsWindowBackend:
             return False
         try:
             self._win32gui.ShowWindow(handle, self._win32con.SW_RESTORE)
-            self._win32gui.SetForegroundWindow(handle)
+            focused = self._win32gui.SetForegroundWindow(handle)
+            # Some pywin32 versions expose successful calls as None; only an
+            # explicit false result means Windows refused the foreground request.
+            if focused is not None and not bool(focused):
+                logger.debug("Windows refused foreground activation for %s", handle)
+                return False
             return True
         except Exception as exc:  # noqa: BLE001 - native window may disappear
             logger.debug("Could not activate native window %s: %s", handle, exc)
@@ -190,12 +195,20 @@ class WindowsWindowBackend:
                 red, green, blue = (max(0, min(255, int(value))) for value in rgb)
                 colorref = red | (green << 8) | (blue << 16)
                 value = ctypes.c_uint(colorref)
-                dwmapi.DwmSetWindowAttribute(
+                result = dwmapi.DwmSetWindowAttribute(
                     ctypes.c_void_p(int(handle)),
                     attribute,
                     ctypes.byref(value),
                     ctypes.sizeof(value),
                 )
+                # DwmSetWindowAttribute returns HRESULT; negative values are failures.
+                if int(result) < 0:
+                    logger.debug(
+                        "DWM rejected caption attribute %s with HRESULT 0x%08X",
+                        attribute,
+                        int(result) & 0xFFFFFFFF,
+                    )
+                    return False
             return True
         except Exception as exc:  # noqa: BLE001 - DWM may be unavailable or reject this window
             logger.debug("Could not set native caption colors: %s", exc)
@@ -205,6 +218,9 @@ class WindowsWindowBackend:
 class WindowsKeyStateBackend:
     """Poll physical key state through GetAsyncKeyState on Windows."""
 
+    # Virtual-key codes for the unshifted US keyboard layout. AstraKeys note
+    # notation is based on physical QWERTY positions, not the active Windows
+    # text layout, so these common keys must not be resolved via VkKeyScanA.
     _KNOWN_VK: ClassVar[dict[str, int]] = {
         "-": 0xBD,
         "=": 0xBB,
@@ -218,6 +234,35 @@ class WindowsKeyStateBackend:
         "\\": 0xDC,
         "`": 0xC0,
     }
+    _SHIFTED_VK: ClassVar[dict[str, int]] = {
+        "!": 0x31,
+        "@": 0x32,
+        "#": 0x33,
+        "$": 0x34,
+        "%": 0x35,
+        "^": 0x36,
+        "&": 0x37,
+        "*": 0x38,
+        "(": 0x39,
+        ")": 0x30,
+        "_": 0xBD,
+        "+": 0xBB,
+        "{": 0xDB,
+        "}": 0xDD,
+        ":": 0xBA,
+        '"': 0xDE,
+        "<": 0xBC,
+        ">": 0xBE,
+        "?": 0xBF,
+        "|": 0xDC,
+        "~": 0xC0,
+    }
+    _VK_SHIFT = 0x10
+    _VK_CONTROL = 0x11
+    _VK_MENU = 0x12
+    _MOD_SHIFT = 0x01
+    _MOD_CONTROL = 0x02
+    _MOD_ALT = 0x04
 
     def __init__(
         self,
@@ -228,7 +273,7 @@ class WindowsKeyStateBackend:
         self._user32 = user32
         self.import_error: Exception | None = None
         self._cached_keys: frozenset[str] = frozenset()
-        self._cached_vk: dict[str, int] = {}
+        self._cached_vk: dict[str, tuple[int, int]] = {}
 
         if self._user32 is not None or (platform_name or os.name) != "nt":
             return
@@ -243,25 +288,57 @@ class WindowsKeyStateBackend:
     def available(self) -> bool:
         return self._user32 is not None
 
-    def _virtual_key(self, key: str) -> int | None:
+    def _virtual_key(self, key: str) -> tuple[int, int] | None:
+        """Return (virtual-key, required modifier flags) for a notation key."""
         if key in self._KNOWN_VK:
-            return self._KNOWN_VK[key]
+            return self._KNOWN_VK[key], 0
+        if key in self._SHIFTED_VK:
+            return self._SHIFTED_VK[key], self._MOD_SHIFT
         if len(key) != 1:
             return None
-        normalized = key.lower()
-        if "a" <= normalized <= "z":
-            return ord(normalized.upper())
+
+        # Preserve physical QWERTY mapping regardless of the active Windows
+        # input language. Uppercase notation means Shift + the same letter.
+        if "a" <= key <= "z" or "A" <= key <= "Z":
+            return ord(key.upper()), self._MOD_SHIFT if key.isupper() else 0
         if "0" <= key <= "9":
-            return ord(key)
+            return ord(key), 0
+
         try:
             value = int(self._user32.VkKeyScanA(ord(key)))
-            if value == -1:
+            scan = value & 0xFFFF
+            if value == -1 or scan == 0xFFFF:
                 return None
-            virtual_key = value & 0xFF
-            return virtual_key or None
+            virtual_key = scan & 0xFF
+            modifiers = (scan >> 8) & 0xFF
+            supported_modifiers = (
+                self._MOD_SHIFT | self._MOD_CONTROL | self._MOD_ALT
+            )
+            if modifiers & ~supported_modifiers:
+                return None
+            return (virtual_key, modifiers) if virtual_key else None
         except Exception as exc:  # noqa: BLE001 - key may not map in the active layout
             logger.debug("Could not resolve virtual key for %r: %s", key, exc)
             return None
+
+    def _is_key_down(self, virtual_key: int) -> bool:
+        try:
+            return bool(int(self._user32.GetAsyncKeyState(virtual_key)) & 0x8000)
+        except Exception as exc:  # noqa: BLE001 - polling can fail for a single key
+            logger.debug("Could not poll virtual key %s: %s", virtual_key, exc)
+            return False
+
+    def _modifiers_match(self, required_modifiers: int) -> bool:
+        """Require the exact Shift/Ctrl/Alt state that produces this character."""
+        modifier_keys = (
+            (self._MOD_SHIFT, self._VK_SHIFT),
+            (self._MOD_CONTROL, self._VK_CONTROL),
+            (self._MOD_ALT, self._VK_MENU),
+        )
+        return all(
+            self._is_key_down(virtual_key) == bool(required_modifiers & flag)
+            for flag, virtual_key in modifier_keys
+        )
 
     def any_pressed(self, keys: Iterable[str]) -> bool:
         if not self.available:
@@ -271,16 +348,14 @@ class WindowsKeyStateBackend:
         if current_keys != self._cached_keys:
             self._cached_vk = {}
             for key in current_keys:
-                virtual_key = self._virtual_key(key)
-                if virtual_key is not None:
-                    self._cached_vk[key] = virtual_key
+                mapping = self._virtual_key(key)
+                if mapping is not None:
+                    self._cached_vk[key] = mapping
             self._cached_keys = current_keys
 
-        for virtual_key in self._cached_vk.values():
-            try:
-                if int(self._user32.GetAsyncKeyState(virtual_key)) & 0x8000:
-                    return True
-            except Exception as exc:  # noqa: BLE001 - polling can fail for a single key
-                logger.debug("Could not poll virtual key %s: %s", virtual_key, exc)
+        for virtual_key, required_modifiers in self._cached_vk.values():
+            if not self._modifiers_match(required_modifiers):
                 continue
+            if self._is_key_down(virtual_key):
+                return True
         return False
