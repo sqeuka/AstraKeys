@@ -246,3 +246,39 @@ def test_commit_playlist_restores_previous_model_for_unexpected_storage_errors()
     assert bot.playlist == original
     assert calls == ["refresh"]
 
+def test_bulk_import_restores_previous_playlist_when_storage_raises(monkeypatch):
+    _app()
+    original = [("Current", "q w e")]
+    calls = []
+    bot = SimpleNamespace(
+        playlist=list(original),
+        sanitize_song=lambda value: str(value or ""),
+    )
+
+    def fail_with_unexpected_exception():
+        raise KeyError("simulated bulk import persistence failure")
+
+    host = SimpleNamespace(
+        bot=bot,
+        _save_playlist_silent=fail_with_unexpected_exception,
+        refresh_list=lambda: calls.append("refresh"),
+    )
+    controller = _controller(host)
+    warnings = []
+    monkeypatch.setattr(
+        QtWidgets.QMessageBox,
+        "warning",
+        lambda *args: warnings.append(args),
+    )
+
+    result = controller._finish_bulk_import(
+        [("Imported", "r t y")],
+        [],
+    )
+
+    assert result is False
+    assert bot.playlist == original
+    assert calls == ["refresh"]
+    assert len(warnings) == 1
+    assert warnings[0][2] == "playlist.bulk_save_failed"
+
