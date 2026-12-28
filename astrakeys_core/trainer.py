@@ -18,6 +18,32 @@ from .notes import (
 
 
 @dataclass(frozen=True)
+@dataclass(frozen=True)
+class TrainerMistake:
+    """One actionable mistake recorded during a practice session."""
+
+    note_number: int
+    kind: str
+    expected: str
+    actual: str
+    key: str | None = None
+    error_ms: float | None = None
+    expected_duration_ms: float | None = None
+    actual_duration_ms: float | None = None
+
+
+def _format_modifier_label(modifiers: Iterable[str], keys: Iterable[str]) -> str:
+    """Format a required or observed physical key group for the review report."""
+    active = {str(modifier).lower() for modifier in modifiers}
+    prefixes = [
+        name.title()
+        for name in ("ctrl", "shift", "alt")
+        if name in active
+    ]
+    key_label = "".join(str(key) for key in keys)
+    return "+".join((*prefixes, key_label)) if prefixes else key_label
+
+
 class PracticeNote:
     """One expected piano input, with modifier-compatible chord groups."""
 
@@ -221,11 +247,15 @@ class TrainerSession:
         *,
         timing_tolerance_ms: float = 160.0,
         duration_match_threshold: float = 85.0,
+        mistake_score_threshold: float = 85.0,
     ):
         self.notes = list(notes)
         self.timing_tolerance_ms = max(1.0, float(timing_tolerance_ms))
         self.duration_match_threshold = max(
             0.0, min(100.0, float(duration_match_threshold))
+        )
+        self.mistake_score_threshold = max(
+            0.0, min(100.0, float(mistake_score_threshold))
         )
         self.restart()
 
@@ -246,6 +276,7 @@ class TrainerSession:
         self.timing_scores: list[int] = []
         self.duration_errors_ms: list[float] = []
         self.duration_scores: list[int] = []
+        self.mistakes: list[TrainerMistake] = []
         self.last_timing_error_ms: float | None = None
         self.last_duration_error_ms: float | None = None
         self.last_duration_actual_ms: float | None = None
@@ -358,6 +389,16 @@ class TrainerSession:
                 self.timing_errors_ms.append(error_ms)
                 self.timing_scores.append(score)
                 self.last_timing_error_ms = error_ms
+                if score < self.mistake_score_threshold:
+                    self.mistakes.append(
+                        TrainerMistake(
+                            note_number=self.index + 1,
+                            kind="timing",
+                            expected=note.label,
+                            actual=note.label,
+                            error_ms=error_ms,
+                        )
+                    )
 
         self.correct += 1
         self.index += 1
@@ -386,6 +427,19 @@ class TrainerSession:
             scores.append(score)
             errors.append(error_ms)
             actuals.append(actual_ms)
+            if score < self.duration_match_threshold:
+                self.mistakes.append(
+                    TrainerMistake(
+                        note_number=self.index + 1,
+                        kind="duration",
+                        expected=note.label,
+                        actual=note.label,
+                        key=key,
+                        error_ms=error_ms,
+                        expected_duration_ms=expected_ms,
+                        actual_duration_ms=actual_ms,
+                    )
+                )
 
         note_score = round(sum(scores) / len(scores)) if scores else 0
         worst_index = max(range(len(errors)), key=lambda index: abs(errors[index]))
@@ -439,6 +493,23 @@ class TrainerSession:
         if key in self._held_started_at or key in self._note_key_durations:
             return "duplicate"
         if key not in group_keys or frozenset(actual_modifiers) != required_modifiers:
+            expected_label = _format_modifier_label(
+                required_modifiers, group_keys
+            )
+            actual_label = _format_modifier_label(actual_modifiers, (key,))
+            self.mistakes.append(
+                TrainerMistake(
+                    note_number=self.index + 1,
+                    kind=(
+                        "wrong_modifier"
+                        if key in group_keys
+                        else "wrong_key"
+                    ),
+                    expected=expected_label,
+                    actual=actual_label,
+                    key=key,
+                )
+            )
             self.wrong += 1
             self._reset_current_attempt()
             self.last_result = "wrong"
