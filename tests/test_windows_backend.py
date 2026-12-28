@@ -144,7 +144,9 @@ def test_physical_key_backend_maps_keys_and_detects_pressed_state():
         "a": (ord("A"), 0),
     }
     assert user32.calls
-    assert set(user32.calls).issubset({0xBD, ord("A")})
+    assert set(user32.calls).issubset(
+        {0xBD, ord("A"), backend._VK_SHIFT, backend._VK_CONTROL, backend._VK_MENU}
+    )
 
 
 def test_physical_key_backend_returns_false_when_no_configured_key_is_down():
@@ -221,4 +223,9 @@ def test_physical_key_backend_requires_control_and_alt_when_vk_scan_requests_the
     backend = WindowsKeyStateBackend(user32=with_both, platform_name="Windows")
     assert backend.any_pressed({"é"}) is True
 
+def test_physical_key_backend_does_not_match_unshifted_key_when_shift_is_down():
+    user32 = FakeUser32(pressed={0xBD, 0x10})
+    backend = WindowsKeyStateBackend(user32=user32, platform_name="Windows")
 
+    assert backend.any_pressed({"-"}) is False
+    assert backend.any_pressed({"_"}) is True
