@@ -105,13 +105,19 @@ class SongPlaybackService:
         time.sleep(0.5)
         current_chord = None
         current_note_delays = {}
+        # Keep the no-pedal beat grid anchored to planned note starts; deriving
+        # each deadline from the current clock accumulates host/UI processing
+        # time into audible tempo drift over long songs.
+        no_pedal_next_start_deadline = None
         while not should_stop():
             try:
                 if host.song.startswith(TIMED_MARKER):
+                    no_pedal_next_start_deadline = None
                     time.sleep(0.1)
                     continue
 
                 if host.is_playback:
+                    no_pedal_next_start_deadline = None
                     if current_chord:
                         host._release_active_chord(
                             current_chord, ctrl=host._current_chord_ctrl
@@ -123,6 +129,7 @@ class SongPlaybackService:
                     continue
                 host._update_overlay_notes()
                 if host._consume_restart_request():
+                    no_pedal_next_start_deadline = None
                     host.note_index = 0
                     host.frozen_note_index = 0
                     host.progress = 0
@@ -138,6 +145,7 @@ class SongPlaybackService:
                     host._gui_update()
                     continue
                 if not host.playing:
+                    no_pedal_next_start_deadline = None
                     if current_chord:
                         host._release_active_chord(
                             current_chord, ctrl=host._current_chord_ctrl
@@ -148,6 +156,7 @@ class SongPlaybackService:
                     time.sleep(0.05)
                     continue
                 if host.note_index >= len(host.song):
+                    no_pedal_next_start_deadline = None
                     host.playing = False
                     host.progress = 100
                     if current_chord:
@@ -169,6 +178,7 @@ class SongPlaybackService:
                     continue
                 delta = host._consume_skip_request()
                 if delta != 0:
+                    no_pedal_next_start_deadline = None
                     pos = host.note_index
                     if delta > 0:
                         for _ in range(delta):
@@ -206,6 +216,7 @@ class SongPlaybackService:
                     host._gui_update()
                     continue
                 if not (host.hold_star or host.auto_play_no_pedal):
+                    no_pedal_next_start_deadline = None
                     time.sleep(0.005)
                     continue
                 parsed_chord = parse_playback_chord(
@@ -226,6 +237,7 @@ class SongPlaybackService:
                 # F6: не начинаем новый аккорд автоматически,
                 # но даём играть его вручную через педаль.
                 if host.freeze_note and host.playing and not host.restart:
+                    no_pedal_next_start_deadline = None
                     host._frozen_loop(chord, no_ctrl, with_ctrl)
                     continue
 
@@ -233,11 +245,19 @@ class SongPlaybackService:
                 pedal_generation = host._pedal_generation
                 no_pedal_deadline = None
                 no_pedal_tap_seconds = None
+                if pedal_was_down or not host.auto_play_no_pedal:
+                    no_pedal_next_start_deadline = None
                 if host.auto_play_no_pedal and not pedal_was_down:
                     beat_interval, no_pedal_tap_seconds = no_pedal_timing(
                         host.bpm, host.speed
                     )
-                    no_pedal_deadline = time.perf_counter() + beat_interval
+                    note_start_deadline = (
+                        no_pedal_next_start_deadline
+                        if no_pedal_next_start_deadline is not None
+                        else time.perf_counter()
+                    )
+                    no_pedal_deadline = note_start_deadline + beat_interval
+                    no_pedal_next_start_deadline = no_pedal_deadline
                 host._current_chord_ctrl = bool(with_ctrl)
                 if host.mode != 2:
                     host._record_event(chord, "press", ctrl=bool(with_ctrl))
@@ -255,6 +275,7 @@ class SongPlaybackService:
                     ),
                 )
                 if not current_note_delays:
+                    no_pedal_next_start_deadline = None
                     if host.freeze_note and host.playing and not host.restart:
                         host._frozen_loop(chord, no_ctrl, with_ctrl)
                         continue
@@ -291,13 +312,20 @@ class SongPlaybackService:
                     pedal_was_down and host._pedal_generation != pedal_generation
                 ):
                     pedal_was_down = True
+                    no_pedal_next_start_deadline = None
                     host._wait_pedal_release(timeout=10.0)
                 elif host.auto_play_no_pedal and not pedal_was_down:
                     if no_pedal_deadline is None:
                         beat_interval, no_pedal_tap_seconds = no_pedal_timing(
                             host.bpm, host.speed
                         )
-                        no_pedal_deadline = time.perf_counter() + beat_interval
+                        note_start_deadline = (
+                            no_pedal_next_start_deadline
+                            if no_pedal_next_start_deadline is not None
+                            else time.perf_counter()
+                        )
+                        no_pedal_deadline = note_start_deadline + beat_interval
+                        no_pedal_next_start_deadline = no_pedal_deadline
 
                     # BPM sets the gap between note starts. It must not hold
                     # the keyboard key for the whole beat.
@@ -309,12 +337,14 @@ class SongPlaybackService:
 
                     if host.hold_star:
                         pedal_was_down = True
+                        no_pedal_next_start_deadline = None
                         host._wait_pedal_release(timeout=10.0)
                     elif (
                         host._pedal_generation != pedal_generation
                         and host._pedal_released_at is not None
                     ):
                         pedal_was_down = True
+                        no_pedal_next_start_deadline = None
                     else:
                         if current_chord:
                             host._release_active_chord(
@@ -328,15 +358,18 @@ class SongPlaybackService:
                         host._wait_until(no_pedal_deadline, wait_cancelled)
                         if host.hold_star:
                             pedal_was_down = True
+                            no_pedal_next_start_deadline = None
                             host._wait_pedal_release(timeout=10.0)
                         elif (
                             host._pedal_generation != pedal_generation
                             and host._pedal_released_at is not None
                         ):
                             pedal_was_down = True
+                            no_pedal_next_start_deadline = None
 
                 if host._force_release_all:
                     host._force_release_all = False
+                    no_pedal_next_start_deadline = None
 
                 if current_chord:
                     if host.mode == 2 and not pedal_was_down:
@@ -356,6 +389,7 @@ class SongPlaybackService:
                 # F6 нажали посреди аккорда: аккорд доиграл и отпустился,
                 # но позицию НЕ двигаем — входим в ручной режим.
                 if host.freeze_note and host.playing and not host.restart:
+                    no_pedal_next_start_deadline = None
                     host._frozen_loop(chord, no_ctrl, with_ctrl)
                     continue
                 host.note_index = next_idx
@@ -365,6 +399,7 @@ class SongPlaybackService:
                 host._gui_update()
 
             except Exception as e:  # noqa: BLE001 - recover playback loop and release active keys
+                no_pedal_next_start_deadline = None
                 logger.error(f"Main loop error: {e}")
                 # Release the known chord first, then flush every tracked
                 # output route. A failure can happen midway through chord

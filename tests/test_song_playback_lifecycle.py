@@ -287,3 +287,115 @@ def test_delayed_mode_pedal_release_ignores_randomized_key_up_timing(monkeypatch
     assert any(call[0] == "release_chord" for call in host.calls)
     assert not any(call[0] == "release_delays" for call in host.calls)
     assert not any(call[0] == "wait_until" for call in host.calls)
+
+def test_no_pedal_tempo_deadlines_do_not_accumulate_ui_processing_drift(
+    monkeypatch,
+):
+    stop_event = _event()
+    host = FakeHost(song="qwe", stop_event=stop_event)
+    host.hold_star = False
+    host.auto_play_no_pedal = True
+
+    clock = {"now": 10.0}
+    deadlines = []
+    gui_updates = {"count": 0}
+
+    def wait_until(deadline, cancelled):
+        if cancelled():
+            return
+        deadlines.append(float(deadline))
+        clock["now"] = max(clock["now"], float(deadline))
+
+    def gui_update():
+        gui_updates["count"] += 1
+        # Simulate work performed by the UI/runtime between notes.
+        clock["now"] += 0.020
+        if gui_updates["count"] == 3:
+            stop_event.set()
+
+    host._wait_until = wait_until
+    host._gui_update = gui_update
+    host._press_chord_groups = (
+        lambda no_ctrl, with_ctrl, **_kwargs: {
+            key: {"delay": 0}
+            for key in [*no_ctrl, *with_ctrl]
+        }
+    )
+
+    monkeypatch.setattr(playback.time, "sleep", lambda _seconds: None)
+    monkeypatch.setattr(playback.time, "perf_counter", lambda: clock["now"])
+    monkeypatch.setattr(
+        playback,
+        "no_pedal_timing",
+        lambda _bpm, _speed: (1.0, 0.1),
+    )
+
+    playback.SongPlaybackService.run(host, stop_event=stop_event)
+
+    beat_deadlines = deadlines[1::2]
+    assert beat_deadlines == pytest.approx([11.0, 12.0, 13.0])
+    assert deadlines == pytest.approx(
+        [10.1, 11.0, 11.12, 12.0, 12.12, 13.0]
+    )
+    assert gui_updates["count"] == 3
+
+def test_no_pedal_tempo_anchor_restarts_after_pedal_interrupts_a_note(
+    monkeypatch,
+):
+    stop_event = _event()
+    host = FakeHost(song="qw", stop_event=stop_event)
+    host.hold_star = False
+    host.auto_play_no_pedal = True
+
+    clock = {"now": 10.0}
+    deadlines = []
+    gui_updates = {"count": 0}
+    presses = {"count": 0}
+
+    def press(no_ctrl, with_ctrl, **_kwargs):
+        presses["count"] += 1
+        if presses["count"] == 1:
+            host.hold_star = True
+        return {
+            key: {"delay": 0}
+            for key in [*no_ctrl, *with_ctrl]
+        }
+
+    def wait_until(deadline, cancelled):
+        if cancelled():
+            return
+        deadlines.append(float(deadline))
+        clock["now"] = max(clock["now"], float(deadline))
+
+    def wait_pedal_release(timeout=10.0):
+        host.calls.append(("wait_pedal", timeout))
+        clock["now"] += 2.0
+        host.hold_star = False
+
+    def gui_update():
+        gui_updates["count"] += 1
+        clock["now"] += 0.020
+        if gui_updates["count"] == 2:
+            stop_event.set()
+
+    host._press_chord_groups = press
+    host._wait_until = wait_until
+    host._wait_pedal_release = wait_pedal_release
+    host._gui_update = gui_update
+
+    monkeypatch.setattr(playback.time, "sleep", lambda _seconds: None)
+    monkeypatch.setattr(playback.time, "perf_counter", lambda: clock["now"])
+    monkeypatch.setattr(
+        playback,
+        "no_pedal_timing",
+        lambda _bpm, _speed: (1.0, 0.1),
+    )
+
+    playback.SongPlaybackService.run(host, stop_event=stop_event)
+
+    # The first note transfers release authority to the pedal. The next
+    # automatic note must establish a fresh beat origin after pedal-up.
+    assert deadlines == pytest.approx([12.12, 13.02])
+    assert host.calls.count(("wait_pedal", 10.0)) == 1
+    assert gui_updates["count"] == 2
+
