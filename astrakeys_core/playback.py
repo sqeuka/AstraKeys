@@ -334,7 +334,7 @@ def build_timed_playback_schedule(
         )
         for event_time, _order, key, action, ctrl in prepared
         if not playback_limit
-        or (event_time - origin) / playback_speed <= playback_limit
+        or (event_time - origin) / playback_speed <= playback_limit + 1e-9
     ]
 
 def normalize_bpm(value: object, default: int = 120) -> int:
