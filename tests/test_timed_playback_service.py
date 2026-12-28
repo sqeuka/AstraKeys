@@ -172,3 +172,63 @@ def test_timed_pedal_mode_keeps_randomized_note_starts_without_using_recorded_ti
     assert isinstance(press_origin, float)
     assert host.pressed == ["q", "w"]
     assert host.released == ["q", "w"]
+
+def test_no_pedal_timed_stream_follows_dense_recorded_deadlines_without_bpm_gaps(
+    monkeypatch,
+):
+    from astrakeys_app import playback_service
+
+    host = FakePlaybackHost()
+    host.auto_play_no_pedal = True
+    host.speed = 2.0
+    host.bpm = 60
+    host.playback_events = [
+        {"time": 0.0, "key": "q", "action": "press"},
+        {"time": 0.040, "key": "q", "action": "release"},
+        {"time": 0.041, "key": "w", "action": "press"},
+        {"time": 0.080, "key": "w", "action": "release"},
+        {"time": 0.082, "key": "e", "action": "press"},
+        {"time": 0.120, "key": "e", "action": "release"},
+    ]
+    clock = {"now": 100.0}
+    deadlines = []
+    sleep_calls = []
+
+    class RecordingWaiter:
+        def wait_until(self, deadline, *, cancel_fn=None):
+            deadlines.append(float(deadline))
+            if cancel_fn is not None and cancel_fn():
+                return False
+            clock["now"] = max(clock["now"], float(deadline))
+            return True
+
+        def close(self):
+            return True
+
+    monkeypatch.setattr(
+        playback_service, "PrecisionWaiter", RecordingWaiter
+    )
+    monkeypatch.setattr(
+        playback_service.time, "perf_counter", lambda: clock["now"]
+    )
+    monkeypatch.setattr(
+        playback_service.time, "sleep", lambda seconds: sleep_calls.append(seconds)
+    )
+
+    TimedPlaybackService.run(host)
+
+    # The timed stream is driven only by its recorded timestamps and speed.
+    # A 60 BPM setting must not insert the ordinary 1-second note interval.
+    assert [round(deadline - 100.0, 6) for deadline in deadlines] == [
+        0.0,
+        0.020,
+        0.0205,
+        0.040,
+        0.041,
+        0.060,
+    ]
+    assert host.pressed == ["q", "w", "e"]
+    assert host.released == ["q", "w", "e"]
+    assert sleep_calls == []
+    assert host.is_playback is False
+
