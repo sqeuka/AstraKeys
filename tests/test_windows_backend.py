@@ -166,6 +166,7 @@ def test_physical_key_backend_requires_shift_for_symbols():
     )
 
     assert shifted_backend.any_pressed({"!"}) is True
+    assert shifted_backend.any_pressed({"1"}) is False
 
 
 def test_physical_key_backend_distinguishes_uppercase_letters_from_lowercase():
@@ -182,6 +183,7 @@ def test_physical_key_backend_distinguishes_uppercase_letters_from_lowercase():
     )
 
     assert shifted_backend.any_pressed({"Q"}) is True
+    assert shifted_backend.any_pressed({"q"}) is False
 
     lowercase_backend = WindowsKeyStateBackend(
         user32=letter_only, platform_name="Windows"
