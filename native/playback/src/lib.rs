@@ -79,7 +79,7 @@ fn build_timed_schedule(
         .into_iter()
         .filter_map(|(event_time, _, event)| {
             let deadline_seconds = (event_time - origin) / speed;
-            if limit_seconds > 0.0 && deadline_seconds > limit_seconds {
+            if limit_seconds > 0.0 && deadline_seconds - limit_seconds > 1e-9 {
                 return None;
             }
             Some(ScheduledPlaybackEvent {
