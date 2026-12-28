@@ -224,11 +224,13 @@ tasklist /fi "PID eq {process_id}" 2>nul | findstr /c:"{process_id}" >nul && (
 )
 if exist "{backup}" del /f /q "{backup}" >nul 2>&1
 if exist "{target_backup}" del /f /q "{target_backup}" >nul 2>&1
+set "target_existed=0"
+set "target_swap_started=0"
 if exist "{current}" (
   move /y "{current}" "{backup}" >nul 2>&1
   if exist "{current}" goto rollback
 )
-set "target_existed=0"
+set "target_swap_started=1"
 if /I not "{target_name}"=="{current}" (
   if exist "{target_name}" (
     set "target_existed=1"
@@ -247,7 +249,7 @@ if exist "{target_backup}" del /f /q "{target_backup}" >nul 2>&1
 goto finish
 
 :rollback
-if /I not "{target_name}"=="{current}" (
+if "%target_swap_started%"=="1" if /I not "{target_name}"=="{current}" (
   if exist "{target_backup}" (
     move /y "{target_backup}" "{target_name}" >nul 2>&1
   ) else (
