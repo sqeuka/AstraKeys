@@ -177,6 +177,11 @@ class ApplicationRuntime:
                         "Could not release output after the final worker exited"
                     )
             if not succeeded:
+                with self._lock:
+                    # A previous shutdown attempt may have succeeded before
+                    # this worker emitted a late note. Never reuse that stale
+                    # readiness flag after a failed final release.
+                    self._shutdown_finalization_ready = False
                 logger.warning(
                     "Output routes remain active after worker shutdown; "
                     "platform resources will remain open for retry"
@@ -184,6 +189,7 @@ class ApplicationRuntime:
             else:
                 with self._lock:
                     self._release_after_worker_exit = False
+                    self._shutdown_finalization_ready = True
 
         close_resources = getattr(
             self.host, "close_runtime_resources", None
@@ -316,6 +322,10 @@ class ApplicationRuntime:
             # are closed. When no workers remain, this release is already final.
             with self._lock:
                 self._release_after_worker_exit = bool(self._active_workers)
+                # Readiness belongs to this exact release attempt. A previous
+                # successful attempt must not authorize resource closure after
+                # a later retry fails.
+                self._shutdown_finalization_ready = False
 
             # Retry every owned output route on each shutdown attempt. The host
             # and platform backends retain state for any release that failed.
