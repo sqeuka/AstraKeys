@@ -83,6 +83,10 @@ class SongNotesEditorDialog(QtWidgets.QDialog):
         if current is not None:
             selected_offset = current.data(QtCore.Qt.ItemDataRole.UserRole)
             selected_token = current.data(QtCore.Qt.ItemDataRole.UserRole + 1)
+        elif self.selected_note_offset:
+            # Keep a caller-supplied cursor when there is no visual selection
+            # yet (for example, the editor was opened from playback position).
+            selected_offset = int(self.selected_note_offset)
 
         raw_text = self.editor.toPlainText()
         has_timed_prefix = raw_text.startswith(TIMED_MARKER)
