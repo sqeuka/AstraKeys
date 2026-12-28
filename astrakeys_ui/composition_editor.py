@@ -634,7 +634,6 @@ class CompositionEditorWidget(QtWidgets.QWidget):
         snap_beats = float(snap_beats)
         self.roll.set_snap_beats(snap_beats)
         self.duration_spin.setSingleStep(snap_beats)
-        self.quantize_btn.setToolTip(self._tr("composer.quantize_tooltip"))
 
     def quantize_notes(self):
         """Snap selected notes, or the whole composition when nothing is selected."""
