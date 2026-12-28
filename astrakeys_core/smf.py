@@ -360,12 +360,21 @@ def _normalize_notes(notes: Iterable[Sequence[float]]) -> list[tuple[int, int, f
     return normalized
 
 
+def _round_smf_tick(value: float) -> int:
+    """Round a non-negative SMF tick like Rust f64::round (half away from zero)."""
+    return math.floor(value + 0.5)
+
+
 def _python_encode_smf(notes: list[tuple[int, int, float, float]], bpm: float) -> bytes:
-    tempo = round(60_000_000.0 / bpm)
+    # Keep the fallback byte-for-byte compatible with the native Rust writer.
+    tempo = _round_smf_tick(60_000_000.0 / bpm)
     events = []
     for pitch, velocity, start, duration in notes:
-        start_tick = round(start * 480)
-        end_tick = max(start_tick + 1, round((start + duration) * 480))
+        start_tick = _round_smf_tick(start * 480)
+        end_tick = max(
+            start_tick + 1,
+            _round_smf_tick((start + duration) * 480),
+        )
         events.extend(((start_tick, 1, pitch, velocity), (end_tick, 0, pitch, 0)))
     events.sort(key=lambda event: (event[0], event[1], event[2]))
 
