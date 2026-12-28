@@ -451,8 +451,34 @@ class CompositionEditorWidget(QtWidgets.QWidget):
         root.addWidget(self.status_label)
         self._render()
 
+    def _capture_history_state(self):
+        selected_duration = (
+            float(self.notes[self.selected_index]["duration"])
+            if 0 <= self.selected_index < len(self.notes)
+            else float(self.duration_spin.value())
+        )
+        return (
+            copy.deepcopy(self.notes),
+            float(self.next_step),
+            int(self.selected_index),
+            selected_duration,
+        )
+
+    def _restore_history_state(self, state):
+        notes, next_step, selected_index, duration = state
+        self.notes = notes
+        self.next_step = max(0.0, float(next_step))
+        self.selected_index = (
+            int(selected_index)
+            if 0 <= int(selected_index) < len(self.notes)
+            else -1
+        )
+        self._syncing_duration = True
+        self.duration_spin.setValue(float(duration))
+        self._syncing_duration = False
+
     def _snapshot(self):
-        self._undo_stack.append((copy.deepcopy(self.notes), self.next_step))
+        self._undo_stack.append(self._capture_history_state())
         if len(self._undo_stack) > 100:
             self._undo_stack.pop(0)
         self._redo_stack.clear()
@@ -563,19 +589,17 @@ class CompositionEditorWidget(QtWidgets.QWidget):
     def undo(self):
         if not self._undo_stack:
             return
-        self._redo_stack.append((copy.deepcopy(self.notes), self.next_step))
-        self.notes, self.next_step = self._undo_stack.pop()
-        self.selected_index = -1
+        self._redo_stack.append(self._capture_history_state())
+        self._restore_history_state(self._undo_stack.pop())
         self._render()
 
     def redo(self):
         if not self._redo_stack:
             return
-        self._undo_stack.append((copy.deepcopy(self.notes), self.next_step))
+        self._undo_stack.append(self._capture_history_state())
         if len(self._undo_stack) > 100:
             self._undo_stack.pop(0)
-        self.notes, self.next_step = self._redo_stack.pop()
-        self.selected_index = -1
+        self._restore_history_state(self._redo_stack.pop())
         self._render()
 
     def copy_selected(self):
