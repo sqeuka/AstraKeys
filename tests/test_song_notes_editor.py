@@ -193,6 +193,7 @@ def test_failed_note_edit_save_restores_current_song_cursor_and_progress(monkeyp
         bot=bot,
         song_list=SimpleNamespace(item=lambda _index: item),
         _save_playlist_silent=lambda: False,
+        _timed_playback_event_index=lambda _song, _offset: 99,
         refresh=lambda: None,
     )
     monkeypatch.setattr(
