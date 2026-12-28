@@ -173,13 +173,23 @@ def test_apply_theme_is_safe_without_a_live_application():
 
     class FakeApplication:
         stylesheet = None
+        set_calls = 0
+
+        def styleSheet(self):
+            return self.stylesheet or ""
 
         def setStyleSheet(self, stylesheet):
             self.stylesheet = stylesheet
+            self.set_calls += 1
 
     application = FakeApplication()
     apply_theme(application)
     assert application.stylesheet == build_qss(get_theme())
+    assert application.set_calls == 1
+
+    # Reapplying an unchanged palette should not trigger another Qt repolish.
+    apply_theme(application)
+    assert application.set_calls == 1
 
 
 def test_theme_engine_imports_without_qt_or_application_composition():
