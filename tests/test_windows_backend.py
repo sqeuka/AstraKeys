@@ -50,7 +50,10 @@ class FakeUser32:
         self.calls = []
 
     def VkKeyScanA(self, char_code):
-        return char_code & 0xFF
+        return {
+            ord("!"): 0x0231,
+            ord("é"): -1,
+        }.get(char_code, char_code & 0xFF)
 
     def GetAsyncKeyState(self, virtual_key):
         self.calls.append(virtual_key)
@@ -136,7 +139,10 @@ def test_physical_key_backend_maps_keys_and_detects_pressed_state():
     assert backend.any_pressed({"-", "a"}) is True
     # The backend intentionally stops polling after the first pressed key.
     # Assert the complete mapping separately from the short-circuit call list.
-    assert backend._cached_vk == {"-": 0xBD, "a": ord("A")}
+    assert backend._cached_vk == {
+        "-": (0xBD, 0),
+        "a": (ord("A"), 0),
+    }
     assert user32.calls
     assert set(user32.calls).issubset({0xBD, ord("A")})
 
@@ -146,3 +152,62 @@ def test_physical_key_backend_returns_false_when_no_configured_key_is_down():
     backend = WindowsKeyStateBackend(user32=user32, platform_name="Windows")
 
     assert backend.any_pressed({"-", "a", "1"}) is False
+
+def test_physical_key_backend_requires_shift_for_symbols():
+    unshifted = FakeUser32(pressed={ord("1")})
+    backend = WindowsKeyStateBackend(user32=unshifted, platform_name="Windows")
+
+    assert backend.any_pressed({"!"}) is False
+    assert backend._cached_vk == {"!": (ord("1"), backend._MOD_SHIFT)}
+
+    shifted = FakeUser32(pressed={ord("1"), backend._MOD_SHIFT})
+    shifted_backend = WindowsKeyStateBackend(
+        user32=shifted, platform_name="Windows"
+    )
+
+    assert shifted_backend.any_pressed({"!"}) is True
+
+
+def test_physical_key_backend_distinguishes_uppercase_letters_from_lowercase():
+    letter_only = FakeUser32(pressed={ord("Q")})
+    uppercase_backend = WindowsKeyStateBackend(
+        user32=letter_only, platform_name="Windows"
+    )
+
+    assert uppercase_backend.any_pressed({"Q"}) is False
+
+    shifted_letter = FakeUser32(pressed={ord("Q"), 0x10})
+    shifted_backend = WindowsKeyStateBackend(
+        user32=shifted_letter, platform_name="Windows"
+    )
+
+    assert shifted_backend.any_pressed({"Q"}) is True
+
+    lowercase_backend = WindowsKeyStateBackend(
+        user32=letter_only, platform_name="Windows"
+    )
+    assert lowercase_backend.any_pressed({"q"}) is True
+
+
+def test_physical_key_backend_uses_vk_scan_modifier_flags_for_fallback_keys():
+    user32 = FakeUser32(pressed={ord("e"), 0x10})
+    backend = WindowsKeyStateBackend(user32=user32, platform_name="Windows")
+
+    assert backend.any_pressed({"é"}) is False
+    # Unknown/unmappable characters must not fall through to a false VK 0xFF.
+    assert backend._virtual_key("é") is None
+
+
+def test_physical_key_backend_requires_control_and_alt_when_vk_scan_requests_them():
+    class ModifierUser32(FakeUser32):
+        def VkKeyScanA(self, char_code):
+            return 0x0645 if char_code == ord("x") else super().VkKeyScanA(char_code)
+
+    without_modifiers = ModifierUser32(pressed={ord("E")})
+    backend = WindowsKeyStateBackend(
+        user32=without_modifiers, platform_name="Windows"
+    )
+    backend._KNOWN_VK.clear()
+    assert backend.any_pressed({"é"}) is False
+
+
