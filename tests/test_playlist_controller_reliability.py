@@ -224,3 +224,30 @@ def test_add_song_initializes_first_playlist_entry_and_clears_draft(monkeypatch)
     assert calls == ["save", "reset", "profile", "timer_stop", "refresh"]
     assert drafts == [""]
     assert host.song_input.toPlainText() == ""
+
+def test_add_song_cancel_keeps_draft_and_does_not_mutate_playlist(monkeypatch):
+    _app()
+    calls = []
+    bot = SimpleNamespace(playlist=[])
+    host = SimpleNamespace(
+        bot=bot,
+        song_input=QtWidgets.QTextEdit(),
+        playlist_service=SimpleNamespace(
+            add_song=lambda *_args, **_kwargs: calls.append("add")
+        ),
+    )
+    host.song_input.setPlainText("q w e")
+    monkeypatch.setattr(
+        QtWidgets.QInputDialog,
+        "getText",
+        lambda *_args, **_kwargs: ("", False),
+    )
+    controller = _controller(host)
+
+    controller.add_song()
+
+    assert bot.playlist == []
+    assert host.song_input.toPlainText() == "q w e"
+    assert calls == []
+
+

@@ -237,8 +237,9 @@ class PlaylistController(QtCore.QObject):
             self.translate("songs.name_label"),
             text=default,
         )
-        if not ok or not name.strip():
-            name = default
+        if not ok:
+            return
+        name = name.strip() or default
 
         result = host.playlist_service.add_song(host.bot.playlist, name, text)
         if result.reason == "empty":
