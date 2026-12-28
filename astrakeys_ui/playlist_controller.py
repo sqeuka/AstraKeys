@@ -168,10 +168,7 @@ class PlaylistController(QtCore.QObject):
         errors = list(errors or [])
         if additions:
             candidate_playlist = valid_playlist + additions
-            host.bot.playlist = candidate_playlist
-            if not host._save_playlist_silent():
-                host.bot.playlist = original_playlist
-                host.refresh_list()
+            if not self._commit_playlist(candidate_playlist):
                 QtWidgets.QMessageBox.warning(
                     host,
                     self.translate("ui.error"),
