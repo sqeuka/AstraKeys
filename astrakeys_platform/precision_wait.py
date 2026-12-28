@@ -191,11 +191,17 @@ class PrecisionWaiter:
                     return False
 
     def close(self) -> None:
-        """Release the native timer handle, if one was created."""
-        handle, self._handle = self._handle, None
+        """Release the native timer handle, preserving it when close fails."""
+        handle = self._handle
         if handle is None:
             return
         try:
-            self._kernel32.CloseHandle(handle)
-        except (OSError, AttributeError, TypeError):
-            pass
+            closed = self._kernel32.CloseHandle(handle)
+        except (OSError, AttributeError, TypeError) as exc:
+            # Keep the handle so ApplicationRuntime.stop() can retry cleanup.
+            raise OSError("Could not close the native waitable timer handle.") from exc
+        if closed is not None and not bool(closed):
+            # CloseHandle returns BOOL; ctypes reports failure as zero.
+            raise OSError("Windows CloseHandle failed for the native waitable timer.")
+        self._handle = None
+        self._high_resolution_handle = False
