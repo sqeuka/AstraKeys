@@ -3416,15 +3416,7 @@ class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
             )
             return False
 
-        self.bot.song_index = len(candidate) - 1
-        self.bot.song_name = name
-            self.bot.song = sanitized
-            self.bot.note_index = 0
-            self.bot.frozen_note_index = 0
-            self.bot.playback_start_index = 0
-            self.bot.progress = 0
-            self.bot._reset_ctrl_state()
-            self.bot._apply_song_profile()
+        self.playlist_controller._on_song_selected(len(candidate) - 1)
 
         self._song_display_cache = None
         self._song_display_last_pos = -1
