@@ -5,12 +5,16 @@ from __future__ import annotations
 import html
 import json
 import logging
+import math
 import re
 from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
 from typing import Protocol
 
 from PyQt6 import QtCore, QtWidgets
+
+from astrakeys_core.recordings import atomic_write_json
+from astrakeys_ui.theme_engine import _is_valid_theme_color
 
 logger = logging.getLogger(__name__)
 
@@ -86,7 +90,8 @@ class NoteOverlayWindow(QtWidgets.QWidget):
         self._apply_theme_from_current()
         self.apply_settings()
         screen = QtWidgets.QApplication.primaryScreen().geometry()
-        self.resize(520, 240)
+        self._preferred_overlay_size = (520, 240)
+        self.resize(*self._preferred_overlay_size)
         self.move(screen.width() // 2 - self.width() // 2,
                     screen.height() - self.height() - 80)
         self.update_timer = QtCore.QTimer()
@@ -98,6 +103,10 @@ class NoteOverlayWindow(QtWidgets.QWidget):
 
     def init_ui(self):
         layout = QtWidgets.QVBoxLayout(self)
+        # A floating overlay must fit the selected target, even on smaller
+        # windows. The tracking routine owns the available-size constraint.
+        layout.setSizeConstraint(QtWidgets.QLayout.SizeConstraint.SetNoConstraint)
+        self.setMinimumSize(0, 0)
         layout.setContentsMargins(10, 8, 10, 8)
         layout.setSpacing(5)
         top_bar = QtWidgets.QWidget()
@@ -244,44 +253,119 @@ class NoteOverlayWindow(QtWidgets.QWidget):
             QProgressBar::chunk {{background: qlineargradient(x1:0, y1:0, x2:1, y2:0,
             stop:0 {self.accent_color}, stop:1 {self.text_color}); border-radius: 3px;}}""")
 
+    @staticmethod
+    def _bounded_number(value, default, minimum, maximum, *, integer=False):
+        if isinstance(value, bool):
+            return default
+        try:
+            number = float(value)
+        except (TypeError, ValueError, OverflowError):
+            return default
+        if not math.isfinite(number) or not minimum <= number <= maximum:
+            return default
+        if integer:
+            if not number.is_integer():
+                return default
+            return int(number)
+        return number
+
+    @staticmethod
+    def _safe_window_title(value):
+        if not isinstance(value, str):
+            return ""
+        title = value.strip()
+        if len(title) > 256 or any(ord(char) < 32 for char in title):
+            return ""
+        return title
+
     def load_settings(self):
         try:
-            if self._settings_path.exists():
-                with self._settings_path.open(encoding="utf-8") as file:
-                    s = json.load(file)
-                for k in ("opacity", "font_size", "lines", "chars_per_line",
-                            "bg_color", "text_color", "highlight_bg", "accent_color",
-                            "target_title", "target_anchor"):
-                    if k in s:
-                        setattr(self, k, s[k])
-        except (OSError, UnicodeError, TypeError, ValueError, json.JSONDecodeError) as exc:
+            if not self._settings_path.exists():
+                return
+            if self._settings_path.stat().st_size > 64 * 1024:
+                logger.warning("Overlay settings file is too large; using defaults")
+                return
+            with self._settings_path.open(encoding="utf-8") as file:
+                settings = json.load(file)
+            if not isinstance(settings, dict):
+                logger.warning("Overlay settings must be a JSON object; using defaults")
+                return
+
+            self.opacity = self._bounded_number(
+                settings.get("opacity", self.opacity),
+                self.opacity,
+                0.01,
+                1.0,
+            )
+            self.font_size = self._bounded_number(
+                settings.get("font_size", self.font_size),
+                self.font_size,
+                8,
+                60,
+                integer=True,
+            )
+            self.lines = self._bounded_number(
+                settings.get("lines", self.lines),
+                self.lines,
+                1,
+                12,
+                integer=True,
+            )
+            self.chars_per_line = self._bounded_number(
+                settings.get("chars_per_line", self.chars_per_line),
+                self.chars_per_line,
+                10,
+                120,
+                integer=True,
+            )
+
+            for key in ("bg_color", "text_color", "highlight_bg", "accent_color"):
+                value = settings.get(key)
+                if (
+                    isinstance(value, str)
+                    and len(value) <= 64
+                    and _is_valid_theme_color(value)
+                ):
+                    setattr(self, key, value.strip())
+
+            self.target_title = self._safe_window_title(
+                settings.get("target_title", self.target_title)
+            )
+            target_anchor = settings.get("target_anchor", self.target_anchor)
+            if isinstance(target_anchor, str) and target_anchor in {
+                "top-left",
+                "top-right",
+                "bottom-left",
+                "bottom-right",
+            }:
+                self.target_anchor = target_anchor
+        except (OSError, UnicodeError, TypeError, ValueError) as exc:
             logger.debug("Overlay settings could not be loaded: %s", exc)
 
     def save_settings(self):
         try:
-            self._settings_path.parent.mkdir(parents=True, exist_ok=True)
-            with self._settings_path.open("w", encoding="utf-8") as file:
-                json.dump(
-                    {
-                        k: getattr(self, k)
-                        for k in (
-                            "opacity",
-                            "font_size",
-                            "lines",
-                            "chars_per_line",
-                            "bg_color",
-                            "text_color",
-                            "highlight_bg",
-                            "accent_color",
-                            "target_title",
-                            "target_anchor",
-                        )
-                    },
-                    file,
-                    indent=2,
-                )
+            atomic_write_json(
+                self._settings_path,
+                {
+                    key: getattr(self, key)
+                    for key in (
+                        "opacity",
+                        "font_size",
+                        "lines",
+                        "chars_per_line",
+                        "bg_color",
+                        "text_color",
+                        "highlight_bg",
+                        "accent_color",
+                        "target_title",
+                        "target_anchor",
+                    )
+                },
+            )
+            return True
         except (OSError, TypeError, ValueError) as exc:
             logger.warning("Overlay settings could not be saved: %s", exc)
+            return False
 
     def contextMenuEvent(self, e):
         m = QtWidgets.QMenu(self)
@@ -478,8 +562,19 @@ class NoteOverlayWindow(QtWidgets.QWidget):
 
             left, top, right, bottom = state.bounds
             margin = 14
-            own_width = self.width()
-            own_height = self.height()
+            available_width = max(0, right - left - 2 * margin)
+            available_height = max(0, bottom - top - 2 * margin)
+            if available_width < 200 or available_height < 140:
+                # A floating panel that cannot fit should stay hidden rather
+                # than cover unrelated windows outside the selected target.
+                self.hide()
+                return
+
+            preferred_width, preferred_height = self._preferred_overlay_size
+            own_width = min(preferred_width, available_width)
+            own_height = min(preferred_height, available_height)
+            if self.width() != own_width or self.height() != own_height:
+                self.resize(own_width, own_height)
             if self.target_anchor == "top-left":
                 x, y = left + margin, top + margin
             elif self.target_anchor == "bottom-left":

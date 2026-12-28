@@ -87,6 +87,7 @@ def test_timed_practice_preserves_expected_note_onsets():
 
     assert [note.label for note in notes] == ["q", "w"]
     assert [note.time_seconds for note in notes] == [0.0, 0.5]
+    assert [note.duration_seconds for note in notes] == [0.12, 0.2]
 
 
 def test_trainer_scores_relative_rhythm_for_timed_phrases():
@@ -99,8 +100,10 @@ def test_trainer_scores_relative_rhythm_for_timed_phrases():
         timing_tolerance_ms=100,
     )
 
-    assert session.press("q", timestamp=10.0) == "correct"
-    assert session.press("w", timestamp=10.5) == "completed"
+    assert session.press("q", timestamp=10.0) == "awaiting_release"
+    assert session.release("q", timestamp=10.1) == "correct"
+    assert session.press("w", timestamp=10.5) == "awaiting_release"
+    assert session.release("w", timestamp=10.6) == "completed"
     assert session.timing_errors_ms == [0.0]
     assert session.timing_scored == 1
     assert session.timing_accuracy == 100
@@ -117,7 +120,9 @@ def test_trainer_reduces_rhythm_score_for_late_or_early_notes():
     )
 
     session.press("q", timestamp=10.0)
+    session.release("q", timestamp=10.1)
     session.press("w", timestamp=10.2)
+    session.release("w", timestamp=10.3)
 
     assert abs(session.last_timing_error_ms + 300.0) < 0.001
     assert len(session.timing_errors_ms) == 1
@@ -137,8 +142,11 @@ def test_chord_timing_uses_first_key_as_the_actual_onset():
     )
 
     assert session.press("w", timestamp=20.0) == "partial"
-    assert session.press("e", timestamp=20.03) == "correct"
-    assert session.press("q", timestamp=20.5) == "completed"
+    assert session.press("e", timestamp=20.03) == "awaiting_release"
+    assert session.release("w", timestamp=20.25) == "awaiting_release"
+    assert session.release("e", timestamp=20.28) == "correct"
+    assert session.press("q", timestamp=20.5) == "awaiting_release"
+    assert session.release("q", timestamp=20.6) == "completed"
     assert session.timing_scored == 1
     assert session.timing_accuracy == 100
 
@@ -159,11 +167,23 @@ def test_single_timed_note_is_a_baseline_not_a_perfect_rhythm_score():
         )
     )
 
-    assert session.press("q", timestamp=12.5) == "completed"
+    assert session.press("q", timestamp=12.5) == "awaiting_release"
+    assert session.release("q", timestamp=12.65) == "completed"
     assert session.timing_errors_ms == []
     assert session.timing_scored == 0
     assert session.timing_accuracy is None
     assert session.last_timing_error_ms is None
+
+
+def test_mixed_chord_uses_the_same_priority_order_as_playback():
+    note = extract_practice_notes("[J~sd]")[0]
+
+    assert note.keys == ("s", "J", "d")
+    assert note.modifier_groups == (
+        (frozenset({"ctrl"}), ("s",)),
+        (frozenset({"shift"}), ("J",)),
+        (frozenset(), ("d",)),
+    )
 
 
 def test_modifier_chord_is_split_into_ctrl_shift_then_plain_groups():
@@ -210,3 +230,83 @@ def test_plain_uppercase_note_requires_shift_modifier():
     )
     assert session.press("J", modifiers=frozenset()) == "wrong"
     assert session.press("J", modifiers=frozenset({"shift"})) == "completed"
+
+
+
+def test_timed_practice_scores_a_note_held_within_duration_tolerance():
+    session = TrainerSession(
+        extract_practice_notes(
+            TIMED_MARKER
+            + "q {0ms press} q {200ms release} "
+            + "w {300ms press} w {500ms release}"
+        )
+    )
+
+    assert session.press("q", timestamp=10.0) == "awaiting_release"
+    assert session.release("q", timestamp=10.18) == "correct"
+    assert session.correct == 1
+
+    assert session.press("w", timestamp=10.3) == "awaiting_release"
+    assert session.release("w", timestamp=10.48) == "completed"
+    assert session.duration_accuracy == 90
+
+
+def test_timed_practice_retries_when_note_hold_duration_is_outside_85_percent():
+    session = TrainerSession(
+        extract_practice_notes(
+            TIMED_MARKER + "q {0ms press} q {200ms release}"
+        )
+    )
+
+    assert session.press("q", timestamp=5.0) == "awaiting_release"
+    assert session.release("q", timestamp=5.1) == "wrong_duration"
+    assert session.correct == 0
+    assert session.wrong == 1
+    assert session.index == 0
+    assert session.duration_accuracy == 50
+
+    assert session.press("q", timestamp=6.0) == "awaiting_release"
+    assert session.release("q", timestamp=6.18) == "completed"
+    assert session.correct == 1
+
+
+def test_timed_chord_requires_each_key_to_be_released_before_completion():
+    session = TrainerSession(
+        extract_practice_notes(
+            TIMED_MARKER
+            + "[we] {0ms press} [we] {200ms release}"
+        )
+    )
+
+    assert session.press("w", timestamp=10.0) == "partial"
+    assert session.press("e", timestamp=10.02) == "awaiting_release"
+    assert session.release("w", timestamp=10.18) == "awaiting_release"
+    assert session.correct == 0
+    assert session.release("e", timestamp=10.20) == "completed"
+    assert session.correct == 1
+
+
+def test_stopping_trainer_discards_an_incomplete_hold_attempt():
+    session = TrainerSession(
+        extract_practice_notes(
+            TIMED_MARKER + "q {0ms press} q {200ms release}"
+        )
+    )
+    assert session.press("q", timestamp=1.0) == "awaiting_release"
+    session.cancel_pending()
+    assert session.release("q", timestamp=1.2) == "ignored"
+    assert session.correct == 0
+
+
+
+def test_timed_practice_rejects_a_note_held_too_long():
+    session = TrainerSession(
+        extract_practice_notes(
+            TIMED_MARKER + "q {0ms press} q {200ms release}"
+        )
+    )
+
+    assert session.press("q", timestamp=1.0) == "awaiting_release"
+    assert session.release("q", timestamp=1.24) == "wrong_duration"
+    assert session.wrong == 1
+    assert session.duration_accuracy == 80

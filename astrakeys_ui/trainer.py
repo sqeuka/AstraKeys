@@ -2,9 +2,24 @@
 
 from __future__ import annotations
 
-from PyQt6 import QtCore, QtWidgets
+import logging
+from contextlib import nullcontext
+
+from PyQt6 import QtCore, QtGui, QtWidgets
 
 from astrakeys_core.trainer import TrainerSession, extract_practice_notes
+
+_LOGGER = logging.getLogger(__name__)
+_FEEDBACK_MODES = (
+    ("flash", "trainer.feedback_flash"),
+    ("sound_text", "trainer.feedback_sound_text"),
+    ("none", "trainer.feedback_none"),
+)
+_DEFAULT_FEEDBACK_MODE = "sound_text"
+_DEFAULT_FEEDBACK_COLOR = "#e06b6b"
+_ALLOWED_FEEDBACK_MODES = frozenset(
+    mode for mode, _translation_key in _FEEDBACK_MODES
+)
 
 
 class TrainerNotesOverlay(QtWidgets.QWidget):
@@ -157,6 +172,12 @@ class TrainerPanel(QtWidgets.QWidget):
         self._tr = translate
         self._session: TrainerSession | None = None
         self._active = False
+        self._feedback_mode = _DEFAULT_FEEDBACK_MODE
+        self._feedback_color = _DEFAULT_FEEDBACK_COLOR
+        self._feedback_flash = None
+        self._feedback_flash_effect = None
+        self._feedback_flash_animation = None
+        self._load_feedback_preferences()
         self._build_ui()
         self.notes_overlay = TrainerNotesOverlay(self, translate=translate)
         self.refresh_songs()
@@ -198,6 +219,26 @@ class TrainerPanel(QtWidgets.QWidget):
         self.count_spin.setValue(16)
         self.count_spin.setFixedWidth(78)
         setup_layout.addWidget(self.count_spin, 1, 3)
+
+        self.feedback_mode_caption = QtWidgets.QLabel(
+            self._tr("trainer.feedback_mode")
+        )
+        setup_layout.addWidget(self.feedback_mode_caption, 2, 0)
+        self.feedback_mode_combo = QtWidgets.QComboBox()
+        for mode, translation_key in _FEEDBACK_MODES:
+            self.feedback_mode_combo.addItem(self._tr(translation_key), mode)
+        self.feedback_mode_combo.setCurrentIndex(
+            self.feedback_mode_combo.findData(self._feedback_mode)
+        )
+        self.feedback_mode_combo.currentIndexChanged.connect(
+            self._on_feedback_mode_changed
+        )
+        setup_layout.addWidget(self.feedback_mode_combo, 2, 1, 1, 2)
+
+        self.feedback_color_button = QtWidgets.QPushButton()
+        self.feedback_color_button.clicked.connect(self._choose_feedback_color)
+        setup_layout.addWidget(self.feedback_color_button, 2, 3)
+        self._update_feedback_color_control()
         root.addWidget(setup)
 
         target_card = QtWidgets.QFrame()
@@ -259,6 +300,11 @@ class TrainerPanel(QtWidgets.QWidget):
         )
         self.rhythm_label.setObjectName("status_normal")
         stats.addWidget(self.rhythm_label)
+        self.duration_label = QtWidgets.QLabel(
+            self._tr("trainer.duration_unavailable")
+        )
+        self.duration_label.setObjectName("status_normal")
+        stats.addWidget(self.duration_label)
         root.addLayout(stats)
 
         self.feedback_label = QtWidgets.QLabel(self._tr("trainer.ready"))
@@ -281,11 +327,151 @@ class TrainerPanel(QtWidgets.QWidget):
 
         self.setStyleSheet(
             "#trainer_card { border: 1px solid palette(mid); border-radius: 10px; }"
-            "#trainer_target { border: 1px solid palette(highlight); border-radius: 14px; }"
+            "#trainer_target { border: 1px solid palette(highlight); "
+            "border-radius: 14px;}"
             "#trainer_target_note { font-size: 30pt; font-weight: 700; }"
             "#status_success { color: #43b581; font-weight: 600; }"
             "#status_error { color: #e06b6b; font-weight: 600; }"
         )
+
+    def _load_feedback_preferences(self) -> None:
+        """Load validated trainer feedback preferences."""
+        store = getattr(self.bot, "settings_store", None)
+        try:
+            settings = store.load() if store is not None else {}
+        except Exception:
+            _LOGGER.exception("Could not load trainer feedback preferences")
+            settings = {}
+
+        if not isinstance(settings, dict):
+            settings = {}
+        mode = settings.get("trainer_feedback_mode", _DEFAULT_FEEDBACK_MODE)
+        self._feedback_mode = (
+            mode
+            if isinstance(mode, str) and mode in _ALLOWED_FEEDBACK_MODES
+            else _DEFAULT_FEEDBACK_MODE
+        )
+
+        stored_color = settings.get(
+            "trainer_feedback_color", _DEFAULT_FEEDBACK_COLOR
+        )
+        color = (
+            QtGui.QColor(stored_color)
+            if isinstance(stored_color, str)
+            else QtGui.QColor()
+        )
+        self._feedback_color = (
+            color.name() if color.isValid() else _DEFAULT_FEEDBACK_COLOR
+        )
+
+    def _save_feedback_preferences(self) -> None:
+        store = getattr(self.bot, "settings_store", None)
+        if store is None:
+            return
+        try:
+            store.update(
+                {
+                    "trainer_feedback_mode": self._feedback_mode,
+                    "trainer_feedback_color": self._feedback_color,
+                }
+            )
+        except Exception:
+            _LOGGER.exception("Could not save trainer feedback preferences")
+
+    def _update_feedback_color_control(self) -> None:
+        color = QtGui.QColor(self._feedback_color)
+        foreground = "#171717" if color.lightness() >= 145 else "#ffffff"
+        self.feedback_color_button.setText(self._feedback_color.upper())
+        self.feedback_color_button.setToolTip(
+            self._tr("trainer.feedback_color_tooltip")
+        )
+        self.feedback_color_button.setStyleSheet(
+            "QPushButton {"
+            f"background-color: {color.name()}; color: {foreground}; "
+            "border: 1px solid palette(mid); border-radius: 6px; "
+            "padding: 4px 8px; font-weight: 600;}"
+        )
+        self.feedback_color_button.setVisible(self._feedback_mode == "flash")
+
+    def _on_feedback_mode_changed(self, _index: int = -1) -> None:
+        mode = self.feedback_mode_combo.currentData()
+        self._feedback_mode = (
+            mode
+            if isinstance(mode, str) and mode in _ALLOWED_FEEDBACK_MODES
+            else _DEFAULT_FEEDBACK_MODE
+        )
+        self._update_feedback_color_control()
+        self._save_feedback_preferences()
+
+    def _set_feedback_color(self, color: QtGui.QColor) -> bool:
+        selected = QtGui.QColor(color)
+        if not selected.isValid():
+            return False
+        self._feedback_color = selected.name()
+        self._update_feedback_color_control()
+        self._save_feedback_preferences()
+        return True
+
+    def _choose_feedback_color(self) -> None:
+        selected = QtWidgets.QColorDialog.getColor(
+            QtGui.QColor(self._feedback_color),
+            self,
+            self._tr("trainer.feedback_color_dialog_title"),
+        )
+        if selected.isValid():
+            self._set_feedback_color(selected)
+
+    def _play_feedback_sound(self) -> None:
+        if QtWidgets.QApplication.instance() is not None:
+            QtWidgets.QApplication.beep()
+
+    def _trigger_feedback_flash(self) -> None:
+        if self._feedback_flash is None:
+            flash = QtWidgets.QFrame(self)
+            flash.setObjectName("trainer_feedback_flash")
+            flash.setAttribute(
+                QtCore.Qt.WidgetAttribute.WA_TransparentForMouseEvents, True
+            )
+            effect = QtWidgets.QGraphicsOpacityEffect(flash)
+            effect.setOpacity(0.0)
+            flash.setGraphicsEffect(effect)
+
+            animation = QtCore.QPropertyAnimation(effect, b"opacity", self)
+            animation.setDuration(300)
+            animation.setStartValue(0.0)
+            animation.setKeyValueAt(0.18, 0.62)
+            animation.setEndValue(0.0)
+            animation.setEasingCurve(QtCore.QEasingCurve.Type.OutCubic)
+            animation.finished.connect(flash.hide)
+
+            self._feedback_flash = flash
+            self._feedback_flash_effect = effect
+            self._feedback_flash_animation = animation
+
+        color = QtGui.QColor(self._feedback_color)
+        red, green, blue = color.red(), color.green(), color.blue()
+        self._feedback_flash.setStyleSheet(
+            "QFrame#trainer_feedback_flash {"
+            f"background-color: rgba({red}, {green}, {blue}, 76);"
+            f"border: 2px solid rgba({red}, {green}, {blue}, 185);"
+            "border-radius: 12px;}"
+        )
+        self._feedback_flash_animation.stop()
+        self._feedback_flash.setGeometry(self.rect())
+        self._feedback_flash_effect.setOpacity(0.0)
+        self._feedback_flash.show()
+        self._feedback_flash.raise_()
+        self._feedback_flash_animation.start()
+
+    def _show_mismatch_feedback(self, message: str) -> None:
+        if self._feedback_mode == "flash":
+            self.feedback_label.clear()
+            self._trigger_feedback_flash()
+        elif self._feedback_mode == "sound_text":
+            self.feedback_label.setText(message)
+            self._play_feedback_sound()
+        else:
+            self.feedback_label.clear()
 
     def refresh_songs(self):
         selected = self.song_combo.currentData()
@@ -336,9 +522,55 @@ class TrainerPanel(QtWidgets.QWidget):
                 self._tr("trainer.song_ready", count=len(notes))
             )
 
+    def _transport_command_guard(self):
+        """Share the bot's transport lock when switching between play and practice."""
+        lock = getattr(self.bot, "_transport_command_lock", None)
+        return lock if lock is not None else nullcontext()
+
+    def _set_trainer_active(self, active: bool) -> None:
+        self._active = bool(active)
+        self.bot._trainer_active = self._active
+
+    def _release_outputs_before_practice(self) -> bool:
+        """Do not start manual grading while a previous output route is held."""
+        release_all = getattr(self.bot, "release_all", None)
+        if not callable(release_all):
+            return True
+        try:
+            result = release_all()
+        except Exception:
+            _LOGGER.exception("Could not release playback outputs before trainer")
+            result = False
+        if result is False:
+            self.feedback_label.setText(self._tr("shutdown.release_failed"))
+            return False
+        return True
+
+    def _playback_worker_is_alive(self) -> bool:
+        worker = getattr(self.bot, "playback_thread", None)
+        is_alive = getattr(worker, "is_alive", None)
+        if not callable(is_alive):
+            return False
+        try:
+            return bool(is_alive())
+        except Exception:  # noqa: BLE001 - unknown worker state must fail closed
+            # Unknown worker state is unsafe for physical keyboard grading.
+            return True
+
     def toggle_training(self):
+        with self._transport_command_guard():
+            return self._toggle_training_locked()
+
+    def _toggle_training_locked(self):
         if self._active:
             self.stop_training()
+            return
+        if (
+            getattr(self.bot, "playing", False)
+            or getattr(self.bot, "is_playback", False)
+            or self._playback_worker_is_alive()
+        ):
+            self.feedback_label.setText(self._tr("trainer.playback_active"))
             return
         notes = extract_practice_notes(
             self.song_combo.currentData() or "",
@@ -348,8 +580,10 @@ class TrainerPanel(QtWidgets.QWidget):
         if not notes:
             self.feedback_label.setText(self._tr("trainer.no_notes"))
             return
+        if not self._release_outputs_before_practice():
+            return
         self._session = TrainerSession(notes)
-        self._active = True
+        self._set_trainer_active(True)
         self.start_btn.setText(self._tr("trainer.stop"))
         self.restart_btn.setEnabled(True)
         self.feedback_label.setText(self._tr("trainer.listening"))
@@ -357,7 +591,13 @@ class TrainerPanel(QtWidgets.QWidget):
         self._render_session()
 
     def stop_training(self):
-        self._active = False
+        with self._transport_command_guard():
+            return self._stop_training_locked()
+
+    def _stop_training_locked(self):
+        self._set_trainer_active(False)
+        if self._session is not None:
+            self._session.cancel_pending()
         self.notes_overlay.hide()
         self.start_btn.setText(self._tr("trainer.start"))
         self.feedback_label.setText(self._tr("trainer.stopped"))
@@ -368,10 +608,23 @@ class TrainerPanel(QtWidgets.QWidget):
             self.stop_training()
 
     def restart_training(self):
+        with self._transport_command_guard():
+            return self._restart_training_locked()
+
+    def _restart_training_locked(self):
         if self._session is None:
             return
+        if (
+            getattr(self.bot, "playing", False)
+            or getattr(self.bot, "is_playback", False)
+            or self._playback_worker_is_alive()
+        ):
+            self.feedback_label.setText(self._tr("trainer.playback_active"))
+            return
+        if not self._release_outputs_before_practice():
+            return
         self._session.restart()
-        self._active = True
+        self._set_trainer_active(True)
         self.start_btn.setText(self._tr("trainer.stop"))
         self.feedback_label.setText(self._tr("trainer.listening"))
         self.notes_overlay.show_overlay()
@@ -381,13 +634,32 @@ class TrainerPanel(QtWidgets.QWidget):
     def handle_keyboard_event(
         self, key: str, action: str, timestamp: float, modifiers=None
     ):
-        if not self._active or action != "press" or self._session is None:
+        with self._transport_command_guard():
+            return self._handle_keyboard_event_locked(
+                key, action, timestamp, modifiers
+            )
+
+    def _handle_keyboard_event_locked(
+        self, key: str, action: str, timestamp: float, modifiers=None
+    ):
+        if not self._active or self._session is None:
             return
-        if self.bot.playing or self.bot.is_playback:
+        if (
+            getattr(self.bot, "playing", False)
+            or getattr(self.bot, "is_playback", False)
+            or self._playback_worker_is_alive()
+        ):
             return
-        result = self._session.press(
-            key, timestamp=timestamp, modifiers=modifiers
-        )
+
+        if action == "press":
+            result = self._session.press(
+                key, timestamp=timestamp, modifiers=modifiers
+            )
+        elif action == "release":
+            result = self._session.release(key, timestamp=timestamp)
+        else:
+            return
+
         if result == "partial":
             entered = "".join(self._session.pending_keys)
             required_modifiers, required_keys = self._session.current_group
@@ -403,10 +675,21 @@ class TrainerPanel(QtWidgets.QWidget):
             self.partial_label.setText(
                 self._tr("trainer.chord_partial", keys=detail)
             )
+        elif result == "awaiting_release":
+            self.partial_label.setText(self._tr("trainer.await_release"))
         elif result == "wrong":
             self.partial_label.clear()
-            self.feedback_label.setText(
+            self._show_mismatch_feedback(
                 self._tr("trainer.wrong", key=key)
+            )
+        elif result == "wrong_duration":
+            self.partial_label.clear()
+            self._show_mismatch_feedback(
+                self._tr(
+                    "trainer.wrong_duration",
+                    actual_ms=round(self._session.last_duration_actual_ms or 0),
+                    expected_ms=round(self._session.last_duration_expected_ms or 0),
+                )
             )
         elif result == "correct":
             self.partial_label.clear()
@@ -414,7 +697,7 @@ class TrainerPanel(QtWidgets.QWidget):
         elif result == "completed":
             self.partial_label.clear()
             self.feedback_label.setText(self._tr("trainer.completed"))
-            self._active = False
+            self._set_trainer_active(False)
             self.notes_overlay.hide()
             self.start_btn.setText(self._tr("trainer.start"))
         self._render_session()
@@ -424,6 +707,14 @@ class TrainerPanel(QtWidgets.QWidget):
         self.song_caption.setText(self._tr("trainer.song"))
         self.start_caption.setText(self._tr("trainer.start_note"))
         self.count_caption.setText(self._tr("trainer.notes_count"))
+        self.feedback_mode_caption.setText(self._tr("trainer.feedback_mode"))
+        for mode, translation_key in _FEEDBACK_MODES:
+            index = self.feedback_mode_combo.findData(mode)
+            if index >= 0:
+                self.feedback_mode_combo.setItemText(
+                    index, self._tr(translation_key)
+                )
+        self._update_feedback_color_control()
         self.target_caption.setText(self._tr("trainer.target_now"))
         self.upcoming_title.setText(self._tr("trainer.next_notes"))
         self.rhythm_label.setText(
@@ -431,6 +722,12 @@ class TrainerPanel(QtWidgets.QWidget):
             if self._session is not None
             and self._session.timing_accuracy is not None
             else self._tr("trainer.rhythm_unavailable")
+        )
+        self.duration_label.setText(
+            self._tr("trainer.duration_score", score=self._session.duration_accuracy)
+            if self._session is not None
+            and self._session.duration_accuracy is not None
+            else self._tr("trainer.duration_unavailable")
         )
         self.start_btn.setText(
             self._tr("trainer.stop" if self._active else "trainer.start")
@@ -443,8 +740,17 @@ class TrainerPanel(QtWidgets.QWidget):
             self._selection_changed()
         self._render_session() if self._session is not None else None
 
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if self._feedback_flash is not None:
+            self._feedback_flash.setGeometry(self.rect())
+
     def closeEvent(self, event):
         self.notes_overlay.hide()
+        if self._feedback_flash_animation is not None:
+            self._feedback_flash_animation.stop()
+        if self._feedback_flash is not None:
+            self._feedback_flash.hide()
         super().closeEvent(event)
 
     def _render_session(self):
@@ -474,6 +780,16 @@ class TrainerPanel(QtWidgets.QWidget):
         else:
             self.rhythm_label.setText(
                 self._tr("trainer.rhythm_score", score=rhythm_accuracy)
+            )
+
+        duration_accuracy = session.duration_accuracy
+        if duration_accuracy is None:
+            self.duration_label.setText(
+                self._tr("trainer.duration_unavailable")
+            )
+        else:
+            self.duration_label.setText(
+                self._tr("trainer.duration_score", score=duration_accuracy)
             )
 
         while self.upcoming_layout.count():

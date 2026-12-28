@@ -7,6 +7,7 @@ import logging
 import os
 import re
 import sys
+import tempfile
 import time
 
 from astrakeys_core import http as requests
@@ -184,61 +185,301 @@ def sha256_file(path, pause_event=None, cancel_event=None):
     return digest.hexdigest()
 
 
-def perform_replacement_and_restart(new_file, target_name, is_frozen):
+def write_update_ready_marker(path: str | os.PathLike[str]) -> str:
+    """Atomically signal that the replacement executable has shown its GUI."""
+    target = os.path.abspath(os.fspath(path))
+    directory = os.path.dirname(target)
+    os.makedirs(directory, exist_ok=True)
+    temporary = f"{target}.{os.getpid()}.tmp"
+    try:
+        with open(temporary, "w", encoding="utf-8") as marker:
+            marker.write("AstraKeys GUI ready\n")
+            marker.flush()
+            os.fsync(marker.fileno())
+        os.replace(temporary, target)
+    except OSError:
+        try:
+            os.remove(temporary)
+        except OSError:
+            pass
+        raise
+    return target
+
+
+def _batch_assignment(value: str) -> str:
+    """Escape a trusted filesystem value for a quoted cmd.exe set statement."""
+    if any(character in value for character in ('"', "\r", "\n")):
+        raise ValueError("Update paths cannot contain quotes or line breaks.")
+    return value.replace("%", "%%")
+
+
+def build_update_batch_script(
+    *,
+    install_dir: str,
+    temporary_dir: str,
+    current_name: str,
+    target_name: str,
+    new_name: str,
+    backup_name: str,
+    target_backup_name: str,
+    ready_name: str,
+    process_id: int,
+) -> str:
+    """Render a bounded, rollback-capable Windows replacement script."""
+    if current_name.casefold() not in {
+        name.casefold() for name in UPDATE_EXECUTABLE_NAMES
+    }:
+        raise ValueError("The current executable filename is not supported.")
+    if not is_valid_update_target_name(target_name):
+        raise ValueError("The update target filename is not supported.")
+    normalized_current = current_name.casefold()
+    normalized_target = target_name.casefold()
+    if (
+        normalized_current in {name.casefold() for name in UPDATE_TARGET_NAMES}
+        and normalized_current != normalized_target
+    ):
+        raise ValueError(
+            "AstraKeys updates must keep the currently installed Full/Lite edition."
+        )
+    expected_flavor = (
+        "full"
+        if target_name.casefold() == "astrakeys-full.exe"
+        else "lite"
+    )
+    if not re.fullmatch(
+        rf"\.AstraKeys-{expected_flavor}-[0-9]+-update\.exe",
+        new_name,
+        re.IGNORECASE,
+    ):
+        raise ValueError(
+            "The temporary update file does not match the target Full/Lite edition."
+        )
+    for name in (backup_name, target_backup_name, ready_name):
+        if not re.fullmatch(r"[A-Za-z0-9._-]+", name):
+            raise ValueError("An update transaction filename is invalid.")
+    if not isinstance(process_id, int) or process_id <= 0:
+        raise ValueError("The updater process ID is invalid.")
+
+    app_dir = _batch_assignment(os.path.abspath(install_dir))
+    temp_dir = _batch_assignment(os.path.abspath(temporary_dir))
+    return f"""@echo off
+setlocal EnableExtensions
+set "APP_DIR={app_dir}"
+set "UPDATE_TEMP_DIR={temp_dir}"
+set "CURRENT={current_name}"
+set "CURRENT_PID={process_id}"
+set "TARGET={target_name}"
+set "NEW_FILE={new_name}"
+set "BACKUP={backup_name}"
+set "TARGET_BACKUP={target_backup_name}"
+set "READY_FILE={ready_name}"
+set "WAIT_COUNT=0"
+cd /d "%APP_DIR%"
+
+:wait_for_current_exit
+tasklist /FI "PID eq %CURRENT_PID%" /FI "IMAGENAME eq %CURRENT%" 2>nul | findstr /I /C:"%CURRENT%" >nul
+if errorlevel 1 goto prepare_replacement
+set /a WAIT_COUNT+=1
+if %WAIT_COUNT% GEQ 60 goto abort_busy
+timeout /t 1 /nobreak >nul
+goto wait_for_current_exit
+
+:prepare_replacement
+if /I not "%CURRENT%"=="%TARGET%" if exist "%APP_DIR%\\%TARGET%" (
+  move /y "%APP_DIR%\\%TARGET%" "%APP_DIR%\\%TARGET_BACKUP%" >nul
+  if errorlevel 1 goto abort_without_changes
+)
+if not exist "%APP_DIR%\\%CURRENT%" goto restore_previous_target
+move /y "%APP_DIR%\\%CURRENT%" "%APP_DIR%\\%BACKUP%" >nul
+if errorlevel 1 goto restore_previous_target
+if not exist "%APP_DIR%\\%BACKUP%" goto restore_previous_target
+if not exist "%UPDATE_TEMP_DIR%\\%NEW_FILE%" goto rollback_current
+move /y "%UPDATE_TEMP_DIR%\\%NEW_FILE%" "%APP_DIR%\\%TARGET%" >nul
+if errorlevel 1 goto rollback_current
+if not exist "%APP_DIR%\\%TARGET%" goto rollback_current
+if exist "%UPDATE_TEMP_DIR%\\%READY_FILE%" del /f /q "%UPDATE_TEMP_DIR%\\%READY_FILE%" >nul 2>&1
+
+start "" "%APP_DIR%\\%TARGET%" --update-ready-file "%UPDATE_TEMP_DIR%\\%READY_FILE%"
+set "READY_WAIT=0"
+
+:wait_for_new_ready
+if exist "%UPDATE_TEMP_DIR%\\%READY_FILE%" goto commit_replacement
+tasklist /FI "IMAGENAME eq %TARGET%" 2>nul | findstr /I /C:"%TARGET%" >nul
+if errorlevel 1 goto rollback_current
+set /a READY_WAIT+=1
+if %READY_WAIT% GEQ 45 goto rollback_current
+timeout /t 1 /nobreak >nul
+goto wait_for_new_ready
+
+:commit_replacement
+rem Require the new process to remain alive briefly after the GUI-ready marker.
+timeout /t 2 /nobreak >nul
+tasklist /FI "IMAGENAME eq %TARGET%" 2>nul | findstr /I /C:"%TARGET%" >nul
+if errorlevel 1 goto rollback_current
+if exist "%APP_DIR%\\%BACKUP%" del /f /q "%APP_DIR%\\%BACKUP%" >nul 2>&1
+if exist "%APP_DIR%\\%TARGET_BACKUP%" del /f /q "%APP_DIR%\\%TARGET_BACKUP%" >nul 2>&1
+goto cleanup
+
+:rollback_current
+taskkill /IM "%TARGET%" /F >nul 2>&1
+if exist "%APP_DIR%\\%TARGET%" del /f /q "%APP_DIR%\\%TARGET%" >nul 2>&1
+if exist "%APP_DIR%\\%BACKUP%" move /y "%APP_DIR%\\%BACKUP%" "%APP_DIR%\\%CURRENT%" >nul
+goto restore_previous_target
+
+:restore_previous_target
+if exist "%APP_DIR%\\%TARGET_BACKUP%" move /y "%APP_DIR%\\%TARGET_BACKUP%" "%APP_DIR%\\%TARGET%" >nul
+if exist "%APP_DIR%\\%CURRENT%" start "" "%APP_DIR%\\%CURRENT%"
+goto cleanup
+
+:abort_without_changes
+if exist "%APP_DIR%\\%TARGET_BACKUP%" move /y "%APP_DIR%\\%TARGET_BACKUP%" "%APP_DIR%\\%TARGET%" >nul
+if exist "%APP_DIR%\\%CURRENT%" start "" "%APP_DIR%\\%CURRENT%"
+goto cleanup
+
+:abort_busy
+rem The original process never exited; leave it running and abandon this update.
+goto cleanup
+
+:cleanup
+if exist "%UPDATE_TEMP_DIR%\\%READY_FILE%" del /f /q "%UPDATE_TEMP_DIR%\\%READY_FILE%" >nul 2>&1
+if exist "%UPDATE_TEMP_DIR%\\%NEW_FILE%" del /f /q "%UPDATE_TEMP_DIR%\\%NEW_FILE%" >nul 2>&1
+del /f /q "%~f0" >nul 2>&1
+exit /b 0
+"""
+
+
+def _directory_is_writable(directory: str) -> bool:
+    """Probe install-directory write access without touching application files."""
+    descriptor = None
+    probe_path = None
+    try:
+        descriptor, probe_path = tempfile.mkstemp(
+            prefix=".astrakeys-write-test-",
+            dir=directory,
+        )
+        os.close(descriptor)
+        descriptor = None
+        os.remove(probe_path)
+        return True
+    except OSError:
+        if descriptor is not None:
+            try:
+                os.close(descriptor)
+            except OSError:
+                pass
+        if probe_path:
+            try:
+                os.remove(probe_path)
+            except OSError:
+                pass
+        return False
+
+
+def _launch_update_script(script_path: str, install_dir: str, *, elevated: bool) -> None:
+    """Launch the updater normally, requesting UAC only for protected install folders."""
+    if not elevated:
+        try:
+            os.startfile(script_path)
+            return
+        except (AttributeError, OSError) as exc:
+            logger.warning("Normal update-script launch failed; requesting elevation: %s", exc)
+
+    try:
+        import ctypes
+
+        result = ctypes.windll.shell32.ShellExecuteW(
+            None,
+            "runas",
+            script_path,
+            None,
+            install_dir,
+            1,
+        )
+    except Exception as exc:
+        raise RuntimeError(f"Could not launch the Windows update helper: {exc}") from exc
+    if int(result) <= 32:
+        raise RuntimeError(
+            "Windows could not start the update helper. The update was not installed."
+        )
+
+
+def perform_replacement_and_restart(
+    new_file,
+    target_name,
+    is_frozen,
+    *,
+    platform_name: str | None = None,
+):
+    """Replace the running Windows EXE and roll back unless the new GUI is ready."""
     executable_path = sys.argv[0] if sys.argv else None
-    if not is_self_update_supported(is_frozen, executable_path):
+    platform = os.name if platform_name is None else platform_name
+    if not is_self_update_supported(
+        is_frozen, executable_path, platform_name=platform
+    ):
         raise RuntimeError(
             "Self-update is supported only in packaged EXE builds on Windows"
         )
     if not is_valid_update_target_name(target_name):
         raise RuntimeError("The update target filename is not a supported AstraKeys edition.")
 
-    current_path = os.path.abspath(sys.argv[0])
+    current_path = os.path.abspath(os.fspath(executable_path))
     install_dir = os.path.dirname(current_path)
     current = os.path.basename(current_path)
-    new_file_path = os.path.abspath(new_file)
-    if os.path.normcase(os.path.dirname(new_file_path)) != os.path.normcase(install_dir):
-        raise RuntimeError("Update file must be in the application directory")
+    new_file_path = os.path.abspath(os.fspath(new_file))
+    temporary_dir = os.path.abspath(tempfile.gettempdir())
+    if os.path.normcase(os.path.dirname(new_file_path)) != os.path.normcase(temporary_dir):
+        raise RuntimeError("The verified update file must be stored in the Windows temporary directory.")
 
     if current.casefold() not in {
         name.casefold() for name in UPDATE_EXECUTABLE_NAMES
     }:
         raise RuntimeError("The current executable filename is not supported for self-update.")
+    if current.casefold() != target_name.casefold():
+        raise RuntimeError(
+            "AstraKeys updates must keep the currently installed Full/Lite edition."
+        )
 
-    backup = current + ".bak"
     new_name = os.path.basename(new_file_path)
-    if not re.fullmatch(r"\.AstraKeys-(?:full|lite)-[0-9]+-update\.exe", new_name):
-        raise RuntimeError("The temporary update filename is invalid.")
-    if not os.path.isfile(new_file_path):
-        raise RuntimeError("The temporary update file does not exist.")
-    bat_path = os.path.join(install_dir, "update.bat")
-    bat = f"""@echo off
-setlocal
-cd /d "%~dp0"
-:wait_for_exit
-tasklist /fi "IMAGENAME eq {current}" 2>nul | findstr /i /c:"{current}" >nul && (
-  timeout /t 1 /nobreak >nul
-  goto wait_for_exit
-)
-if exist "{backup}" del /f /q "{backup}" >nul 2>&1
-if exist "{current}" move /y "{current}" "{backup}" >nul 2>&1
-if exist "{new_name}" move /y "{new_name}" "{target_name}" >nul 2>&1
-if exist "{target_name}" (
-  start "" "{target_name}"
-  del /f /q "{backup}" >nul 2>&1
-) else (
-  if exist "{backup}" (
-    move /y "{backup}" "{current}" >nul 2>&1
-    start "" "{current}"
-  )
-)
-del /f /q "%~f0" >nul 2>&1
-exit
-"""
-    with open(bat_path, "w", encoding="utf-8") as output:
-        output.write(bat)
+    process_id = os.getpid()
+    backup_name = f"{current}.update-backup-{process_id}"
+    target_backup_name = f"{target_name}.pre-update-{process_id}"
+    ready_name = f"AstraKeys-update-ready-{process_id}.tmp"
+    script_name = f"AstraKeys-update-{process_id}.bat"
+    script_path = os.path.join(temporary_dir, script_name)
+
+    if os.path.islink(new_file_path) or not os.path.isfile(new_file_path):
+        raise RuntimeError("The temporary update file is missing or is not a regular file.")
     try:
-        os.startfile(bat_path)
-    except (AttributeError, OSError):
-        os.system(f'start "" "{bat_path}"')
+        temporary_size = os.path.getsize(new_file_path)
+    except OSError as exc:
+        raise RuntimeError("The temporary update file cannot be inspected safely.") from exc
+    if not 0 < temporary_size <= MAX_UPDATE_ASSET_BYTES:
+        raise RuntimeError("The temporary update file has an invalid or excessive size.")
+
+    script = build_update_batch_script(
+        install_dir=install_dir,
+        temporary_dir=temporary_dir,
+        current_name=current,
+        target_name=target_name,
+        new_name=new_name,
+        backup_name=backup_name,
+        target_backup_name=target_backup_name,
+        ready_name=ready_name,
+        process_id=process_id,
+    )
+    try:
+        with open(script_path, "w", encoding="utf-8", newline="\r\n") as output:
+            output.write(script)
+        _launch_update_script(
+            script_path,
+            install_dir,
+            elevated=not _directory_is_writable(install_dir),
+        )
+    except Exception:
+        try:
+            os.remove(script_path)
+        except OSError:
+            pass
+        raise
+
     sys.exit(0)

@@ -54,11 +54,38 @@ class TimedPlaybackService:
 
     @staticmethod
     def run(host: TimedPlaybackHost) -> None:
-        def finish_playback() -> None:
+        # Count only note-on events this timed session actually dispatched.
+        # This prevents orphan releases and keeps overlapping same-key events
+        # held until their final matching note-off.
+        active_note_refs: dict[str, int] = {}
+        release_failure_reported = False
+
+        def flush_active_notes() -> bool:
+            nonlocal release_failure_reported
             try:
-                host.release_all()
+                result = host.release_all()
             except Exception:
                 logger.exception("Could not release all keys after timed playback")
+                result = False
+            if result is False:
+                if not release_failure_reported:
+                    report_failure = getattr(
+                        host, "_report_output_release_failure", None
+                    )
+                    if callable(report_failure):
+                        try:
+                            report_failure()
+                        except Exception:
+                            logger.exception(
+                                "Could not report an output release failure"
+                            )
+                    release_failure_reported = True
+                return False
+            active_note_refs.clear()
+            return True
+
+        def finish_playback() -> None:
+            flush_active_notes()
 
             host.is_playback = False
             host.playback_paused = False
@@ -104,7 +131,9 @@ class TimedPlaybackService:
             while event_index < len(scheduled_events) and not host.playback_stop:
                 consume_restart = getattr(host, "_consume_restart_request", None)
                 if callable(consume_restart) and consume_restart():
-                    host.release_all()
+                    if not flush_active_notes():
+                        host.playback_stop = True
+                        break
                     host.playback_elapsed = 0.0
                     start = time.perf_counter()
                     event_index = 0
@@ -121,7 +150,9 @@ class TimedPlaybackService:
 
                 while not host.playback_stop:
                     if callable(consume_restart) and consume_restart():
-                        host.release_all()
+                        if not flush_active_notes():
+                            host.playback_stop = True
+                            break
                         host.playback_elapsed = 0.0
                         start = time.perf_counter()
                         event_index = 0
@@ -198,7 +229,7 @@ class TimedPlaybackService:
                         # is authoritative. When randomization is enabled,
                         # keep only its per-note start offsets inside this chord.
                         press_with_delays = host._press_chord_with_delays
-                        press_with_delays(
+                        pressed_delays = press_with_delays(
                             [] if ctrl_event else list(chord_str),
                             list(chord_str) if ctrl_event else [],
                             pedal_bound=True,
@@ -209,13 +240,29 @@ class TimedPlaybackService:
                                 or not bool(getattr(host, "hold_star", False))
                             ),
                         )
+                        if isinstance(pressed_delays, Mapping):
+                            pressed_keys = tuple(pressed_delays)
+                        elif pressed_delays is not False:
+                            # Legacy hosts may successfully inject the chord
+                            # without returning the newer per-note delay map.
+                            # Only an explicit False is a failed press.
+                            pressed_keys = tuple(chord_str)
+                        else:
+                            pressed_keys = ()
+                        for key in pressed_keys:
+                            active_note_refs[key] = (
+                                active_note_refs.get(key, 0) + 1
+                            )
                         if callable(consume_restart) and consume_restart():
-                            host.release_all()
+                            if not flush_active_notes():
+                                host.playback_stop = True
+                                continue
                             host.playback_elapsed = 0.0
                             start = time.perf_counter()
                             event_index = 0
                             continue
                     else:
+                        modifier_ready = True
                         if ctrl_event:
                             if host.keyboard:
                                 try:
@@ -223,18 +270,40 @@ class TimedPlaybackService:
                                     host._ctrl_active = True
                                 except Exception as exc:  # noqa: BLE001 - platform hooks vary
                                     host._ctrl_active = False
-                                    logger.error("Playback Ctrl press error: %s", exc)
+                                    modifier_ready = False
+                                    logger.error(
+                                        "Timed playback Ctrl press failed; skipping chord: %s",
+                                        exc,
+                                    )
                             else:
                                 host._ctrl_active = True
 
+                        if not modifier_ready:
+                            # Never reinterpret a Ctrl chord as plain notes.
+                            # The modifier may be required to reach a different
+                            # physical piano key, so skip this scheduled group.
+                            event_index += 1
+                            continue
+
                         try:
                             for key in chord_str:
-                                host.press_key(key)
+                                result = host.press_key(key)
+                                if result is not False:
+                                    active_note_refs[key] = (
+                                        active_note_refs.get(key, 0) + 1
+                                    )
                         finally:
                             if ctrl_event:
                                 host._release_ctrl()
                 elif action == "release":
                     for key in chord_str:
+                        references = active_note_refs.get(key, 0)
+                        if references <= 0:
+                            continue
+                        if references > 1:
+                            active_note_refs[key] = references - 1
+                            continue
+                        active_note_refs.pop(key, None)
                         host.release_key(key)
 
                 event_index += 1

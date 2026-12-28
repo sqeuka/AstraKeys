@@ -182,3 +182,34 @@ def test_recordings_export_preserves_previous_file_when_zip_creation_fails(
 
     assert target.read_bytes() == b"previous good archive"
     assert not list(tmp_path.glob(".existing.zip.*.tmp"))
+
+
+@pytest.mark.parametrize(
+    "filename,extension",
+    [
+        ("CON.json", ".json"),
+        ("NUL.json", ".json"),
+        ("COM1.json", ".json"),
+        ("LPT9.mid", ".mid"),
+        ("recording?.json", ".json"),
+        ("recording|.json", ".json"),
+        ("recording.json ", ".json"),
+        ("recording.json.", ".json"),
+        ("recording\x00.json", ".json"),
+        ("folder\\recording.json", ".json"),
+        ("recording.json:stream", ".json"),
+    ],
+)
+def test_safe_recording_filename_rejects_windows_invalid_names(filename, extension):
+    with pytest.raises(ValueError):
+        recordings._safe_archive_filename(filename, extension)
+
+
+def test_safe_recording_filename_accepts_normal_unicode_name_and_extension():
+    assert recordings._safe_archive_filename(
+        "Моя запись 2026.json", ".json"
+    ) == "Моя запись 2026.json"
+    assert recordings._safe_archive_filename(
+        "Song (live take 2).mid", ".mid"
+    ) == "Song (live take 2).mid"
+

@@ -48,7 +48,7 @@ def test_shared_and_release_catalog_workers_report_errors(monkeypatch):
 def test_update_download_worker_verifies_checksum_and_emits_completion(tmp_path, monkeypatch):
     payload = b"validated AstraKeys update"
     digest = hashlib.sha256(payload).hexdigest()
-    monkeypatch.setattr(workers.sys, "argv", [str(tmp_path / "AstraKeys.exe")])
+    monkeypatch.setattr(workers.tempfile, "gettempdir", lambda: str(tmp_path))
 
     def fake_download(_url, destination, *, progress_callback, pause_event, cancel_event, expected_size):
         Path(destination).write_bytes(payload)
@@ -94,7 +94,7 @@ def test_update_download_worker_verifies_checksum_and_emits_completion(tmp_path,
 
 def test_update_download_worker_removes_file_after_checksum_failure(tmp_path, monkeypatch):
     payload = b"bad checksum"
-    monkeypatch.setattr(workers.sys, "argv", [str(tmp_path / "AstraKeys.exe")])
+    monkeypatch.setattr(workers.tempfile, "gettempdir", lambda: str(tmp_path))
 
     def fake_download(_url, destination, **_kwargs):
         Path(destination).write_bytes(payload)

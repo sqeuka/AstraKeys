@@ -366,7 +366,9 @@ class SongPlaybackService:
 
             except Exception as e:  # noqa: BLE001 - recover playback loop and release active keys
                 logger.error(f"Main loop error: {e}")
-                # Гарантированно отпускаем всё, чтобы не залип ни Ctrl, ни нота
+                # Release the known chord first, then flush every tracked
+                # output route. A failure can happen midway through chord
+                # construction, before current_chord is assigned.
                 if current_chord:
                     try:
                         host._release_active_chord(
@@ -379,6 +381,12 @@ class SongPlaybackService:
                     current_chord = None
                     current_note_delays = {}
                 host._release_ctrl()
+                try:
+                    host.release_all()
+                except Exception:
+                    logger.exception(
+                        "Could not release all output routes during playback recovery"
+                    )
                 time.sleep(0.05)
 
         # Cooperative shutdown must release any chord that was active when

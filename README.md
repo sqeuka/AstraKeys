@@ -89,9 +89,9 @@
 
 ## 🎯 What is AstraKeys
 
-**AstraKeys** — desktop-студия для Roblox Piano: Windows — основная платформа, Linux и macOS доступны как preview-сборки с явно обозначенными ограничениями. Отдельно развивается нативное Android-приложение-компаньон. Настольная версия воспроизводит и записывает ноты, редактирует композиции и записи, работает с MIDI-устройствами и преобразует MIDI/KAR в нотацию клавиатуры Roblox. Android-компаньон импортирует MIDI/KAR и аудио, затем проигрывает ноты на экранном пианино через координаты, которые пользователь калибрует вручную.
+**AstraKeys** — desktop-студия для Roblox Piano для Windows 10/11. Текущие публичные релизы распространяются только как Windows x64 Full/Lite. Исходники Linux/macOS desktop adapters и нативного Android-компаньона остаются в репозитории как экспериментальные направления, но готовые пакеты этих платформ сейчас не входят в релизы. Настольная версия воспроизводит и записывает ноты, редактирует композиции и записи, работает с MIDI-устройствами и преобразует MIDI/KAR в нотацию клавиатуры Roblox. Android-компаньон остаётся отдельным экспериментальным прототипом.
 
-Теперь в одном приложении доступны обе части проекта:
+В актуальных Windows-редакциях доступны:
 - 🎹 Плеер, запись, редактор и экспорт MIDI
 - 🎼 Конвертер MIDI/KAR → Roblox Piano с квантованием, аккордами и фильтрами
 - 🎧 Опциональное распознавание аудио/видео в MIDI через внешние нейросетевые backend
@@ -137,7 +137,7 @@
 - 🎹 Playback **без педали** с настройкой BPM
 
 ### 🎨 Interface
-- 🌗 **10 тем** + кастом в Full
+- 🎨 **3 официальные палитры**: Оригинал (чёрный + золото), Графит (графит + camel), Светлая (молочный + приглушённая мята)
 - 🌍 Локализация **RU / EN / UK**
 - 🪟 Плавающий overlay, который можно закрепить поверх выбранного приложения
 - 📊 История прослушиваний *(Full)*
@@ -170,7 +170,7 @@
 
 Lite is designed for comfortable gameplay. It keeps the local playlist, playback and essential settings visible while hiding secondary studio tools.
 
-### 📱 Android companion
+### 📱 Android companion prototype (not included in current releases)
 
 - One APK only — there are no Android Full/Lite editions.
 - Local MIDI/KAR import with tempo changes and sustain CC64 support.
@@ -180,7 +180,7 @@ Lite is designed for comfortable gameplay. It keeps the local playlist, playback
 - Timed note presses and releases, including overlapping notes and holds continued across Android gesture segments.
 - Requires Android 8.0+ and the user to enable AstraKeys' Accessibility Service. The service sends touches only to user-calibrated coordinates; it does not read another app's content.
 
-The Android APK is distributed in the [latest public AstraKeys GitHub Release](https://github.com/sqeuka/AstraKeys/releases/latest) alongside the Windows Full/Lite executables, together with a SHA-256 checksum and build provenance. It is currently debug-signed for direct testing, not a Play Store production build. Android's simultaneous-gesture limit still applies; oversized chords are reported and excess notes are skipped rather than silently shifted.
+The Android APK is **not included in current public releases**. The native source project remains under `android/` for possible future separate distribution. Previous test APKs were debug-signed and are not a Play Store production build. Android's simultaneous-gesture limit still applies; oversized chords are reported and excess notes are skipped rather than silently shifted.
 
 <details>
 <summary><b>📑 Full feature list</b></summary>
@@ -210,7 +210,7 @@ The Android APK is distributed in the [latest public AstraKeys GitHub Release](h
 
 ```mermaid
 graph LR
-    A[📥 Download .exe]:::step --> B[▶ Run as admin]:::step
+    A[📥 Download .exe]:::step --> B[▶ Open AstraKeys]:::step
     B --> C[📝 Paste notes]:::step
     C --> D[🎹 Press F1]:::final
 
@@ -223,11 +223,11 @@ graph LR
    | Платформа | Full | Lite |
    |---|---|---|
    | Windows x64 | [Скачать Full](https://github.com/sqeuka/AstraKeys/releases/latest/download/AstraKeys-full.exe) | [Скачать Lite](https://github.com/sqeuka/AstraKeys/releases/latest/download/AstraKeys-lite.exe) |
-   | Linux x86_64 | [Скачать Full](https://github.com/sqeuka/AstraKeys/releases/latest/download/AstraKeys-full-linux-x86_64.tar.gz) | [Скачать Lite](https://github.com/sqeuka/AstraKeys/releases/latest/download/AstraKeys-lite-linux-x86_64.tar.gz) |
-   | macOS ARM64 | [Скачать Full](https://github.com/sqeuka/AstraKeys/releases/latest/download/AstraKeys-full-macos-arm64.zip) | [Скачать Lite](https://github.com/sqeuka/AstraKeys/releases/latest/download/AstraKeys-lite-macos-arm64.zip) |
+
+   > Сейчас публично выпускаются только Windows x64 Full и Lite. Пакеты Linux, macOS и Android не входят в текущие релизы.
 
    **Lite** не содержит встроенный Chromium/Qt WebEngine и комплектный каталог песен — VP Sheets открывается во внешнем браузере. Поэтому Lite должен загружаться быстрее и занимать меньше места.
-2. Запусти **от имени администратора** (иначе Roblox не увидит нажатия).
+2. Запусти AstraKeys обычным способом. Если Roblox запущен с правами администратора, запусти AstraKeys с тем же уровнем привилегий.
 3. Вставь ноты в поле ввода → открой Roblox Piano → нажми <kbd>F1</kbd>
 
 > 💡 **Full** — полная студия со встроенным VP Sheets, записью, MIDI, конвертером и общим каталогом сообщества. **Lite** — упрощённый игровой вариант: локальный плейлист, воспроизведение, скорость, транспозиция, педаль и режим игры без неё с настройкой BPM и оверлей. VP Sheets открывается во внешнем браузере, а ноты импортируются из буфера. Автообновления работают в обеих редакциях.
@@ -240,15 +240,14 @@ graph LR
 
 | | |
 |:---|:---|
-| **Windows** | Windows 10 / 11 (x64), Full and Lite EXE |
-| **Linux preview** | Ubuntu 24.04 (x86_64), X11 recommended; native Wayland global input is not supported |
-| **macOS preview** | macOS 15 (Apple Silicon / ARM64); Input Monitoring and Accessibility permissions may be required |
-| **Права** | Windows: необходимые права для игры; macOS: разрешения управления клавиатурой |
-| **Место на диске** | ~80 МБ for the Windows executable; Linux/macOS bundles are larger |
+| **Платформа** | Windows 10 / 11 (x64) |
+| **Редакции** | Full и Lite — отдельные EXE |
+| **Права** | Для Roblox и AstraKeys рекомендуется одинаковый уровень привилегий; при необходимости запусти AstraKeys от имени администратора |
+| **Место на диске** | Зависит от редакции; точный размер указан на странице Releases |
 | **Игра** | Roblox Piano или любая игра с раскладкой `1234567890 qwerty...` |
 
 > [!NOTE]
-> Linux и macOS сборки пока экспериментальные. Linux-пакет проверяется на Ubuntu 24.04 x86_64 и использует X11/XWayland; на native Wayland глобальный ввод и управление окнами ограничены. macOS-пакет сейчас собирается для Apple Silicon и не подписан/notarized. In-app self-update пока поддерживается только в Windows.
+> Текущая публичная дистрибуция рассчитана только на Windows x64. Исходники Linux, macOS и Android сохраняются в репозитории, но готовые пакеты этих платформ сейчас не публикуются.
 
 <br>
 
@@ -508,7 +507,7 @@ Files are written to `dist/`:
 
 The Full build includes Qt WebEngine for the embedded VP Sheets browser. Lite excludes the Chromium-based WebEngine packages; its VP Sheets button opens the official site in the system browser. The Lite self-test verifies that WebEngine was not bundled.
 
-The `Build and Release AstraKeys` workflow can be started manually from `main`, or by an explicit versioned `release-request: vMAJOR.MINOR.PATCH` marker commit on `main`. The marker starts the release workflow directly; that workflow runs the required checks and builds before publishing. A normal push, passing PR checks, merging a PR, or processing feedback never publishes a release. The workflow builds and smoke-tests Windows Full/Lite EXEs, the Android APK, Linux x86_64 Full/Lite tarballs and macOS ARM64 Full/Lite app archives. It attaches SHA-256 files, build manifests and provenance attestations only after all platform jobs pass. Linux/macOS are still preview targets: Linux is verified on Ubuntu 24.04 under Xvfb, while macOS builds are not signed or notarized. See [release policy](docs/RELEASE_AUTOMATION.md).
+The `Build and Release AstraKeys` workflow can be started manually from `main`, or by an explicit versioned `release-request: vMAJOR.MINOR.PATCH` marker commit on `main`. The marker starts the release workflow directly; that workflow runs the required Windows checks and builds before publishing. A normal push, passing PR checks, merging a PR, or processing feedback never publishes a release. The workflow builds and smoke-tests Windows x64 Full/Lite EXEs only. It attaches a separate SHA-256 checksum, build manifest and provenance attestation for each edition. Android, Linux and macOS source projects may remain in the repository, but their packages are not built or attached to current releases. See [release policy](docs/RELEASE_AUTOMATION.md).
 
 </details>
 

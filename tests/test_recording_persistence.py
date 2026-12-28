@@ -157,3 +157,154 @@ def test_failed_edit_keeps_existing_midi_sidecar_when_index_commit_fails(
     assert saved_recording["events"] == old_data["events"]
     assert bot.recordings_index[0] == original_entry
     assert stale_midi.read_bytes() == original_midi
+
+
+def test_failed_recording_save_is_retained_and_can_be_retried(tmp_path, monkeypatch):
+    from astrakeys_core.recording_session import RecordingSession
+
+    bot, _recordings_dir, _index_path, _data = _recording_bot(tmp_path, monkeypatch)
+    now = [1.0]
+    bot.recording_session = RecordingSession(clock=lambda: now[0])
+    bot.song_name = "Song"
+    bot._gui_update = lambda: None
+    attempts = []
+
+    def fail_then_succeed(name, events):
+        attempts.append((name, events))
+        return None if len(attempts) == 1 else name
+
+    bot._save_recording = fail_then_succeed
+    assert bot.recording_session.start("Song") is True
+    bot.recording_session.append("q", "press")
+    now[0] = 1.2
+    bot.recording_session.append("q", "release")
+
+    assert bot.stop_recording() is False
+    assert bot._pending_recording_save is not None
+    assert bot.recording_session.is_recording is False
+    assert bot.start_recording() is False
+
+    assert bot.stop_recording() is True
+    assert bot._pending_recording_save is None
+    assert len(attempts) == 2
+    assert attempts[0] == attempts[1]
+
+
+def test_start_recording_cannot_overwrite_a_pending_unsaved_capture(
+    tmp_path, monkeypatch
+):
+    from astrakeys_core.recording_session import RecordingSession
+
+    bot, _recordings_dir, _index_path, _data = _recording_bot(tmp_path, monkeypatch)
+    now = [1.0]
+    bot.recording_session = RecordingSession(clock=lambda: now[0])
+    bot.song_name = "Song"
+    bot._gui_update = lambda: None
+    bot._save_recording = lambda _name, _events: None
+    assert bot.recording_session.start("Song") is True
+    bot.recording_session.append("q", "press")
+    now[0] = 1.2
+    bot.recording_session.append("q", "release")
+
+    assert bot.stop_recording() is False
+    assert bot.start_recording() is False
+    assert bot._pending_recording_save is not None
+    assert bot.recording_session.is_recording is False
+
+
+def test_successful_recording_save_does_not_leave_a_pending_capture(tmp_path, monkeypatch):
+    from astrakeys_core.recording_session import RecordingSession
+
+    bot, _recordings_dir, _index_path, _data = _recording_bot(tmp_path, monkeypatch)
+    now = [2.0]
+    bot.recording_session = RecordingSession(clock=lambda: now[0])
+    bot.song_name = "Song"
+    bot._gui_update = lambda: None
+    bot._save_recording = lambda name, events: name
+    assert bot.recording_session.start("Song") is True
+    bot.recording_session.append("q", "press")
+    now[0] = 2.2
+    bot.recording_session.append("q", "release")
+
+    assert bot.stop_recording() is True
+    assert bot._pending_recording_save is None
+
+
+def test_corrupt_recording_index_is_not_overwritten_when_backup_fails(
+    tmp_path, monkeypatch
+):
+    import astrakeys_platform.recordings as recordings_module
+
+    recordings_dir = tmp_path / "recordings"
+    recordings_dir.mkdir()
+    index_path = tmp_path / "recordings_index.json"
+    original = "{ broken recording index"
+    index_path.write_text(original, encoding="utf-8")
+    store = RecordingIndexStore(index_path)
+
+    def fail_backup(*_args, **_kwargs):
+        raise OSError("simulated backup permission failure")
+
+    monkeypatch.setattr(recordings_module.shutil, "copy2", fail_backup)
+    assert store.load() == []
+    assert store.save() is False
+    assert index_path.read_text(encoding="utf-8") == original
+
+
+def test_recording_index_can_recover_after_corrupt_file_backup_succeeds(
+    tmp_path,
+):
+    recordings_dir = tmp_path / "recordings"
+    recordings_dir.mkdir()
+    index_path = tmp_path / "recordings_index.json"
+    original = "{ broken recording index"
+    index_path.write_text(original, encoding="utf-8")
+    store = RecordingIndexStore(index_path)
+
+    assert store.load() == []
+    backups = list(tmp_path.glob("recordings_index.json.corrupt-*.bak"))
+    assert len(backups) == 1
+    assert backups[0].read_text(encoding="utf-8") == original
+
+    store.entries = [{"name": "Recovered", "json_file": "recovered.json"}]
+    assert store.save() is True
+    assert json.loads(index_path.read_text(encoding="utf-8")) == store.entries
+    assert backups[0].read_text(encoding="utf-8") == original
+
+
+def test_midi_exporter_exception_keeps_json_recording_and_removes_partial_sidecar(
+    tmp_path,
+):
+    recordings_dir = tmp_path / "recordings"
+    index_path = tmp_path / "recordings_index.json"
+    index_store = RecordingIndexStore(index_path)
+    file_store = RecordingFileStore(recordings_dir, index_store)
+
+    def fail_after_partial_write(_events, temporary_path):
+        with open(temporary_path, "wb") as target:
+            target.write(b"partial MIDI")
+        raise RuntimeError("simulated MIDI exporter failure")
+
+    name = file_store.save(
+        "Keyboard take",
+        [
+            {"time": 0.0, "key": "q", "action": "press"},
+            {"time": 0.3, "key": "q", "action": "release"},
+        ],
+        midi_exporter=fail_after_partial_write,
+    )
+
+    assert name == "Keyboard take"
+    assert len(index_store.entries) == 1
+    entry = index_store.entries[0]
+    assert entry["midi_file"] is None
+    recording = json.loads(
+        (recordings_dir / entry["json_file"]).read_text(encoding="utf-8")
+    )
+    assert [(event["action"], event["key"]) for event in recording["events"]] == [
+        ("press", "q"),
+        ("release", "q"),
+    ]
+    assert not list(recordings_dir.glob("*.mid"))
+    assert not list(recordings_dir.glob("*.mid.tmp"))
+

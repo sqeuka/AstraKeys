@@ -31,14 +31,16 @@ def test_builtin_palettes_have_a_complete_stylesheet_contract():
         "success", "selection", "scrollbar", "scrollbar_hover",
     }
 
-    assert set(THEMES) >= {
-        "gold", "sand", "blue", "purple", "green", "pink", "red",
-        "cyan", "orange", "mono",
+    assert BUILTIN_THEME_KEYS == ("gold", "graphite", "light")
+    assert set(BUILTIN_THEME_KEYS).issubset(THEMES)
+    assert {
+        "gold": ("#d4af37", "#0a0a0a"),
+        "graphite": ("#c49a6c", "#17191b"),
+        "light": ("#8eaa9b", "#f4f1e9"),
+    } == {
+        key: (THEMES[key]["accent"], THEMES[key]["bg"])
+        for key in BUILTIN_THEME_KEYS
     }
-    assert BUILTIN_THEME_KEYS == (
-        "gold", "sand", "blue", "purple", "green", "pink", "red",
-        "cyan", "orange", "mono",
-    )
     for theme in THEMES.values():
         assert required.issubset(theme)
         stylesheet = build_qss(theme)
@@ -59,9 +61,9 @@ def test_theme_selection_rejects_unknown_keys_and_restores_previous_theme():
         set_current_theme_key("missing-theme")
 
     try:
-        assert set_current_theme_key("blue") == "blue"
-        assert get_current_theme_key() == "blue"
-        assert get_theme() is THEMES["blue"]
+        assert set_current_theme_key("graphite") == "graphite"
+        assert get_current_theme_key() == "graphite"
+        assert get_theme() is THEMES["graphite"]
     finally:
         set_current_theme_key(previous)
 
@@ -208,9 +210,36 @@ def test_custom_theme_is_not_added_to_the_builtin_cycle():
 
 
 
-def test_saved_custom_theme_palette_is_restored_before_selecting_it():
+@pytest.mark.parametrize(
+    ("legacy_key", "expected"),
+    [
+        ("gold", "gold"),
+        ("mono", "gold"),
+        ("sand", "light"),
+        ("blue", "graphite"),
+        ("purple", "graphite"),
+        ("green", "graphite"),
+        ("pink", "graphite"),
+        ("red", "graphite"),
+        ("cyan", "graphite"),
+        ("orange", "graphite"),
+        ("custom", "graphite"),
+        ("unknown", "graphite"),
+    ],
+)
+def test_legacy_theme_keys_migrate_to_one_of_three_official_palettes(
+    legacy_key, expected
+):
     previous_key = get_current_theme_key()
-    previous_custom = THEMES.get("custom")
+    try:
+        assert restore_theme_preferences({"theme": legacy_key}) == expected
+        assert get_current_theme_key() == expected
+    finally:
+        restore_theme_preferences({"theme": previous_key})
+
+
+def test_legacy_custom_palette_data_is_ignored_and_migrated_to_graphite():
+    previous_key = get_current_theme_key()
     custom = _mk_theme(
         "custom", "theme_custom.title", True,
         "#101820", "#182430", "#202e3a", "#293b49", "#223340",
@@ -218,28 +247,10 @@ def test_saved_custom_theme_palette_is_restored_before_selecting_it():
         "#42a5f5", "#64b5f6", "#1e88e5", "#07111b", "#38546a",
     )
     try:
-        THEMES.pop("custom", None)
-        set_current_theme_key("gold")
         assert restore_theme_preferences({
             "theme": "custom",
             "custom_theme": custom,
-        }) == "custom"
-        assert THEMES["custom"]["accent"] == "#42a5f5"
-        assert get_theme()["bg"] == "#101820"
+        }) == "graphite"
+        assert get_theme() is THEMES["graphite"]
     finally:
-        if previous_custom is None:
-            THEMES.pop("custom", None)
-        else:
-            THEMES["custom"] = previous_custom
-        set_current_theme_key(previous_key if previous_key in THEMES else "gold")
-
-
-def test_invalid_saved_custom_palette_falls_back_to_a_builtin_theme():
-    previous_key = get_current_theme_key()
-    try:
-        assert restore_theme_preferences({
-            "theme": "custom",
-            "custom_theme": {"key": "custom", "accent": "not-a-color"},
-        }) == "gold"
-    finally:
-        set_current_theme_key(previous_key if previous_key in THEMES else "gold")
+        restore_theme_preferences({"theme": previous_key})

@@ -43,6 +43,7 @@ from astrakeys_platform.updater import (
     is_self_update_supported,
     sha256_file,
     wait_for_update_resume as _wait_for_update_resume,
+    write_update_ready_marker,
 )
 from astrakeys_ui.update_selection import UpdateSelectionDialog as _UpdateSelectionDialog
 from astrakeys_app.keyboard_input import KeyboardInputRouter
@@ -99,6 +100,13 @@ from astrakeys_core.playback import (
     should_show_bpm_controls,
 )
 from astrakeys_core.audio import synthesize_audio_block
+from astrakeys_core.settings_validation import (
+    bounded_int,
+    normalize_audio_volume,
+    normalize_delay_range,
+    normalize_mode,
+    normalize_speed,
+)
 from astrakeys_core.vp_sheets import VP_SHEETS_URL
 from astrakeys_platform.audio import AUDIO_AVAILABLE as HAS_AUDIO, AudioNotePlayer
 from astrakeys_core.converter import convert_notes
@@ -128,6 +136,8 @@ from astrakeys_platform.midi import MidiOutputService
 from astrakeys_platform.recordings import RecordingIndexStore
 from astrakeys_platform.recording_files import RecordingFileStore
 from astrakeys_platform.windows import WindowsKeyStateBackend, WindowsWindowBackend
+from astrakeys_platform.windows_keyboard import WindowsScanCodeKeyboardController
+from astrakeys_platform.single_instance import WindowsSingleInstanceGuard
 from astrakeys_platform.windowing import create_window_backend
 from astrakeys_ui.hotkey_settings import HotkeySettingsDialog as _HotkeySettingsDialog
 from astrakeys_ui.play_history import PlayHistoryDialog as _PlayHistoryDialog
@@ -404,8 +414,17 @@ def find_roblox_window():
 
 
 def activate_roblox_window():
-    """Restore and focus the Roblox player window when supported."""
-    return WINDOW_BACKEND.activate_window(WINDOW_BACKEND.find_roblox_window())
+    """Focus the Roblox Player process and verify that Windows accepted it."""
+    handle = WINDOW_BACKEND.find_roblox_window()
+    if handle is None:
+        logger.warning("Roblox Player window was not found; playback was not started.")
+        return False
+    if not WINDOW_BACKEND.activate_window(handle):
+        logger.warning(
+            "Windows did not grant foreground focus to Roblox Player; playback was not started."
+        )
+        return False
+    return True
 
 
 def version_tuple(v):
@@ -423,7 +442,7 @@ def load_draft():
 
 def save_draft(text):
     """Compatibility facade for the extracted draft persistence service."""
-    DraftStore(DRAFT_FILE).save(text)
+    return DraftStore(DRAFT_FILE).save(text)
 
 
 # ─── PLAYLIST BACKUPS ───
@@ -576,14 +595,34 @@ class RobloxPianoBot(QtCore.QObject):
         super().__init__()
         self._precision_waiter = PrecisionWaiter()
         self._transport_state = PlaybackTransportState()
+        # UI events and the global keyboard listener can issue transport
+        # commands from different threads. Serialize complete state transitions.
+        self._transport_command_lock = threading.RLock()
+        self._trainer_active = False
         self.transport_controller = TransportController(self)
         self.settings_store = get_settings_store(SETTINGS_FILE)
         self.keyboard_backend = keyboard_backend or PynputKeyboardBackend()
-        self.keyboard = self.keyboard_backend.controller
-        # The GUI installs a queued Qt-signal callback while the trainer page is active.
+        self.keyboard_output_error = None
+        if os.name == "nt":
+            try:
+                # SendInput scan codes target physical US-QWERTY positions and
+                # therefore do not depend on the active Russian/other layout.
+                self.keyboard = WindowsScanCodeKeyboardController(
+                    focus_guard=self._roblox_focus_guard,
+                )
+                logger.info("Keyboard output backend: Win32 SendInput scan codes")
+            except Exception as exc:
+                self.keyboard = None
+                self.keyboard_output_error = exc
+                logger.exception("Could not initialize layout-independent Windows keyboard output")
+        else:
+            self.keyboard = self.keyboard_backend.controller
+            logger.info("Keyboard output backend: pynput controller")
+        # The GUI installs queued Qt-signal callbacks; hooks may run off-thread.
         self.note_input_callback = None
+        self.playback_status_callback = None
         permission_probe = getattr(self.keyboard_backend, "permission_status", None)
-        self.keyboard_permission_report = (
+        permission_report = (
             permission_probe()
             if callable(permission_probe)
             else KeyboardPermissionReport(
@@ -594,6 +633,33 @@ class RobloxPianoBot(QtCore.QObject):
                 output_details="This keyboard backend does not expose permission diagnostics.",
             )
         )
+        if os.name == "nt":
+            permission_report = KeyboardPermissionReport(
+                platform="Windows",
+                listener_state=(
+                    "ready"
+                    if self.keyboard_backend.listener_available
+                    else "unavailable"
+                ),
+                output_state="ready" if self.keyboard is not None else "unavailable",
+                listener_details=(
+                    "The global keyboard listener is initialized."
+                    if self.keyboard_backend.listener_available
+                    else "The global keyboard listener could not be initialized."
+                ),
+                output_details=(
+                    "Physical QWERTY scan-code output is available through Win32 SendInput."
+                    if self.keyboard is not None
+                    else "Win32 SendInput could not be initialized; synthetic keyboard output is disabled."
+                ),
+                guidance=(
+                    ("Windows denied or could not initialize physical keyboard output. "
+                     "Check application permissions and restart AstraKeys.",)
+                    if self.keyboard is None
+                    else ()
+                ),
+            )
+        self.keyboard_permission_report = permission_report
         logger.info(
             "Keyboard capabilities: %s",
             self.keyboard_permission_report.as_dict(),
@@ -602,6 +668,7 @@ class RobloxPianoBot(QtCore.QObject):
             for guidance_item in self.keyboard_permission_report.guidance:
                 logger.warning("Keyboard setup: %s", guidance_item)
         self.lock = threading.Lock()
+        self._playback_start_lock = threading.Lock()
         self.playlist = []
         for name, song in playlist_with_names:
             sanitized = self.sanitize_song(song)
@@ -627,6 +694,10 @@ class RobloxPianoBot(QtCore.QObject):
         self.frozen_note_index = 0
         self.mode = 1
         self.active_keys = {}
+        # Remember the output route per held note. Settings and device state
+        # can change while a key is down; key-up must use the original route.
+        self._active_keyboard_keys = set()
+        self._active_midi_output_keys = set()
         self.game_mistakes_enabled = False
         self.game_mistake_percent = 0
         self._mistake_key_map = {}
@@ -638,6 +709,7 @@ class RobloxPianoBot(QtCore.QObject):
         self.pending_timers = []
         self._timers_lock = threading.Lock()
         self.recording_session = RecordingSession()
+        self._pending_recording_save = None
         self.is_playback = False
         self.playback_events = []
         self.playback_start_index = 0
@@ -661,6 +733,7 @@ class RobloxPianoBot(QtCore.QObject):
             AudioNotePlayer() if HAS_AUDIO else None
         )
         self.audio_enabled = False
+        self._active_audio_notes = set()
         self.audio_volume = 0.7
         self.auto_play_no_pedal = True
         self.pedal_keys = set(DEFAULT_PEDAL_KEYS)
@@ -784,22 +857,27 @@ class RobloxPianoBot(QtCore.QObject):
     def load_app_settings(self):
         try:
             settings = self.settings_store.load()
-            if not settings:
+            if not isinstance(settings, dict) or not settings:
                 return
-            self.mode = int(settings.get("mode", 1))
-            self.min_note_delay = int(settings.get("min_delay", 0))
-            self.max_note_delay = int(settings.get("max_delay", 10))
+
+            self.mode = normalize_mode(
+                settings.get("mode", self.mode),
+                default=self.mode,
+            )
+            self.min_note_delay, self.max_note_delay = normalize_delay_range(
+                settings.get("min_delay", self.min_note_delay),
+                settings.get("max_delay", self.max_note_delay),
+                minimum_default=self.min_note_delay,
+                maximum_default=self.max_note_delay,
+            )
             self.game_mistakes_enabled = _to_bool(
                 settings.get("game_mistakes_enabled"), False
             )
-            try:
-                self.game_mistake_percent = int(
-                    settings.get("game_mistake_percent", 0)
-                )
-            except (TypeError, ValueError):
-                self.game_mistake_percent = 0
-            self.game_mistake_percent = max(
-                0, min(100, self.game_mistake_percent)
+            self.game_mistake_percent = bounded_int(
+                settings.get("game_mistake_percent", 0),
+                default=0,
+                minimum=0,
+                maximum=100,
             )
             self.check_updates_on_start = _to_bool(
                 settings.get("check_updates_on_start"), False
@@ -807,17 +885,20 @@ class RobloxPianoBot(QtCore.QObject):
             self.midi_out_enabled = _to_bool(
                 settings.get("midi_out_enabled"), False
             )
-            self.midi_port_name = settings.get("midi_port_name", "")
+            port_name = settings.get("midi_port_name", "")
+            self.midi_port_name = port_name.strip() if isinstance(port_name, str) else ""
             self.audio_enabled = (
                 _to_bool(settings.get("audio_enabled"), False) and HAS_AUDIO
             )
-            self.audio_volume = float(settings.get("audio_volume", 0.7))
+            self.audio_volume = normalize_audio_volume(
+                settings.get("audio_volume", 0.7)
+            )
             self.auto_play_no_pedal = _to_bool(
                 settings.get("auto_play_no_pedal"), default=True
             )
             self.initial_transpose = 0
             self.bpm = normalize_bpm(settings.get("bpm", 120))
-            self.speed = float(settings.get("speed", 1.0))
+            self.speed = normalize_speed(settings.get("speed", 1.0))
             if self.audio_player:
                 self.audio_player.set_volume(self.audio_volume)
         except Exception as e:
@@ -848,8 +929,10 @@ class RobloxPianoBot(QtCore.QObject):
                 },
                 remove=("initial_transpose", "auto_hold_ms"),
             )
+            return True
         except Exception as e:
             logger.error(f"Save app settings error: {e}")
+            return False
 
     def load_pedal_settings(self):
         self.pedal_keys = self.pedal_store.load()
@@ -874,20 +957,76 @@ class RobloxPianoBot(QtCore.QObject):
     def list_midi_ports(self):
         return self.midi_service.list_ports()
 
+    def _clear_closed_midi_routes_locked(self):
+        """Forget held-note routes whose MIDI device has been closed or replaced."""
+        midi_keys = getattr(self, "_active_midi_output_keys", None)
+        if midi_keys is None:
+            return
+
+        keyboard_keys = getattr(self, "_active_keyboard_keys", None)
+        audio_keys = getattr(self, "_active_audio_notes", None)
+        active_keys = getattr(self, "active_keys", None)
+        active_notes = getattr(self, "_active_midi_notes", None)
+
+        for key in tuple(midi_keys):
+            midi_keys.discard(key)
+            has_other_route = (
+                (keyboard_keys is not None and key in keyboard_keys)
+                or (audio_keys is not None and key in audio_keys)
+            )
+            if active_keys is not None:
+                active_keys[key] = has_other_route
+            if not has_other_route and active_notes is not None:
+                active_notes.pop(key, None)
+
     def open_midi_port(self, port_name):
-        return self.midi_service.open_port(port_name)
+        # Serialize port replacement with note-on and note-off handling. The
+        # service prepares a candidate before retiring the current output route.
+        with self.lock:
+            previous_port = self.midi_service.port
+            try:
+                return self.midi_service.open_port(port_name)
+            finally:
+                if self.midi_service.port is not previous_port:
+                    self._clear_closed_midi_routes_locked()
 
     def close_midi_port_locked(self):
-        self.midi_service.close_port()
+        closed = self.midi_service.close_port()
+        if closed is not False:
+            self._clear_closed_midi_routes_locked()
+        return closed
 
     def close_midi_port(self):
-        self.midi_service.close_port()
+        with self.lock:
+            return self.close_midi_port_locked()
 
     def _midi_note_on(self, note, velocity=100):
-        self.midi_service.note_on(note, velocity=velocity)
+        return self.midi_service.note_on(note, velocity=velocity)
 
     def _midi_note_off(self, note):
-        self.midi_service.note_off(note)
+        return self.midi_service.note_off(note)
+
+    def set_audio_enabled(self, enabled: bool) -> None:
+        """Toggle audio monitoring and release voices immediately when disabled."""
+        enabled = bool(enabled)
+        with self.lock:
+            if self.audio_enabled and not enabled and self.audio_player:
+                try:
+                    audio_flushed = self.audio_player.all_notes_off()
+                except Exception:
+                    # Keep per-note state so later key-up events can still attempt
+                    # to release any voice that the device failed to stop here.
+                    logger.exception(
+                        "Could not stop audio while disabling monitoring"
+                    )
+                else:
+                    if audio_flushed is not False:
+                        self._active_audio_notes.clear()
+                    else:
+                        logger.warning(
+                            "Audio monitoring remains active for notes that failed to release"
+                        )
+            self.audio_enabled = enabled
 
     def set_overlay_window(self, win):
         self.overlay_window = win
@@ -944,110 +1083,265 @@ class RobloxPianoBot(QtCore.QObject):
         return self._precision_waiter.wait_until(deadline, cancel_fn=cancel_fn)
 
     def close_runtime_resources(self):
-        """Release native timing resources after all playback workers have stopped."""
-        self._precision_waiter.close()
+        """Close timing, MIDI and audio resources after all workers have stopped.
+
+        Return False while any device still owns a handle so ApplicationRuntime
+        can retry cleanup instead of declaring shutdown complete prematurely.
+        """
+        succeeded = True
+        try:
+            if self._precision_waiter.close() is False:
+                succeeded = False
+                logger.warning("Precision waitable timer remains open after runtime cleanup")
+        except Exception:
+            succeeded = False
+            logger.exception("Could not close the precision timer during runtime cleanup")
+
+        try:
+            if self.close_midi_port() is False:
+                succeeded = False
+                logger.warning("MIDI output port remains open after runtime cleanup")
+        except Exception:
+            succeeded = False
+            logger.exception("Could not close MIDI output during runtime cleanup")
+
+        try:
+            if self.audio_player and self.audio_player.close() is False:
+                succeeded = False
+                logger.warning("Audio output stream remains open after runtime cleanup")
+        except Exception:
+            succeeded = False
+            logger.exception("Could not close audio output during runtime cleanup")
+
+        return succeeded
 
     def _handle_transpose(self, target):
         if target is None:
             return
         try:
             target = int(target)
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             return
-        diff = target - int(self.current_transpose)
+
+        previous = int(self.current_transpose)
+        diff = target - previous
         if diff == 0:
             return
-        logger.info(f"Transpose {self.current_transpose} -> {target} ({diff:+d})")
+        logger.info(f"Transpose {previous} -> {target} ({diff:+d})")
+
         if not self.keyboard:
-            self.current_transpose = target
+            logger.warning(
+                "Transpose was not applied: keyboard output is unavailable"
+            )
             self._gui_update()
             return
-        arrow = self.keyboard_backend.key.up if diff > 0 else self.keyboard_backend.key.down
-        steps = abs(diff)
-        press_hold = 0.002
-        gap = 0.004
-        try:
-            for _ in range(steps):
+
+        arrow = (
+            self.keyboard_backend.key.up
+            if diff > 0
+            else self.keyboard_backend.key.down
+        )
+        direction = 1 if diff > 0 else -1
+        completed_steps = 0
+        for _ in range(abs(diff)):
+            try:
                 self.keyboard.press(arrow)
-                time.sleep(press_hold)
+            except Exception:
+                logger.exception("Transpose key-down failed")
+                break
+
+            # Count only key-down operations that the output backend accepted.
+            completed_steps += 1
+            try:
+                time.sleep(0.002)
                 self.keyboard.release(arrow)
-                time.sleep(gap)
-        except Exception as e:
-            logger.error(f"Transpose press error: {e}")
-        self.current_transpose = target
+                time.sleep(0.004)
+            except Exception:
+                logger.exception("Transpose key release or pacing failed")
+                try:
+                    self.keyboard.release(arrow)
+                except Exception:
+                    logger.exception("Could not retry releasing transpose key")
+                break
+
+        self.current_transpose = previous + direction * completed_steps
+        if self.current_transpose != target:
+            logger.warning(
+                "Transpose partially applied: requested %s, confirmed %s",
+                target,
+                self.current_transpose,
+            )
         self._gui_update()
+
+    def _roblox_focus_guard(self) -> bool:
+        """Fail closed before any Windows synthetic key-down outside Roblox."""
+        focus_check = getattr(WINDOW_BACKEND, "is_roblox_foreground", None)
+        try:
+            focused = bool(callable(focus_check) and focus_check())
+        except Exception:
+            logger.debug("Roblox foreground verification failed", exc_info=True)
+            focused = False
+
+        if not focused:
+            if not getattr(self, "_focus_warning_active", False):
+                callback = getattr(self, "playback_status_callback", None)
+                if callable(callback):
+                    callback(tr("player.roblox_focus_required"))
+                else:
+                    logger.warning(
+                        "Roblox Player lost foreground focus; synthetic input was blocked."
+                    )
+            self._focus_warning_active = True
+            return False
+
+        self._focus_warning_active = False
+        return True
 
     def _press_key_with_mistakes(self, key, *, raw=False):
         if not key or not isinstance(key, str) or len(key) != 1:
-            return
+            return False
 
         with self._mistake_lock:
             if key in self._mistake_key_map:
-                return
+                return bool(self._mistake_key_map[key])
             targets = choose_keyboard_mistake_keys(
                 key,
                 self.game_mistake_percent,
                 enabled=self.game_mistakes_enabled,
             )
-            self._mistake_key_map[key] = targets
+            pressed_targets = []
             for target in targets:
                 references = self._mistake_key_ref_counts.get(target, 0)
-                self._mistake_key_ref_counts[target] = references + 1
-                if references == 0:
-                    self._press_key_direct(target, raw=raw)
+                if references:
+                    self._mistake_key_ref_counts[target] = references + 1
+                    pressed_targets.append(target)
+                    continue
+
+                # Older test doubles may not return a value. Treat only an
+                # explicit False as a failed injection; the real method
+                # returns True/False.
+                if self._press_key_direct(target, raw=raw) is False:
+                    continue
+                self._mistake_key_ref_counts[target] = 1
+                pressed_targets.append(target)
+
+            # An empty tuple records a failed attempt so its matching key-up
+            # cannot emit an unmatched synthetic release.
+            self._mistake_key_map[key] = tuple(pressed_targets)
+            return bool(pressed_targets)
 
     def press_key(self, key):
-        self._press_key_with_mistakes(key, raw=False)
+        return self._press_key_with_mistakes(key, raw=False)
 
     def _press_key_raw(self, key):
         """Press without managing Shift; used while a chord holds Shift."""
-        self._press_key_with_mistakes(key, raw=True)
+        return self._press_key_with_mistakes(key, raw=True)
 
     def _press_key_direct(self, key, *, raw=False):
-        """Press one actual key after the mistake router has resolved it."""
+        """Press one actual key; report whether the synthetic note was sent."""
         midi_note = key_to_midi(key)
         if midi_note is not None and self._ctrl_active:
             midi_note += 1  # Ctrl+note = sharp
         with self.lock:
             if self.active_keys.get(key, False):
-                return
+                return True
             if midi_note is not None:
                 self._active_midi_notes[key] = midi_note
+
+            audio_started = False
             if self.audio_enabled and self.audio_player and midi_note is not None:
-                self.audio_player.note_on(midi_note)
-            if (self.midi_out_enabled and self.midi_service.available and self.midi_port
-                    and midi_note is not None):
                 try:
-                    self._midi_note_on(midi_note)
+                    audio_result = self.audio_player.note_on(midi_note)
+                    audio_started = (
+                        audio_result is not False
+                        and bool(getattr(self.audio_player, "ok", True))
+                    )
+                    if audio_started:
+                        self._active_audio_notes.add(key)
+                except Exception as exc:
+                    logger.error(f"Audio note-on error: {exc}")
+
+            def rollback_auxiliary_note():
+                if audio_started:
+                    try:
+                        audio_released = self.audio_player.note_off(midi_note)
+                    except Exception as exc:
+                        logger.error(f"Audio note-off rollback error: {exc}")
+                    else:
+                        if audio_released is not False:
+                            self._active_audio_notes.discard(key)
+                        else:
+                            logger.warning(
+                                "Audio rollback left note %r active for retry", key
+                            )
+                if midi_note is not None:
+                    if key not in self._active_audio_notes:
+                        self._active_midi_notes.pop(key, None)
+
+            if (
+                self.midi_out_enabled
+                and self.midi_service.available
+                and self.midi_port
+                and midi_note is not None
+            ):
+                try:
+                    midi_started = self._midi_note_on(midi_note)
+                    if midi_started is False:
+                        logger.warning("MIDI note-on was rejected for %r", key)
+                        rollback_auxiliary_note()
+                        return False
+                    self._active_midi_output_keys.add(key)
                     self.active_keys[key] = True
-                except Exception as e:
-                    logger.error(f"MIDI press error: {e}")
-                return
+                    return True
+                except Exception as exc:
+                    logger.error(f"MIDI press error: {exc}")
+                    rollback_auxiliary_note()
+                    return False
+
             if not self.keyboard:
-                self.active_keys[key] = True
-                return
+                if getattr(self, "_preview_active", False) and audio_started:
+                    # Audio monitoring is a valid output only for a local
+                    # preview; it must never masquerade as a Roblox key press.
+                    self.active_keys[key] = True
+                    return True
+                rollback_auxiliary_note()
+                logger.error(
+                    "No keyboard or MIDI output is available for note %r", key
+                )
+                return False
+
             base_key, needs_shift = get_keyboard_parts(key)
             if base_key is None:
-                return
+                rollback_auxiliary_note()
+                return False
+
             manage_shift = needs_shift and not raw
+            shift_pressed = False
             try:
                 if manage_shift:
                     self.keyboard.press(self.keyboard_backend.key.shift)
+                    shift_pressed = True
                 self.keyboard.press(base_key)
+                self._active_keyboard_keys.add(key)
                 self.active_keys[key] = True
-            except Exception as e:
-                logger.error(f"Press error: {e}")
+                return True
+            except Exception as exc:
+                logger.error(f"Press error: {exc}")
+                rollback_auxiliary_note()
+                return False
             finally:
-                if manage_shift:
+                # A failed Shift-down must never be followed by an unmatched
+                # Shift-up, which could release a modifier held by the user.
+                if shift_pressed:
                     try:
                         self.keyboard.release(self.keyboard_backend.key.shift)
-                    except Exception:
-                        pass
+                    except Exception as exc:
+                        logger.error(f"Shift release error: {exc}")
 
     def _press_chord(self, keys):
-        """Press a group immediately, without artificial timing gaps."""
+        """Press a group immediately and return the keys that were sent."""
         if not keys:
-            return
+            return ()
         whites, blacks = [], []
         for key in keys:
             if not key or len(key) != 1:
@@ -1055,36 +1349,84 @@ class RobloxPianoBot(QtCore.QObject):
             _, needs_shift = get_keyboard_parts(key)
             (blacks if needs_shift else whites).append(key)
 
+        pressed = []
         for key in whites:
-            self._press_key_raw(key)
+            if self._press_key_raw(key) is not False:
+                pressed.append(key)
 
         if blacks and self.keyboard:
             try:
                 self.keyboard.press(self.keyboard_backend.key.shift)
             except Exception as exc:
-                logger.error(f"Shift press error: {exc}")
-            for key in blacks:
-                self._press_key_raw(key)
+                # A shifted note sent without Shift becomes a different piano
+                # key. Do not silently downgrade the chord to natural notes.
+                logger.error(f"Shift press error; skipping shifted chord group: {exc}")
+                return tuple(pressed)
+
             try:
-                self.keyboard.release(self.keyboard_backend.key.shift)
-            except Exception:
-                pass
+                for key in blacks:
+                    if self._press_key_raw(key) is not False:
+                        pressed.append(key)
+            finally:
+                try:
+                    self.keyboard.release(self.keyboard_backend.key.shift)
+                except Exception as exc:
+                    logger.error(f"Shift release error: {exc}")
         else:
             for key in blacks:
-                self._press_key_raw(key)
+                if self._press_key_raw(key) is not False:
+                    pressed.append(key)
+
+        return tuple(pressed)
 
     def _press_chord_with_delays(
         self, no_ctrl, with_ctrl, pedal_bound=None, press_origin=None,
         cancel_fn=None,
     ):
         """Press notes with optional random starts; pedal-up owns all releases."""
-        notes = [
-            *((key, False) for key in no_ctrl if isinstance(key, str) and len(key) == 1),
-            *((key, True) for key in with_ctrl if isinstance(key, str) and len(key) == 1),
-        ]
-        schedule = build_note_delay_schedule(
-            notes, self.min_note_delay, self.max_note_delay
+        # Match TrainerSession's exact modifier order. Keep each modifier
+        # state in a separate staggered phase so random starts cannot reorder
+        # Ctrl, Ctrl+Shift, Shift-only and plain keys.
+        ctrl_plain = []
+        ctrl_shift = []
+        shift_only = []
+        plain = []
+        for key in (*with_ctrl, *no_ctrl):
+            if not isinstance(key, str) or len(key) != 1:
+                continue
+            _base_key, needs_shift = get_keyboard_parts(key)
+            if key in with_ctrl:
+                (ctrl_shift if needs_shift else ctrl_plain).append(key)
+            else:
+                (shift_only if needs_shift else plain).append(key)
+
+        phase_specs = (
+            (ctrl_plain, True),
+            (ctrl_shift, True),
+            (shift_only, False),
+            (plain, False),
         )
+        schedule = []
+        phase_origin = 0.0
+        has_previous_phase = False
+        for phase_keys, needs_ctrl in phase_specs:
+            phase_schedule = build_note_delay_schedule(
+                [(key, needs_ctrl) for key in phase_keys],
+                self.min_note_delay,
+                self.max_note_delay,
+            )
+            if not phase_schedule:
+                continue
+            phase_offset = phase_origin + 0.001 if has_previous_phase else 0.0
+            schedule.extend(
+                (key, needs_ctrl, offset + phase_offset)
+                for (_key, _group_ctrl), offset in phase_schedule
+                for key in (_key,)
+            )
+            phase_origin = phase_offset + max(
+                offset for _note, offset in phase_schedule
+            )
+            has_previous_phase = True
         if not schedule:
             return {}
 
@@ -1116,7 +1458,7 @@ class RobloxPianoBot(QtCore.QObject):
                 )
             )
 
-        for (key, needs_ctrl), offset in schedule:
+        for key, needs_ctrl, offset in schedule:
             press_deadline = press_origin + offset
             while time.perf_counter() < press_deadline:
                 if should_cancel() or not pedal_cycle_active():
@@ -1142,18 +1484,28 @@ class RobloxPianoBot(QtCore.QObject):
                         self.keyboard.press(self.keyboard_backend.key.ctrl_l)
                         self._ctrl_active = True
                     except Exception as exc:
-                        logger.error(f"Ctrl press error: {exc}")
+                        logger.error(f"Ctrl press error; skipping Ctrl note: {exc}")
                         self._ctrl_active = False
+                        continue
                 else:
                     self._ctrl_active = True
             else:
                 self._release_ctrl()
 
-            self.press_key(key)
+            press_succeeded = False
+            try:
+                # Only successful key-downs belong in the release schedule or
+                # recording stream. Keep compatibility with existing test
+                # doubles that return None.
+                press_succeeded = self.press_key(key) is not False
+            finally:
+                if needs_ctrl:
+                    self._release_ctrl()
+
+            if not press_succeeded:
+                continue
             active_delays[key] = offset
             self._record_event([key], "press", ctrl=needs_ctrl)
-            if needs_ctrl:
-                self._release_ctrl()
 
         self._release_ctrl()
         return active_delays
@@ -1200,22 +1552,44 @@ class RobloxPianoBot(QtCore.QObject):
                 cancel_fn=cancel_fn,
             )
 
-        if no_ctrl:
-            self._press_chord(no_ctrl)
+        pressed_keys = []
         if with_ctrl:
+            ctrl_ready = False
             if self.keyboard:
                 try:
                     self.keyboard.press(self.keyboard_backend.key.ctrl_l)
                     self._ctrl_active = True
+                    ctrl_ready = True
                     logger.info(f"CTRL↓ for '{''.join(with_ctrl)}'")
                 except Exception as exc:
-                    logger.error(f"Ctrl press error: {exc}")
+                    logger.error(f"Ctrl press error; skipping Ctrl chord group: {exc}")
                     self._ctrl_active = False
             else:
                 self._ctrl_active = True
-            self._press_chord(with_ctrl)
-            self._release_ctrl()
-        return {key: 0.0 for key in [*no_ctrl, *with_ctrl]}
+                ctrl_ready = True
+            if ctrl_ready:
+                try:
+                    group_pressed = self._press_chord(with_ctrl)
+                    pressed_keys.extend(
+                        with_ctrl if group_pressed is None else group_pressed
+                    )
+                finally:
+                    self._release_ctrl()
+
+        shift_only = []
+        plain = []
+        for key in no_ctrl:
+            _base_key, needs_shift = get_keyboard_parts(key)
+            (shift_only if needs_shift else plain).append(key)
+        if shift_only:
+            group_pressed = self._press_chord(shift_only)
+            pressed_keys.extend(
+                shift_only if group_pressed is None else group_pressed
+            )
+        if plain:
+            group_pressed = self._press_chord(plain)
+            pressed_keys.extend(plain if group_pressed is None else group_pressed)
+        return {key: 0.0 for key in pressed_keys}
 
     def release_key(self, key):
         if not key or not isinstance(key, str) or len(key) != 1:
@@ -1238,69 +1612,240 @@ class RobloxPianoBot(QtCore.QObject):
                 self._release_key_direct(target)
 
     def _release_key_direct(self, key):
-        """Release one actual key after the mistake router has resolved it."""
-        midi_note = self._active_midi_notes.pop(key, key_to_midi(key))
+        """Release a note through the same output backend that pressed it."""
+        midi_note = self._active_midi_notes.get(key, key_to_midi(key))
         with self.lock:
-            if self.audio_enabled and self.audio_player and midi_note is not None:
-                self.audio_player.note_off(midi_note)
+            audio_keys = getattr(self, "_active_audio_notes", None)
+            audio_active = (
+                key in audio_keys if audio_keys is not None else self.audio_enabled
+            )
+            if audio_active and self.audio_player and midi_note is not None:
+                try:
+                    audio_result = self.audio_player.note_off(midi_note)
+                except Exception as exc:
+                    # An audio-device failure must not block key-up on the
+                    # keyboard or MIDI backend; stuck notes are worse than
+                    # a dropped monitoring sound.
+                    logger.error("Audio note-off failed for %s: %s", midi_note, exc)
+                else:
+                    if audio_keys is not None:
+                        if audio_result is not False:
+                            audio_keys.discard(key)
+
+            # New application instances track routes explicitly. Do not infer
+            # the output backend from settings that may have changed mid-note.
+            midi_keys = getattr(self, "_active_midi_output_keys", None)
+            keyboard_keys = getattr(self, "_active_keyboard_keys", None)
+            if midi_keys is not None and keyboard_keys is not None:
+                if key in midi_keys:
+                    try:
+                        midi_released = self._midi_note_off(midi_note)
+                    except Exception as exc:
+                        logger.error(f"MIDI release error: {exc}")
+                    else:
+                        if midi_released is not False:
+                            midi_keys.discard(key)
+
+                if key in keyboard_keys:
+                    base_key, _ = get_keyboard_parts(key)
+                    if base_key is not None and self.keyboard:
+                        try:
+                            self.keyboard.release(base_key)
+                        except Exception as exc:
+                            logger.error(f"Release error: {exc}")
+                        else:
+                            keyboard_keys.discard(key)
+                    elif base_key is None or self.keyboard is None:
+                        keyboard_keys.discard(key)
+
+                audio_still_held = audio_keys is not None and key in audio_keys
+                still_held = (
+                    key in midi_keys or key in keyboard_keys or audio_still_held
+                )
+                self.active_keys[key] = still_held
+                if not still_held:
+                    self._active_midi_notes.pop(key, None)
+                return
+
+            # Compatibility path for partially constructed legacy/test objects.
             if (self.midi_out_enabled and self.midi_service.available and self.midi_port
                     and midi_note is not None):
                 try:
-                    self._midi_note_off(midi_note)
-                    self.active_keys[key] = False
-                except Exception as e:
-                    logger.error(f"MIDI release error: {e}")
+                    midi_released = self._midi_note_off(midi_note)
+                    if midi_released is not False:
+                        self._active_midi_notes.pop(key, None)
+                        self.active_keys[key] = False
+                    else:
+                        self.active_keys[key] = True
+                except Exception as exc:
+                    logger.error(f"MIDI release error: {exc}")
+                    self.active_keys[key] = True
                 return
+            self._active_midi_notes.pop(key, None)
             base_key, _ = get_keyboard_parts(key)
-            if base_key is None:
+            if base_key is None or not self.keyboard:
                 self.active_keys[key] = False
                 return
-            if not self.keyboard:
-                self.active_keys[key] = False
-                return
-            # A safe key-up is preferable to a potentially stuck note after
-            # an interrupted playback cycle.
             try:
                 self.keyboard.release(base_key)
-            except Exception as e:
-                logger.error(f"Release error: {e}")
+            except Exception as exc:
+                logger.error(f"Release error: {exc}")
             self.active_keys[key] = False
+
+    def _report_output_release_failure(self) -> None:
+        """Show a localized warning when an output route could not be released."""
+        callback = getattr(self, "playback_status_callback", None)
+        if callable(callback):
+            callback(tr("shutdown.release_failed"))
+        logger.warning(
+            "One or more output routes remain active after an emergency release."
+        )
 
     def release_all(self):
         self._reset_ctrl_state()
         with self._timers_lock:
             pending = list(self.pending_timers)
             self.pending_timers.clear()
-        for t in pending:
+        for timer in pending:
             try:
-                t.cancel()
+                timer.cancel()
             except Exception:
-                pass
-        if self.audio_enabled and self.audio_player:
-            try:
-                self.audio_player.all_notes_off()
-            except Exception:
-                pass
-        if self.midi_out_enabled and self.midi_port:
-            try:
-                self.midi_service.all_notes_off()
-            except Exception:
-                pass
+                logger.debug("Could not cancel pending note timer", exc_info=True)
+
+        backend_keys_released = True
+        # Keep the same lock order as key-down/key-up handlers. Preserve source
+        # mappings until physical/MIDI/audio release results are known.
         with self._mistake_lock:
-            self._mistake_key_map.clear()
-            self._mistake_key_ref_counts.clear()
-            self._mistake_stale_releases.clear()
-        with self.lock:
-            for k in list(self.active_keys.keys()):
-                if self.active_keys.get(k, False) and self.keyboard:
-                    base_key, _ = get_keyboard_parts(k)
-                    if base_key:
+            with self.lock:
+                audio_keys = getattr(self, "_active_audio_notes", None)
+                if self.audio_player and (
+                    self.audio_enabled or (audio_keys is not None and audio_keys)
+                ):
+                    try:
+                        audio_flushed = self.audio_player.all_notes_off()
+                    except Exception:
+                        logger.exception("Could not stop all audio notes")
+                    else:
+                        if audio_keys is not None and audio_flushed is not False:
+                            audio_keys.clear()
+                        elif audio_flushed is False:
+                            logger.warning(
+                                "Some audio notes remain active after emergency release"
+                            )
+
+                midi_keys = getattr(self, "_active_midi_output_keys", None)
+                keyboard_keys = getattr(self, "_active_keyboard_keys", None)
+
+                if self.midi_out_enabled and self.midi_port:
+                    try:
+                        midi_flushed = self.midi_service.all_notes_off()
+                        if midi_keys is not None and midi_flushed is not False:
+                            midi_keys.clear()
+                        elif midi_flushed is False:
+                            logger.warning(
+                                "Some MIDI notes remain active after emergency release"
+                            )
+                    except Exception:
+                        logger.exception("Could not stop all MIDI notes")
+                elif midi_keys:
+                    # MIDI output may have been disabled after the notes started.
+                    # Still release those notes through the MIDI service.
+                    for key in tuple(midi_keys):
+                        note = self._active_midi_notes.get(key, key_to_midi(key))
+                        try:
+                            midi_released = self._midi_note_off(note)
+                        except Exception as exc:
+                            logger.error(
+                                "Could not release MIDI note %r: %s", note, exc
+                            )
+                        else:
+                            if midi_released is not False:
+                                midi_keys.discard(key)
+
+                if keyboard_keys is None:
+                    # Legacy instances predating output-route tracking.
+                    keyboard_keys = {
+                        key
+                        for key, is_active in self.active_keys.items()
+                        if is_active
+                    }
+                for key in tuple(keyboard_keys):
+                    base_key, _ = get_keyboard_parts(key)
+                    if base_key and self.keyboard:
                         try:
                             self.keyboard.release(base_key)
-                        except Exception:
+                        except Exception as exc:
+                            logger.error(
+                                "Could not release keyboard key %r: %s",
+                                base_key,
+                                exc,
+                            )
+                        else:
+                            if hasattr(self, "_active_keyboard_keys"):
+                                self._active_keyboard_keys.discard(key)
+                    else:
+                        if hasattr(self, "_active_keyboard_keys"):
+                            self._active_keyboard_keys.discard(key)
+
+                # The Windows scan-code backend also tracks temporary modifiers
+                # (Shift/Ctrl) used inside chord injection. A failed key-up must
+                # remain owned by the backend and be retried during emergency stop.
+                release_backend_keys = getattr(self.keyboard, "release_all", None)
+                if callable(release_backend_keys):
+                    try:
+                        backend_keys_released = release_backend_keys()
+                    except Exception:
+                        backend_keys_released = False
+                        logger.exception(
+                            "Could not release all keys through the Windows backend"
+                        )
+                    else:
+                        if backend_keys_released is False:
                             pass
-            self.active_keys.clear()
-            self._active_midi_notes.clear()
+                        elif backend_keys_released is True:
+                            if hasattr(self, "_active_keyboard_keys"):
+                                self._active_keyboard_keys.clear()
+                            else:
+                                keyboard_keys.clear()
+
+                remaining_midi = set(midi_keys or ())
+                remaining_keyboard = set(
+                    getattr(self, "_active_keyboard_keys", set())
+                )
+                remaining_audio = set(audio_keys or ())
+                remaining = remaining_midi | remaining_keyboard | remaining_audio
+                self.active_keys.clear()
+                for key in remaining:
+                    self.active_keys[key] = True
+                for key in tuple(self._active_midi_notes):
+                    if (
+                        key not in remaining_midi
+                        and key not in remaining_audio
+                    ):
+                        self._active_midi_notes.pop(key, None)
+
+            remaining_targets = (
+                remaining_midi | remaining_keyboard | remaining_audio
+            )
+            # Preserve a source-key entry even when all of its output targets
+            # were released. Its eventual physical key-up must be consumed,
+            # not reinterpreted as a new release for the original key.
+            for source_key, targets in tuple(self._mistake_key_map.items()):
+                self._mistake_key_map[source_key] = tuple(
+                    target for target in targets if target in remaining_targets
+                )
+            self._mistake_key_ref_counts = {
+                target: references
+                for target, references in self._mistake_key_ref_counts.items()
+                if target in remaining_targets
+            }
+            self._mistake_stale_releases = {
+                source_key: count
+                for source_key, count in self._mistake_stale_releases.items()
+                if source_key in self._mistake_key_map
+            }
+
+        return bool(not remaining and backend_keys_released is not False)
 
     def play_chord(self, chord):
         if not chord:
@@ -1389,48 +1934,13 @@ class RobloxPianoBot(QtCore.QObject):
         self._force_release_all = False
 
     def _force_release_everything(self):
+        """Immediately release every output route owned by the application.
+
+        Pedal-up can arrive on the keyboard-listener thread. Reuse the common
+        route-aware emergency path so MIDI-only notes are not sent physical
+        keyboard key-ups and failed releases remain tracked for retry.
         """
-        Немедленно отпускает АБСОЛЮТНО ВСЁ:
-        Ctrl, все обычные ноты, все MIDI-ноты, все голоса audio.
-        Вызывается из listener-потока в момент отпускания педали.
-        """
-        if self._ctrl_active and self.keyboard:
-            try:
-                self.keyboard.release(self.keyboard_backend.key.ctrl_l)
-            except Exception:
-                pass
-            try:
-                self.keyboard.release(self.keyboard_backend.key.ctrl)
-            except Exception:
-                pass
-        self._ctrl_active = False
-        with self._mistake_lock:
-            for source_key in self._mistake_key_map:
-                self._mistake_stale_releases[source_key] = (
-                    self._mistake_stale_releases.get(source_key, 0) + 1
-                )
-            self._mistake_key_map.clear()
-            self._mistake_key_ref_counts.clear()
-        with self.lock:
-            for k in list(self.active_keys.keys()):
-                if self.active_keys.get(k, False) and self.keyboard:
-                    base_key, _ = get_keyboard_parts(k)
-                    if base_key:
-                        try:
-                            self.keyboard.release(base_key)
-                        except Exception:
-                            pass
-                self.active_keys[k] = False
-        if self.audio_enabled and self.audio_player:
-            try:
-                self.audio_player.all_notes_off()
-            except Exception:
-                pass
-        if self.midi_out_enabled and self.midi_port:
-            try:
-                self.midi_service.all_notes_off()
-            except Exception:
-                pass
+        self.release_all()
 
     def _pedal_watchdog(self, stop_event=None):
         """Watch for a missed physical pedal release on Windows."""
@@ -1441,7 +1951,10 @@ class RobloxPianoBot(QtCore.QObject):
         logger.info("pedal watchdog started")
         while stop_event is None or not stop_event.is_set():
             try:
-                if not self.playing:
+                # The watchdog must protect both the continuous text
+                # player and the separate timed-recording playback worker.
+                # Timed playback sets is_playback without setting playing.
+                if not (self.playing or getattr(self, "is_playback", False)):
                     time.sleep(0.05)
                     continue
 
@@ -1529,11 +2042,11 @@ class RobloxPianoBot(QtCore.QObject):
     def _apply_song_profile(self):
         p = self.song_profiles.get(self.song_name)
         self.initial_transpose = 0
-        if not p:
+        if not isinstance(p, dict) or not p:
             return
-        self.mode = int(p.get("mode", self.mode))
+        self.mode = normalize_mode(p.get("mode", self.mode), default=self.mode)
         self.bpm = normalize_bpm(p.get("bpm", self.bpm))
-        self.speed = float(p.get("speed", self.speed))
+        self.speed = normalize_speed(p.get("speed", self.speed), default=self.speed)
         # Не трогаем current_transpose — он отражает состояние игры
         
     def _play_latest_recording(self):
@@ -1563,26 +2076,42 @@ class RobloxPianoBot(QtCore.QObject):
         return self.recording_session.song_name
 
     def start_recording(self):
+        if getattr(self, "_pending_recording_save", None) is not None:
+            logger.warning(
+                "Cannot start another recording until the previous captured data is saved."
+            )
+            return False
         if not self.recording_session.start(self.song_name):
-            return
+            return False
         self._gui_update()
+        return True
 
     def _append_recording_event(self, key, action, ctrl=False):
         return self.recording_session.append(key, action, ctrl=ctrl)
 
     def stop_recording(self, custom_name=None):
-        capture = self.recording_session.stop()
-        if capture is None:
-            return
+        pending = getattr(self, "_pending_recording_save", None)
+        if pending is None:
+            capture = self.recording_session.stop()
+            if capture is None:
+                return True
+            events = finalize_recording_events(capture.events, capture.end_time)
+            if not events:
+                self._gui_update()
+                return True
+            pending = (custom_name or capture.song_name, events)
+            self._pending_recording_save = pending
 
-        events = finalize_recording_events(capture.events, capture.end_time)
-        if events:
-            saved_name = self._save_recording(
-                custom_name or capture.song_name, events
-            )
-            if saved_name is None:
-                logger.error("Recording was captured but could not be saved.")
+        name, events = pending
+        saved_name = self._save_recording(name, events)
+        if saved_name is None:
+            logger.error("Recording was captured but could not be saved; retained for retry.")
+            self._gui_update()
+            return False
+
+        self._pending_recording_save = None
         self._gui_update()
+        return True
 
     def _save_recording(self, name, events):
         metadata = {
@@ -1646,12 +2175,140 @@ class RobloxPianoBot(QtCore.QObject):
         if not self.load_recording(filepath):
             return False
         self._preview_active = True
-        self.start_playback(limit_seconds=seconds)
-        return True
+        started = bool(self.start_playback(limit_seconds=seconds))
+        if not started:
+            self._preview_active = False
+        return started
+
+    def _has_playback_output(self, *, allow_audio_preview=False):
+        """Return whether this playback mode has a real note-output route."""
+        if getattr(self, "keyboard", None) is not None:
+            return True
+
+        midi_service = getattr(self, "midi_service", None)
+        if (
+            getattr(self, "midi_out_enabled", False)
+            and midi_service is not None
+            and getattr(midi_service, "available", False)
+            and getattr(midi_service, "port", None) is not None
+        ):
+            return True
+
+        return bool(
+            allow_audio_preview
+            and getattr(self, "audio_enabled", False)
+            and getattr(self, "audio_player", None) is not None
+        )
+
+    def _report_playback_output_unavailable(self):
+        callback = getattr(self, "playback_status_callback", None)
+        if callable(callback):
+            callback(tr("player.output_unavailable"))
+        self._gui_update()
 
     def start_playback(self, limit_seconds=0, start_index=0):
+        """Serialize direct timed starts against trainer and all transport commands."""
+        command_lock = getattr(self, "_transport_command_lock", None)
+        if command_lock is None:
+            command_lock = threading.RLock()
+            self._transport_command_lock = command_lock
+        if not command_lock.acquire(blocking=False):
+            callback = getattr(self, "playback_status_callback", None)
+            if callable(callback):
+                message = (
+                    tr("trainer.playback_active")
+                    if getattr(self, "_trainer_active", False)
+                    else tr("player.previous_playback_stopping")
+                )
+                callback(message)
+            self._gui_update()
+            return False
+        try:
+            return self._start_playback_transaction(
+                limit_seconds=limit_seconds,
+                start_index=start_index,
+            )
+        finally:
+            command_lock.release()
+
+    def _start_playback_transaction(self, limit_seconds=0, start_index=0):
+        """Serialize concurrent UI/hotkey starts of the timed playback worker."""
+        start_lock = getattr(self, "_playback_start_lock", None)
+        if start_lock is None:
+            start_lock = threading.Lock()
+            self._playback_start_lock = start_lock
+        if not start_lock.acquire(blocking=False):
+            callback = getattr(self, "playback_status_callback", None)
+            if callable(callback):
+                callback(tr("player.previous_playback_stopping"))
+            self._gui_update()
+            return False
+        try:
+            return self._start_playback_locked(
+                limit_seconds=limit_seconds,
+                start_index=start_index,
+            )
+        finally:
+            start_lock.release()
+
+    def _start_playback_locked(self, limit_seconds=0, start_index=0):
+        if getattr(self, "_trainer_active", False):
+            callback = getattr(self, "playback_status_callback", None)
+            if callable(callback):
+                callback(tr("trainer.playback_active"))
+            self._gui_update()
+            return False
         if self.is_playback or not self.playback_events:
-            return
+            return False
+
+        previous_worker = getattr(self, "playback_thread", None)
+        worker_is_alive = getattr(previous_worker, "is_alive", None)
+        if callable(worker_is_alive):
+            try:
+                previous_worker_running = bool(worker_is_alive())
+            except Exception:
+                # A worker whose liveness cannot be checked is unsafe to reuse.
+                previous_worker_running = True
+            if previous_worker_running:
+                callback = getattr(self, "playback_status_callback", None)
+                if callable(callback):
+                    callback(tr("player.previous_playback_stopping"))
+                self._gui_update()
+                return False
+
+        preview_active = bool(getattr(self, "_preview_active", False))
+        if not self._has_playback_output(allow_audio_preview=preview_active):
+            self._report_playback_output_unavailable()
+            return False
+        midi_service = getattr(self, "midi_service", None)
+        midi_output_active = bool(
+            getattr(self, "midi_out_enabled", False)
+            and midi_service is not None
+            and getattr(midi_service, "available", False)
+            and getattr(midi_service, "port", None) is not None
+        )
+        audio_player = getattr(self, "audio_player", None)
+        audio_only_preview = bool(
+            preview_active
+            and getattr(self, "keyboard", None) is None
+            and not midi_output_active
+            and getattr(self, "audio_enabled", False)
+            and audio_player is not None
+            and bool(getattr(audio_player, "ok", True))
+        )
+        # A local audio-only preview needs no target window. Every playback
+        # path capable of sending physical keys or MIDI must still prove that
+        # the real Roblox Player process owns foreground focus on Windows.
+        if os.name == "nt" and not audio_only_preview:
+            if not activate_roblox_window():
+                callback = getattr(self, "playback_status_callback", None)
+                if callable(callback):
+                    callback(tr("player.roblox_focus_required"))
+                self._gui_update()
+                return False
+        callback = getattr(self, "playback_status_callback", None)
+        if callable(callback):
+            callback(None)
         try:
             requested_start = int(start_index)
         except (TypeError, ValueError):
@@ -1659,14 +2316,20 @@ class RobloxPianoBot(QtCore.QObject):
         self.playback_start_index = max(
             0, min(requested_start, len(self.playback_events) - 1)
         )
+        release_result = self.release_all()
+        if release_result is False:
+            self._preview_active = False
+            callback = getattr(self, "playback_status_callback", None)
+            if callable(callback):
+                callback(tr("shutdown.release_failed"))
+            self._gui_update()
+            return False
+
         self.is_playback = True
         self.playback_stop = False
         self.playback_paused = False
         self.playback_elapsed = 0
         self.playback_limit = limit_seconds
-        self.release_all()
-        if not self._preview_active:
-            activate_roblox_window()
         self.playback_thread = self.application_runtime.start_task(
             "timed-playback",
             self._playback_worker,
@@ -1675,21 +2338,50 @@ class RobloxPianoBot(QtCore.QObject):
             self.playback_stop = True
             self.is_playback = False
             self._preview_active = False
-            return
+            self._gui_update()
+            return False
         self._gui_update()
+        return True
 
     def stop_playback(self):
+        """Serialize direct timed stop against trainer and transport commands."""
+        command_lock = getattr(self, "_transport_command_lock", None)
+        if command_lock is None:
+            command_lock = threading.RLock()
+            self._transport_command_lock = command_lock
+        with command_lock:
+            return self._stop_playback_transaction()
+
+    def _stop_playback_transaction(self):
+        """Serialize timed playback stop against start requests."""
+        start_lock = getattr(self, "_playback_start_lock", None)
+        if start_lock is None:
+            start_lock = threading.Lock()
+            self._playback_start_lock = start_lock
+        with start_lock:
+            return self._stop_playback_locked()
+
+    def _stop_playback_locked(self):
         worker = self.playback_thread
         if not self.is_playback and not (worker and worker.is_alive()):
             return
         self.playback_stop = True
-        self.application_runtime.stop_task("timed-playback", timeout=0.5)
+        worker_stopped = self.application_runtime.stop_task(
+            "timed-playback", timeout=0.5
+        )
         self.is_playback = False
-        self.release_all()
+        release_result = self.release_all()
         self._preview_active = False
         self.playback_limit = 0
         self.playback_start_index = 0
+        if release_result is False:
+            self._report_output_release_failure()
+        if worker_stopped is False:
+            callback = getattr(self, "playback_status_callback", None)
+            if callable(callback):
+                callback(tr("player.previous_playback_stopping"))
         self._gui_update()
+        return worker_stopped is not False and release_result is not False
 
     def toggle_playback_pause(self):
         if not self.is_playback:
@@ -1728,6 +2420,21 @@ class RobloxPianoBot(QtCore.QObject):
             SongPlaybackService.run(self, stop_event=stop_event)
 
     def toggle_play(self):
+        """Serialize text/timed play commands from UI and global hotkeys."""
+        command_lock = getattr(self, "_transport_command_lock", None)
+        if command_lock is None:
+            command_lock = threading.RLock()
+            self._transport_command_lock = command_lock
+        with command_lock:
+            return self._toggle_play_locked()
+
+    def _toggle_play_locked(self):
+        if getattr(self, "_trainer_active", False):
+            callback = getattr(self, "playback_status_callback", None)
+            if callable(callback):
+                callback(tr("trainer.playback_active"))
+            self._gui_update()
+            return False
         if self.song.startswith(TIMED_MARKER):
             if self.is_playback:
                 # F1 is a pause/resume control for timed notes, not a restart.
@@ -1742,7 +2449,29 @@ class RobloxPianoBot(QtCore.QObject):
                 self.start_playback(start_index=self.playback_start_index)
                 return
             logger.warning("Timed song but no events parsed — fallback to text engine")
+
         if not self.playing:
+            if not self._has_playback_output():
+                self._report_playback_output_unavailable()
+                return False
+
+        if not self.playing and os.name == "nt":
+            if not activate_roblox_window():
+                callback = getattr(self, "playback_status_callback", None)
+                if callable(callback):
+                    callback(tr("player.roblox_focus_required"))
+                self._gui_update()
+                return False
+
+        if not self.playing:
+            release_result = self.release_all()
+            if release_result is False:
+                self._report_output_release_failure()
+                self._gui_update()
+                return False
+            callback = getattr(self, "playback_status_callback", None)
+            if callable(callback):
+                callback(None)
             self._log_play_start()
             self.current_transpose = self.initial_transpose
             self._reset_ctrl_state()
@@ -1750,21 +2479,28 @@ class RobloxPianoBot(QtCore.QObject):
                 self.note_index = 0
                 self.progress = 0
         self.playing = not self.playing
-        if self.playing and not self.is_playback:
-            activate_roblox_window()
 
     def toggle_play_smart(self):
         """Backward-compatible entry point for legacy callers and plugins."""
         RobloxPianoBot.toggle_play(self)
 
     def stop_transport(self):
-        """Stop both playback engines and release every output device."""
+        """Serialize full stop against concurrent UI and hotkey play requests."""
+        command_lock = getattr(self, "_transport_command_lock", None)
+        if command_lock is None:
+            command_lock = threading.RLock()
+            self._transport_command_lock = command_lock
+        with command_lock:
+            return self._stop_transport_locked()
+
+    def _stop_transport_locked(self):
         self._log_play_end()
         self.playing = False
         self.freeze_note = False
-        self.hold_star = False
+        self._set_pedal_state(False)
         self.stop_playback()
-        self.release_all()
+        if self.release_all() is False:
+            self._report_output_release_failure()
 
     def request_restart(self):
         self._transport_state.request_restart()
@@ -1953,6 +2689,7 @@ class SongNotesEditorDialog(_SongNotesEditorDialog):
 class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
     _update_requested = QtCore.pyqtSignal()
     _training_note_event = QtCore.pyqtSignal(str, str, float, object)
+    _status_message_requested = QtCore.pyqtSignal(object)
 
 
     def _fill_shared_search_types(self):
@@ -1996,6 +2733,16 @@ class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
     def __init__(self, bot):
         super().__init__()
         self.bot = bot
+        self._close_retry_scheduled = False
+        self._status_override = None
+        self._status_clear_timer = QtCore.QTimer(self)
+        self._status_clear_timer.setSingleShot(True)
+        self._status_clear_timer.timeout.connect(self._clear_status_override)
+        self._status_message_requested.connect(
+            self.show_status_message,
+            QtCore.Qt.ConnectionType.QueuedConnection,
+        )
+        self.bot.playback_status_callback = self._status_message_requested.emit
         self._configure_update_controller(
             translate=tr,
             update_supported=IS_WINDOWS_UPDATE_SUPPORTED,
@@ -2144,6 +2891,9 @@ class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
         QtCore.QTimer.singleShot(80, self._fade_in)
         QtCore.QTimer.singleShot(300, self.apply_native_titlebar_theme)
         QtCore.QTimer.singleShot(600, self._restore_draft_if_any)
+        if self._restore_maximized:
+            self._restore_maximized = False
+            QtCore.QTimer.singleShot(0, self.showMaximized)
 
     def _lbl(self, key, parent_layout=None, min_width=None, obj_name=None):
         lbl = QtWidgets.QLabel(tr(key))
@@ -2198,11 +2948,16 @@ class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
         self._keep_anim(anim)
 
     def _apply_theme(self, target_key):
-        """Apply a palette in one pass instead of restyling the app on every frame."""
+        """Apply one of the three official palettes in a single pass."""
+        if target_key not in BUILTIN_THEME_KEYS:
+            logger.warning("Ignoring unsupported built-in theme selection: %r", target_key)
+            target_key = get_current_theme_key()
         set_current_theme_key(target_key)
         app = QtWidgets.QApplication.instance()
         if app is not None:
             apply_theme(app)
+        for theme_key, action in getattr(self, "theme_menu_actions", {}).items():
+            action.setChecked(theme_key == target_key)
         self.apply_native_titlebar_theme()
         if self.overlay_window:
             self.overlay_window._apply_theme_from_current()
@@ -2237,7 +2992,6 @@ class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
         if BUILD_FLAVOR != "lite":
             return
 
-        self.theme_menu_actions["custom"].setVisible(False)
         self.more_menu_actions["log"].setVisible(False)
         if self.playlist_tabs.count() > 1:
             self.playlist_tabs.removeTab(1)
@@ -2360,8 +3114,11 @@ class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
         self.refresh()
 
     def _autosave_draft(self):
-        try: save_draft(self.song_input.toPlainText())
-        except Exception: pass
+        try:
+            return bool(save_draft(self.song_input.toPlainText()))
+        except Exception:
+            logger.exception("Could not autosave the current editor draft")
+            return False
 
     def _restore_draft_if_any(self):
         draft = load_draft()
@@ -2758,7 +3515,7 @@ class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
             QtWidgets.QMessageBox.warning(self, tr('audio.warn_title'), tr('audio.warn_text'))
             self.audio_enable_check.setChecked(False)
             return
-        self.bot.audio_enabled = e; self.bot.save_app_settings()
+        self.bot.set_audio_enabled(e); self.bot.save_app_settings()
 
     def _on_auto_play_toggled(self, checked):
         self.bot.auto_play_no_pedal = bool(checked)
@@ -2894,6 +3651,22 @@ class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
     def _rebuild_playlist_from_list(self):
         """Compatibility delegate to the dedicated playlist controller."""
         return self.playlist_controller._rebuild_playlist_from_list()
+    def show_status_message(self, message):
+        """Show a short-lived status message without touching widgets off-thread."""
+        if not message:
+            self._status_override = None
+            self._status_clear_timer.stop()
+            self.refresh()
+            return
+
+        self._status_override = str(message)
+        self.status_label.setText(self._status_override)
+        self._status_clear_timer.start(6000)
+
+    def _clear_status_override(self):
+        self._status_override = None
+        self.refresh()
+
     def refresh(self):
         song_is_timed = bool(self.bot.song) and self.bot.song.startswith(TIMED_MARKER)
         if self.bot.is_recording: st = tr('status.recording')
@@ -2903,7 +3676,7 @@ class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
         else: st = tr('status.idle')
         if self.bot.playback_paused: st += " ⏸"
         if self.bot.freeze_note: st += " · " + tr("player.frozen")
-        self.status_label.setText(st)
+        self.status_label.setText(self._status_override or st)
         self.metadata_lbl.setText(
             build_status_metadata(
                 mode=self.mode_combo.currentText(),
@@ -3085,56 +3858,171 @@ class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
 
     def save_window_state(self):
         try:
-            state = {"geometry": {"x": self.x(), "y": self.y(),
-                                    "width": self.width(), "height": self.height()},
-                        "maximized": self.isMaximized()}
+            normal_geometry = (
+                self.normalGeometry()
+                if self.isMaximized() or self.isFullScreen()
+                else self.geometry()
+            )
+            state = {
+                "geometry": {
+                    "x": normal_geometry.x(),
+                    "y": normal_geometry.y(),
+                    "width": normal_geometry.width(),
+                    "height": normal_geometry.height(),
+                },
+                "maximized": self.isMaximized(),
+            }
             atomic_write_json(WINDOW_FILE, state)
-        except Exception: pass
+            return True
+        except Exception:
+            logger.exception("Could not save main-window geometry")
+            return False
 
     def load_window_state(self):
-        try:    
-            if os.path.exists(WINDOW_FILE):
-                with open(WINDOW_FILE, "r", encoding="utf-8") as f:
-                    state = json.load(f)
-                if not state.get("maximized", False):
-                    g = state.get("geometry", {})
-                    if all(k in g for k in ["x", "y", "width", "height"]):
-                        rect = QtCore.QRect(g["x"], g["y"], g["width"], g["height"])
-                        screens = QtWidgets.QApplication.screens()
-                        if any(s.availableGeometry().intersects(rect) for s in screens):
-                            self.setGeometry(g["x"], g["y"], g["width"], g["height"])
-        except Exception:
-            pass
+        self._restore_maximized = False
+        try:
+            if not os.path.exists(WINDOW_FILE):
+                return
+            with open(WINDOW_FILE, "r", encoding="utf-8") as f:
+                state = json.load(f)
+            if not isinstance(state, dict):
+                return
+
+            self._restore_maximized = bool(state.get("maximized", False))
+            geometry = state.get("geometry", {})
+            if not isinstance(geometry, dict):
+                return
+            keys = ("x", "y", "width", "height")
+            if not all(key in geometry for key in keys):
+                return
+            x, y, width, height = (int(geometry[key]) for key in keys)
+            if width <= 0 or height <= 0:
+                return
+
+            rect = QtCore.QRect(x, y, width, height)
+            screens = QtWidgets.QApplication.screens()
+            if any(screen.availableGeometry().intersects(rect) for screen in screens):
+                self.setGeometry(rect)
+        except (OSError, ValueError, TypeError, json.JSONDecodeError):
+            logger.exception("Could not restore main-window geometry")
 
     
+    def _retry_close_after_runtime(self):
+        self._close_retry_scheduled = False
+        self.close()
+
     def closeEvent(self, event):
         try:
+            self.bot._log_play_end()
+            save_failures = []
+            if not self.bot.stop_recording():
+                save_failures.append(tr("shutdown.recording"))
+            if not self.bot.save_app_settings():
+                save_failures.append(tr("shutdown.settings"))
+            if not self.bot.save_recordings_index():
+                save_failures.append(tr("shutdown.recordings_index"))
+            if not self._save_playlist_silent():
+                save_failures.append(tr("shutdown.playlist"))
+            if not self.save_window_state():
+                save_failures.append(tr("shutdown.window_state"))
+            if not self._autosave_draft():
+                save_failures.append(tr("shutdown.draft"))
+            try:
+                if self.overlay_window.save_settings() is False:
+                    save_failures.append(tr("shutdown.overlay"))
+            except Exception:
+                logger.exception("Could not save overlay settings")
+                save_failures.append(tr("shutdown.overlay"))
+
+            if save_failures:
+                message = QtWidgets.QMessageBox(self)
+                message.setIcon(QtWidgets.QMessageBox.Icon.Warning)
+                message.setWindowTitle(tr("shutdown.save_failed_title"))
+                message.setText(tr("shutdown.save_failed"))
+                message.setInformativeText("\\n".join(save_failures))
+                message.setStandardButtons(
+                    QtWidgets.QMessageBox.StandardButton.Yes
+                    | QtWidgets.QMessageBox.StandardButton.Cancel
+                )
+                message.setDefaultButton(QtWidgets.QMessageBox.StandardButton.Cancel)
+                message.button(QtWidgets.QMessageBox.StandardButton.Yes).setText(
+                    tr("shutdown.close_anyway")
+                )
+                message.button(QtWidgets.QMessageBox.StandardButton.Cancel).setText(
+                    tr("shutdown.keep_open")
+                )
+                if message.exec() != QtWidgets.QMessageBox.StandardButton.Yes:
+                    event.ignore()
+                    return
+
+            # Only disable inputs and stop the runtime after the user has chosen
+            # to close or all important user data has been saved successfully.
             self.bot.note_input_callback = None
             self.trainer_panel.deactivate()
-            self.bot._log_play_end()
-            if self.bot.is_recording:
+            runtime = getattr(self.bot, "application_runtime", None)
+            if runtime is not None:
+                runtime.stop()
+                workers_stopped = all(
+                    not worker.is_alive() for worker in runtime.workers.values()
+                )
+                shutdown_complete = bool(
+                    getattr(runtime, "shutdown_complete", workers_stopped)
+                )
+            else:
+                self.bot.stop_playback()
+                shutdown_complete = self.bot.release_all() is not False
+                workers_stopped = True
+
+            if runtime is not None and not workers_stopped:
+                logger.warning(
+                    "Deferring window close until all background workers stop"
+                )
+                if not self._close_retry_scheduled:
+                    self._close_retry_scheduled = True
+                    QtCore.QTimer.singleShot(
+                        250, self._retry_close_after_runtime
+                    )
+                event.ignore()
+                return
+
+            if not shutdown_complete:
+                message = QtWidgets.QMessageBox(self)
+                message.setIcon(QtWidgets.QMessageBox.Icon.Warning)
+                message.setWindowTitle(tr("shutdown.release_failed_title"))
+                message.setText(tr("shutdown.release_failed"))
+                message.setStandardButtons(
+                    QtWidgets.QMessageBox.StandardButton.Yes
+                    | QtWidgets.QMessageBox.StandardButton.Cancel
+                )
+                message.setDefaultButton(QtWidgets.QMessageBox.StandardButton.Cancel)
+                message.button(QtWidgets.QMessageBox.StandardButton.Yes).setText(
+                    tr("shutdown.close_anyway")
+                )
+                message.button(QtWidgets.QMessageBox.StandardButton.Cancel).setText(
+                    tr("shutdown.keep_open")
+                )
+                if message.exec() != QtWidgets.QMessageBox.StandardButton.Yes:
+                    event.ignore()
+                    return
+
+            if runtime is None:
                 try:
-                    self.bot.stop_recording()
+                    self.bot.close_midi_port()
                 except Exception:
-                    pass
-            self.bot.save_app_settings()
-            self.bot.save_recordings_index()
-            self._save_playlist_silent()
-            self.save_window_state()
-            self._autosave_draft()
-            self.bot.stop_playback()
-            self.bot.release_all()
-            try: self.bot.close_midi_port()
-            except Exception: pass
+                    logger.exception("Could not close MIDI output")
+                try:
+                    if self.bot.audio_player:
+                        self.bot.audio_player.close()
+                except Exception:
+                    logger.exception("Could not close audio output")
             try:
-                if self.bot.audio_player: self.bot.audio_player.close()
-            except Exception: pass
-            try:
-                self.overlay_window.save_settings()
                 self.overlay_window.close()
-            except Exception: pass
-        except Exception as e:
-            logger.error(f"closeEvent: {e}")
+            except Exception:
+                logger.exception("Could not close overlay window")
+        except Exception:
+            logger.exception("Could not complete the application shutdown sequence")
+            event.ignore()
+            return
         event.accept()
 
 
@@ -3339,31 +4227,25 @@ def _run_packaged_self_test(
                 successful_returns == len(section_indexes)
             )
 
-            gui_stage = "cycle built-in theme"
+            gui_stage = "select official theme"
             previous_theme_key = get_current_theme_key()
-            expected_theme = (
-                BUILTIN_THEME_KEYS[
-                    (BUILTIN_THEME_KEYS.index(previous_theme_key) + 1)
-                    % len(BUILTIN_THEME_KEYS)
-                ]
-                if previous_theme_key in BUILTIN_THEME_KEYS
-                else BUILTIN_THEME_KEYS[0]
+            expected_theme = next(
+                key for key in BUILTIN_THEME_KEYS if key != previous_theme_key
             )
             try:
-                gui.theme_menu_actions["cycle"].trigger()
+                gui.theme_menu_actions[expected_theme].trigger()
                 app.processEvents()
                 actual_theme = get_current_theme_key()
                 if actual_theme != expected_theme:
                     raise RuntimeError(
-                        f"Theme cycle selected {actual_theme!r}; expected {expected_theme!r}"
+                        f"Theme selection produced {actual_theme!r}; expected {expected_theme!r}"
                     )
                 gui_checks["theme_cycle_applies"] = True
                 capture_gui_state(f"theme-{actual_theme}")
             finally:
                 # Restore the original palette so Full/Lite runs are deterministic.
-                if previous_theme_key in THEMES:
-                    gui._apply_theme(previous_theme_key)
-                    app.processEvents()
+                gui._apply_theme(previous_theme_key)
+                app.processEvents()
 
             gui_stage = "run Qt event loop"
             QtCore.QTimer.singleShot(500, app.quit)
@@ -3428,6 +4310,14 @@ def main(argv=None):
     
 
     arguments = list(sys.argv[1:] if argv is None else argv)
+    update_ready_file = None
+    if "--update-ready-file" in arguments:
+        marker_index = arguments.index("--update-ready-file")
+        if marker_index + 1 >= len(arguments):
+            raise SystemExit("--update-ready-file requires a file path")
+        update_ready_file = arguments[marker_index + 1]
+        del arguments[marker_index:marker_index + 2]
+
     if "--version" in arguments:
         if sys.stdout is not None:
             sys.stdout.write(f"AstraKeys v{CURRENT_VERSION}\n")
@@ -3457,6 +4347,18 @@ def main(argv=None):
     # Пустой плейлист по умолчанию — никаких демок, Play на пустой песне ничего не делает.
     default_playlist = []
     startup_stage = "load user preferences"
+    runtime = None
+    instance_guard = None
+
+    if IS_PACKAGED_EXECUTABLE and os.name == "nt":
+        try:
+            instance_guard = WindowsSingleInstanceGuard()
+        except OSError:
+            logger.exception("Could not acquire the AstraKeys single-instance mutex")
+            return 1
+        if not instance_guard.acquired:
+            logger.warning("Another AstraKeys instance is already running")
+            return 0
 
     try:
         try:
@@ -3495,11 +4397,27 @@ def main(argv=None):
         startup_stage = "show main window"
         logger.info("Startup stage: %s", startup_stage)
         gui.show()
+        app.processEvents()
+        if not gui.isVisible():
+            raise RuntimeError("The main window did not become visible")
+
+        if update_ready_file:
+            write_update_ready_marker(update_ready_file)
+            logger.info("Self-update GUI-ready marker created")
+
         logger.info("Application started")
         return app.exec()
     except Exception:
+        if runtime is not None:
+            try:
+                runtime.stop()
+            except Exception:
+                logger.exception("Could not stop runtime after startup failure")
         logger.exception("Application startup failed during stage: %s", startup_stage)
         return 1
+    finally:
+        if instance_guard is not None:
+            instance_guard.close()
 
 
 if __name__ == "__main__":

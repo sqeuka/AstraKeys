@@ -224,3 +224,25 @@ def test_add_song_initializes_first_playlist_entry_and_clears_draft(monkeypatch)
     assert calls == ["save", "reset", "profile", "timer_stop", "refresh"]
     assert drafts == [""]
     assert host.song_input.toPlainText() == ""
+
+def test_commit_playlist_restores_previous_model_for_unexpected_storage_errors():
+    calls = []
+    original = [("Current", "q w e")]
+    bot = SimpleNamespace(playlist=list(original))
+
+    def fail_with_unexpected_exception():
+        raise KeyError("simulated storage adapter failure")
+
+    host = SimpleNamespace(
+        bot=bot,
+        _save_playlist_silent=fail_with_unexpected_exception,
+        refresh_list=lambda: calls.append("refresh"),
+    )
+    controller = _controller(host)
+
+    assert controller._commit_playlist(
+        [*original, ("Imported", "r t y")]
+    ) is False
+    assert bot.playlist == original
+    assert calls == ["refresh"]
+

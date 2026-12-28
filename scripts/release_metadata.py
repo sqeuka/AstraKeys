@@ -149,8 +149,8 @@ def prepare_changelog_for_release(changelog: str, version: str) -> str:
         raise ValueError("CHANGELOG.md is missing its '# Changelog' heading")
 
     release_note = (
-        "- Include the native Android companion as one APK alongside the "
-        "Windows Full and Lite builds in this release."
+        "- Publish separate Windows x64 Full and Lite executables with "
+        "SHA-256 checksums and build metadata."
     )
     section_body = (
         f"{existing_notes}\n\n{release_note}"

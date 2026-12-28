@@ -186,3 +186,37 @@ def test_wait_until_uses_native_spin_for_the_final_short_window(monkeypatch):
     assert len(waits) == 1
     assert waits[0] == 400_000
 
+
+def test_waiter_retains_native_handle_when_close_handle_fails_and_retries():
+    class CloseFailsOnceKernel32(FakeKernel32):
+        def __init__(self):
+            super().__init__()
+            self.close_calls = 0
+
+        def CloseHandle(self, handle):
+            self.close_calls += 1
+            if self.close_calls == 1:
+                return False
+            self.closed.append(handle)
+            return True
+
+    api = CloseFailsOnceKernel32()
+    waiter = PrecisionWaiter(platform_name="Windows", kernel32=api)
+
+    assert waiter.waitable_timer_available is True
+    assert waiter.close() is False
+    assert waiter.waitable_timer_available is True
+    assert waiter.close() is True
+    assert waiter.waitable_timer_available is False
+    assert api.close_calls == 2
+    assert api.closed == [123]
+
+
+def test_waiter_close_is_idempotent_after_success():
+    api = FakeKernel32()
+    waiter = PrecisionWaiter(platform_name="Windows", kernel32=api)
+
+    assert waiter.close() is True
+    assert waiter.close() is True
+    assert api.closed == [123]
+

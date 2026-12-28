@@ -122,7 +122,7 @@ def test_prepare_release_moves_unreleased_notes_into_versioned_section():
     assert sections[0][0] == "1.5.2"
     assert "- Add build verification." in sections[0][1]
     assert "- Generate README metadata." in sections[0][1]
-    assert "Include the native Android companion as one APK" in sections[0][1]
+    assert "Publish separate Windows x64 Full and Lite executables" in sections[0][1]
     assert "Unreleased" not in result
     assert "## 1.3.2" in result
 
@@ -169,7 +169,7 @@ def test_prepare_release_creates_section_when_unreleased_is_missing():
     result = prepare_changelog_for_release(existing, "1.5.2")
     sections = changelog_sections(result)
     assert sections[0][0] == "1.5.2"
-    assert "Include the native Android companion as one APK" in sections[0][1]
+    assert "Publish separate Windows x64 Full and Lite executables" in sections[0][1]
     assert "## 1.5.1" in result
 
 

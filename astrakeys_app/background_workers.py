@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import os
-import sys
+import tempfile
 import threading
 
 from PyQt6 import QtCore
@@ -81,9 +81,8 @@ class UpdateDownloadWorker(QtCore.QObject):
         try:
             variant = self.release["variants"][self.flavor]
             filename = variant["filename"]
-            install_dir = os.path.dirname(os.path.abspath(sys.argv[0]))
             temporary_path = os.path.join(
-                install_dir,
+                tempfile.gettempdir(),
                 f".AstraKeys-{self.flavor}-{os.getpid()}-update.exe",
             )
 

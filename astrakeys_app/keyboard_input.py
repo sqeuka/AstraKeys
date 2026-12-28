@@ -43,6 +43,9 @@ class KeyboardInputRouter:
         self.on_note_event = on_note_event
         self._windows = (os.name == "nt") if platform_name is None else platform_name == "nt"
         self._pressed: set[str] = set()
+        # Left and right modifier keys are independent physical keys. Keep
+        # both identities so releasing one side does not clear the other.
+        self._held_modifier_keys: dict[str, set[tuple[str, object]]] = {}
         self._held_key_state = KeyboardKeyState()
         self._suppressed_hotkey_releases: set[tuple[str, object]] = set()
         self._held_modifiers: dict[tuple[str, object], frozenset[str]] = {}
@@ -137,6 +140,8 @@ class KeyboardInputRouter:
         try:
             modifier = self._modifier_name(key)
             if modifier:
+                identity = self._key_identity(key)
+                self._held_modifier_keys.setdefault(modifier, set()).add(identity)
                 self._pressed.add(modifier)
                 return
 
@@ -146,6 +151,11 @@ class KeyboardInputRouter:
                 return
 
             identity = self._key_identity(key)
+            # Windows sends repeated WM_KEYDOWN events while a key is held.
+            # A repeated edge must not retrigger a note, pedal, or hotkey.
+            if identity in self._held_modifiers or identity in self._suppressed_hotkey_releases:
+                return
+
             self._held_key_state.press(identity, key_char, base)
             self._held_modifiers[identity] = self._active_modifiers()
             self._pressed.add(base)
@@ -167,17 +177,29 @@ class KeyboardInputRouter:
         try:
             modifier = self._modifier_name(key)
             if modifier:
-                self._pressed.discard(modifier)
+                identity = self._key_identity(key)
+                held_keys = self._held_modifier_keys.get(modifier)
+                if held_keys is not None:
+                    held_keys.discard(identity)
+                    if not held_keys:
+                        self._held_modifier_keys.pop(modifier, None)
+                        self._pressed.discard(modifier)
+                else:
+                    # Recover safely from an unmatched key-up event.
+                    self._pressed.discard(modifier)
                 return
 
             identity = self._key_identity(key)
             stored_key = self._held_key_state.release(identity)
-            stored_modifiers = self._held_modifiers.pop(identity, self._active_modifiers())
+            stored_modifiers = self._held_modifiers.pop(identity, None)
             if stored_key is None:
-                key_char = self._normalized_key_char(key)
-                base = self._base_name(key)
-            else:
-                key_char, base = stored_key
+                # A key-up without its matching key-down must not be
+                # re-normalized into an orphan note-release or pedal edge.
+                self._suppressed_hotkey_releases.discard(identity)
+                return
+            key_char, base = stored_key
+            if stored_modifiers is None:
+                stored_modifiers = self._active_modifiers()
 
             if base:
                 self._pressed.discard(base)

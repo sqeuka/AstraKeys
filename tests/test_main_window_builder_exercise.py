@@ -80,6 +80,9 @@ class BuilderHost(QtWidgets.QWidget):
     def _configure_edition_ui(self):
         self.calls.append("configure_edition")
 
+    def _apply_theme(self, theme_key):
+        self.calls.append(("_apply_theme", (theme_key,)))
+
     def _cycle_theme(self):
         self.calls.append(("_cycle_theme",))
 
@@ -140,7 +143,7 @@ def test_build_main_window_constructs_all_sections_and_major_controls():
         == QtWidgets.QToolButton.ToolButtonPopupMode.InstantPopup
     )
     assert [action.text() for action in host.theme_btn.menu().actions()] == [
-        "titlebar.theme_tooltip", "titlebar.custom_theme"
+        "theme.gold", "theme.graphite", "theme.light"
     ]
     assert host.playlist_tabs.count() == 2
     assert host.shared_search_type.count() == 3
@@ -202,7 +205,26 @@ def test_home_cards_are_the_only_section_navigation():
     assert host.root_view_stack.currentWidget() is host.home_page
     assert host.findChild(QtWidgets.QLabel, "app_title").isHidden()
 
-    host.theme_menu_actions["cycle"].trigger()
-    assert host.calls[-1][0] == "_cycle_theme"
-    host.theme_menu_actions["custom"].trigger()
-    assert host.calls[-1][0] == "_open_custom_theme"
+    assert tuple(host.theme_menu_actions) == ("gold", "graphite", "light")
+    host.theme_menu_actions["graphite"].trigger()
+    assert host.calls[-1][0] == "_apply_theme"
+    assert host.calls[-1][1] == ("graphite",)
+    assert host.theme_menu_actions["graphite"].isCheckable()
+
+
+def test_lite_build_exposes_the_same_three_official_palettes():
+    _app()
+    host = BuilderHost()
+
+    _build(host, flavor="lite")
+
+    assert tuple(host.theme_menu_actions) == ("gold", "graphite", "light")
+    assert all(
+        action.isCheckable()
+        for action in host.theme_menu_actions.values()
+    )
+    assert "custom" not in host.theme_menu_actions
+    assert "cycle" not in host.theme_menu_actions
+
+    host.deleteLater()
+

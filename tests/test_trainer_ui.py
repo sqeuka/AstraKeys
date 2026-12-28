@@ -1,6 +1,8 @@
 from __future__ import annotations
 
-from PyQt6 import QtWidgets
+from threading import RLock
+
+from PyQt6 import QtGui, QtWidgets
 
 from astrakeys_ui.trainer import TrainerPanel
 
@@ -13,8 +15,20 @@ def _translate(message, **values):
     return message.format(**values) if values else message
 
 
+class FakeSettingsStore:
+    def __init__(self, values=None):
+        self.values = dict(values or {})
+
+    def load(self):
+        return dict(self.values)
+
+    def update(self, values):
+        self.values.update(values)
+        return dict(self.values)
+
+
 class FakeBot:
-    def __init__(self, playlist=None):
+    def __init__(self, playlist=None, settings=None):
         self.playlist = playlist or [
             ("Practice phrase", "q [we] r"),
             ("Second phrase", "t y"),
@@ -22,6 +36,9 @@ class FakeBot:
         ]
         self.playing = False
         self.is_playback = False
+        self._trainer_active = False
+        self._transport_command_lock = RLock()
+        self.settings_store = FakeSettingsStore(settings)
 
 
 def _panel(bot=None):
@@ -217,6 +234,45 @@ def test_trainer_selection_change_clears_previous_session_results():
 
 
 
+def test_trainer_waits_for_timed_key_release_and_reports_hold_accuracy():
+    panel = _panel(FakeBot(playlist=[
+        (
+            "Timed phrase",
+            "\x03TIMED\x03q {0ms press} q {200ms release}",
+        ),
+    ]))
+
+    panel.toggle_training()
+    panel.handle_keyboard_event("q", "press", 10.0)
+    assert panel._session.correct == 0
+    assert panel.partial_label.text() == "trainer.await_release"
+
+    panel.handle_keyboard_event("q", "release", 10.18)
+    assert panel._session.correct == 1
+    assert panel._session.completed
+    assert panel.duration_label.text() == "trainer.duration_score"
+    _dispose(panel)
+
+
+def test_trainer_does_not_grade_a_timed_note_when_released_after_stop():
+    panel = _panel(FakeBot(playlist=[
+        (
+            "Timed phrase",
+            "\x03TIMED\x03q {0ms press} q {200ms release}",
+        ),
+    ]))
+    panel.toggle_training()
+    panel.handle_keyboard_event("q", "press", 10.0)
+    panel.stop_training()
+    panel.handle_keyboard_event("q", "release", 10.2)
+
+    assert panel._session.correct == 0
+    assert panel._session.duration_scored == 0
+    _dispose(panel)
+
+
+
+
 def test_trainer_floating_overlay_tracks_modifier_groups_and_hides_on_finish():
     panel = _panel(FakeBot(playlist=[
         ("Modifier chord", "[d~sJG]"),
@@ -245,3 +301,243 @@ def test_trainer_floating_overlay_tracks_modifier_groups_and_hides_on_finish():
     assert not panel.notes_overlay.isVisible()
 
     _dispose(panel)
+
+
+
+def test_trainer_feedback_preferences_are_validated_and_persisted():
+    bot = FakeBot(
+        settings={
+            "trainer_feedback_mode": "none",
+            "trainer_feedback_color": "#123456",
+        }
+    )
+    panel = _panel(bot)
+
+    assert panel.feedback_mode_combo.currentData() == "none"
+    assert panel._feedback_color == "#123456"
+    assert panel.feedback_color_button.isHidden()
+
+    panel.feedback_mode_combo.setCurrentIndex(
+        panel.feedback_mode_combo.findData("flash")
+    )
+    assert not panel.feedback_color_button.isHidden()
+    assert bot.settings_store.values["trainer_feedback_mode"] == "flash"
+
+    assert panel._set_feedback_color(QtGui.QColor("#2468ac")) is True
+    assert panel._feedback_color == "#2468ac"
+    assert bot.settings_store.values["trainer_feedback_color"] == "#2468ac"
+
+    _dispose(panel)
+
+
+def test_trainer_feedback_invalid_settings_fall_back_to_safe_defaults():
+    panel = _panel(
+        FakeBot(
+            settings={
+                "trainer_feedback_mode": [],
+                "trainer_feedback_color": "not-a-color",
+            }
+        )
+    )
+
+    assert panel.feedback_mode_combo.currentData() == "sound_text"
+    assert panel._feedback_color == "#e06b6b"
+    assert panel.feedback_color_button.isHidden()
+
+    _dispose(panel)
+
+
+def test_trainer_feedback_modes_use_sound_text_flash_or_no_feedback():
+    panel = _panel()
+    sound_calls = []
+    panel._play_feedback_sound = lambda: sound_calls.append("beep")
+    panel.toggle_training()
+
+    panel.handle_keyboard_event("x", "press", 1.0)
+    assert panel.feedback_label.text() == "trainer.wrong"
+    assert sound_calls == ["beep"]
+
+    panel._set_feedback_color(QtGui.QColor("#2468ac"))
+    panel.feedback_mode_combo.setCurrentIndex(
+        panel.feedback_mode_combo.findData("flash")
+    )
+    panel.handle_keyboard_event("x", "press", 1.1)
+
+    assert panel.feedback_label.text() == ""
+    assert panel._feedback_flash is not None
+    assert not panel._feedback_flash.isHidden()
+    assert "rgba(36, 104, 172, 76)" in panel._feedback_flash.styleSheet()
+    assert sound_calls == ["beep"]
+
+    panel._feedback_flash_animation.stop()
+    panel._feedback_flash.hide()
+    panel.feedback_mode_combo.setCurrentIndex(
+        panel.feedback_mode_combo.findData("none")
+    )
+    panel.handle_keyboard_event("x", "press", 1.2)
+
+    assert panel.feedback_label.text() == ""
+    assert panel._feedback_flash.isHidden()
+    assert sound_calls == ["beep"]
+
+    _dispose(panel)
+
+
+def test_trainer_refuses_to_start_while_previous_playback_worker_is_alive():
+    from types import SimpleNamespace
+
+    panel = _panel()
+    panel.bot.playback_thread = SimpleNamespace(is_alive=lambda: True)
+
+    panel.toggle_training()
+
+    assert panel._session is None
+    assert panel._active is False
+    assert panel.feedback_label.text() == "trainer.playback_active"
+
+    _dispose(panel)
+
+
+def test_trainer_ignores_keyboard_events_while_previous_playback_worker_is_alive():
+    from types import SimpleNamespace
+
+    panel = _panel()
+    panel.toggle_training()
+    assert panel._session is not None
+    panel.bot.playback_thread = SimpleNamespace(is_alive=lambda: True)
+
+    panel.handle_keyboard_event("q", "press", 1.0)
+    panel.handle_keyboard_event("q", "release", 1.2)
+
+    assert panel._session.correct == 0
+    assert panel._session.wrong == 0
+    assert panel._session.index == 0
+
+    _dispose(panel)
+
+
+def test_trainer_restart_is_blocked_until_previous_playback_worker_stops():
+    from types import SimpleNamespace
+
+    panel = _panel()
+    panel.toggle_training()
+    panel.handle_keyboard_event("q", "press", 1.0)
+    assert panel._session.correct == 1
+    panel.stop_training()
+    panel.bot.playback_thread = SimpleNamespace(is_alive=lambda: True)
+
+    previous_index = panel._session.index
+    panel.restart_training()
+
+    assert panel._session.index == previous_index
+    assert panel._active is False
+    assert panel.feedback_label.text() == "trainer.playback_active"
+
+    _dispose(panel)
+
+
+def test_trainer_owns_and_releases_the_shared_transport_mode():
+    panel = _panel()
+
+    assert panel.bot._trainer_active is False
+
+    panel.toggle_training()
+    assert panel._active is True
+    assert panel.bot._trainer_active is True
+
+    panel.stop_training()
+    assert panel._active is False
+    assert panel.bot._trainer_active is False
+
+    panel.restart_training()
+    assert panel._active is True
+    assert panel.bot._trainer_active is True
+
+    panel.deactivate()
+    assert panel.bot._trainer_active is False
+
+    _dispose(panel)
+
+
+def test_trainer_clears_shared_mode_when_practice_finishes():
+    panel = _panel()
+    panel.count_spin.setValue(1)
+    panel.toggle_training()
+
+    assert panel.bot._trainer_active is True
+    panel.handle_keyboard_event("q", "press", 1.0)
+
+    assert panel._active is False
+    assert panel.bot._trainer_active is False
+    assert panel.feedback_label.text() == "trainer.completed"
+
+    _dispose(panel)
+
+
+def test_trainer_state_transition_occurs_inside_shared_transport_lock():
+    class TrackingLock:
+        def __init__(self):
+            self.held = False
+            self.entries = 0
+
+        def __enter__(self):
+            assert not self.held
+            self.held = True
+            self.entries += 1
+            return self
+
+        def __exit__(self, _exc_type, _exc, _traceback):
+            self.held = False
+
+    panel = _panel()
+    lock = TrackingLock()
+    panel.bot._transport_command_lock = lock
+    original_set_active = panel._set_trainer_active
+    observed = []
+
+    def record_transition(active):
+        observed.append((active, lock.held))
+        original_set_active(active)
+
+    panel._set_trainer_active = record_transition
+    panel.toggle_training()
+    panel.stop_training()
+
+    assert observed == [(True, True), (False, True)]
+    assert lock.entries == 2
+    assert lock.held is False
+
+    _dispose(panel)
+
+
+def test_trainer_does_not_start_when_old_output_routes_cannot_be_released():
+    panel = _panel()
+    panel.bot.release_all = lambda: False
+
+    panel.toggle_training()
+
+    assert panel._session is None
+    assert panel._active is False
+    assert panel.bot._trainer_active is False
+    assert panel.feedback_label.text() == "shutdown.release_failed"
+
+    _dispose(panel)
+
+
+def test_trainer_restart_does_not_resume_when_old_output_routes_remain_held():
+    panel = _panel()
+    panel.toggle_training()
+    panel.handle_keyboard_event("q", "press", 1.0)
+    panel.stop_training()
+    panel.bot.release_all = lambda: False
+
+    previous_index = panel._session.index
+    panel.restart_training()
+
+    assert panel._session.index == previous_index
+    assert panel._active is False
+    assert panel.bot._trainer_active is False
+    assert panel.feedback_label.text() == "shutdown.release_failed"
+
+    _dispose(panel)
+

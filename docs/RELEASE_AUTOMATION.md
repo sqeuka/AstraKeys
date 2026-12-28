@@ -20,20 +20,18 @@ A normal push, a PR, passing PR checks, merging a PR, or an automatic feedback b
 
 The release workflow calculates/validates the version and then:
 
-- compiles, lints and runs regression tests;
-- builds and smoke-tests Windows Full and Lite executables;
-- builds and smoke-tests Linux x86_64 Full and Lite tar.gz packages on Ubuntu 24.04;
-- builds and smoke-tests macOS ARM64 Full and Lite app archives on macOS 15;
-- builds and tests the Android companion APK;
-- uploads Windows Full, Windows Lite, Linux Full, Linux Lite, macOS Full and macOS Lite as six independent desktop build artifacts; each can be downloaded without fetching the other edition;
-- publishes the desktop editions as separate release assets (one file/archive per OS and edition), so end users select only the Full or Lite package they need;
-- generates per-package SHA-256 files, build manifests and provenance attestations;
-- publishes one GitHub Release only when every required platform job succeeds.
+- compiles, lints and runs the regression suite on the Windows release runner;
+- builds the Windows x64 Full and Lite executables;
+- runs the packaged capability checks and a real Qt GUI integration test for each edition, including the home menu, all four workspaces, return navigation, theme switching and screenshots;
+- uploads Full and Lite as two independent build artifacts;
+- publishes one stable GitHub Release immediately after both Windows editions pass;
+- attaches a SHA-256 checksum and build manifest for each executable.
 
-Lite is intended to be the smaller download: it excludes the Chromium-based Qt WebEngine component and the bundled catalogue. Windows and Unix build scripts fail the release build if the Lite package is not smaller than Full.
+Only Windows x64 Full and Lite are currently published. Android, Linux and macOS source code may remain in the repository, but their builds do not run as release jobs, they do not gate Windows publication, and their packages are not attached to releases.
 
-Linux and macOS are preview targets at this stage. Linux global keyboard input is intended for X11/XWayland and is not supported on a native Wayland session. macOS packages are not signed or notarized yet; users may need to grant Input Monitoring and Accessibility permissions. In-app self-update is still Windows-only.
+Lite is intended to be the smaller download: it excludes the Chromium-based Qt WebEngine component and the bundled catalogue. The Windows build fails if the Lite package is not smaller than Full.
 
+In-app self-update is supported only for packaged Windows editions.
 ## Emergency pause
 
 Set the repository variable `RUN_WF=false` to block release runs. When unset or `true`, explicit release requests are allowed.

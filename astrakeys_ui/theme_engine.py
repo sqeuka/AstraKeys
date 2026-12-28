@@ -55,49 +55,48 @@ def _mk_theme(key, name_key, is_dark, bg, bg_alt, panel, panel_alt, inp,
 
 
 THEMES = {
-    "gold": _mk_theme("gold", "theme.gold", True,
-        "#0a0a0a", "#0f0f0f", "#151515", "#1c1c1c", "#181818",
-        "#f5f3f1", "#8a8a8a", "#5a5a5a",
-        "#d4af37", "#ffd86a", "#b8942a", "#0a0a0a", "#262626"),
-    "sand": _mk_theme("sand", "theme.sand", False,
-        "#f5efe1", "#ece4d0", "#ffffff", "#faf6ec", "#ffffff",
-        "#2b2418", "#7c7160", "#ab9f88",
-        "#a67c00", "#c99612", "#8a6508", "#ffffff", "#e6dcc3"),
-    "blue": _mk_theme("blue", "theme.blue", True,
-        "#08121e", "#0b1824", "#0f1e2e", "#142838", "#101f2d",
-        "#e8f2ff", "#7a90a8", "#4a5d72",
-        "#4ea3ff", "#82c0ff", "#2d7ed4", "#001018", "#1a2e44"),
-    "purple": _mk_theme("purple", "theme.purple", True,
-        "#100a1e", "#160f28", "#1d1433", "#241a40", "#1a1230",
-        "#f0e8ff", "#9488b0", "#5e5578",
-        "#a060ff", "#c896ff", "#7d3fd8", "#0a0618", "#2a1f4a"),
-    "green": _mk_theme("green", "theme.green", True,
-        "#081410", "#0c1c16", "#10281e", "#163428", "#122c22",
-        "#e8fff0", "#80a890", "#4a6a58",
-        "#4dcc80", "#80e8a0", "#2da060", "#041810", "#1c3e30"),
-    "pink": _mk_theme("pink", "theme.pink", True,
-        "#1a0812", "#240c1a", "#2e1022", "#3a162c", "#2a0e20",
-        "#ffe8f2", "#b088a0", "#755868",
-        "#ff5ca8", "#ff8cc4", "#d43a82", "#180610", "#3e1a2e"),
-    "red": _mk_theme("red", "theme.red", True,
-        "#1a0808", "#240c0c", "#2e1010", "#3a1616", "#2a0e0e",
-        "#ffe8e8", "#b08888", "#755858",
-        "#ff5050", "#ff8080", "#d43030", "#180404", "#3e1a1a"),
-    "cyan": _mk_theme("cyan", "theme.cyan", True,
-        "#081618", "#0c1c20", "#10282e", "#163438", "#122c30",
-        "#e8feff", "#80a8b0", "#4a6870",
-        "#3cd0e0", "#70e8f0", "#20a0b0", "#041418", "#1c3a3e"),
-    "orange": _mk_theme("orange", "theme.orange", True,
-        "#1a1008", "#24160c", "#2e1c10", "#3a2416", "#2a1a0e",
-        "#ffeee0", "#b09880", "#756858",
-        "#ff8c30", "#ffb060", "#d46a10", "#180c04", "#3e2818"),
-    "mono": _mk_theme("mono", "theme.mono", True,
-        "#0a0a0a", "#101010", "#161616", "#1e1e1e", "#181818",
-        "#f0f0f0", "#909090", "#606060",
-        "#d0d0d0", "#ffffff", "#a8a8a8", "#0a0a0a", "#282828"),
+    # Official palette 1: original black + classic gold.
+    "gold": _mk_theme(
+        "gold", "theme.gold", True,
+        "#0a0a0a", "#101010", "#171717", "#202020", "#151515",
+        "#f5f3f1", "#a8a39a", "#706d66",
+        "#d4af37", "#f0ca62", "#ad8826", "#100e08", "#34302a",
+    ),
+    # Official palette 2: graphite + warm camel.
+    "graphite": _mk_theme(
+        "graphite", "theme.graphite", True,
+        "#17191b", "#1d2023", "#24282b", "#2d3236", "#202427",
+        "#f2eee8", "#b2a89c", "#786f64",
+        "#c49a6c", "#dfb98e", "#a77c52", "#17130f", "#41464a",
+    ),
+    # Official palette 3: warm milk/beige + muted mint.
+    "light": _mk_theme(
+        "light", "theme.light", False,
+        "#f4f1e9", "#ebe7dc", "#fffdf8", "#f8f6ef", "#ffffff",
+        "#28312f", "#697773", "#929d98",
+        "#8eaa9b", "#a8c1b2", "#6f9281", "#17231d", "#d9e0da",
+    ),
 }
 
-BUILTIN_THEME_KEYS = tuple(THEMES)
+# Saved theme keys from older versions are migrated without changing the
+# user's settings file format. Experimental colors collapse into the nearest
+# of the three supported palettes.
+LEGACY_THEME_ALIASES = {
+    "gold": "gold",
+    "mono": "gold",
+    "sand": "light",
+    "blue": "graphite",
+    "purple": "graphite",
+    "green": "graphite",
+    "pink": "graphite",
+    "red": "graphite",
+    "cyan": "graphite",
+    "orange": "graphite",
+    "custom": "graphite",
+}
+
+
+BUILTIN_THEME_KEYS = ("gold", "graphite", "light")
 _BUILTIN_THEME_KEYS = frozenset(BUILTIN_THEME_KEYS)
 
 _current_theme_key = "gold"
@@ -182,21 +181,16 @@ def get_theme():
 
 
 def restore_theme_preferences(settings):
-    """Restore a saved custom palette before selecting the saved theme key."""
+    """Restore a supported palette, migrating legacy keys to three choices."""
     if not isinstance(settings, Mapping):
         settings = {}
 
-    saved_custom = settings.get("custom_theme")
-    if isinstance(saved_custom, Mapping) and saved_custom.get("key") == "custom":
-        try:
-            register_theme(saved_custom)
-        except (TypeError, ValueError):
-            # A damaged custom palette must never prevent startup with a built-in.
-            pass
-
-    theme_key = settings.get("theme", "gold")
-    if not isinstance(theme_key, str) or theme_key not in THEMES:
-        theme_key = "gold"
+    saved_key = settings.get("theme", "gold")
+    if not isinstance(saved_key, str):
+        saved_key = "gold"
+    theme_key = LEGACY_THEME_ALIASES.get(saved_key, saved_key)
+    if theme_key not in BUILTIN_THEME_KEYS:
+        theme_key = "graphite"
     return set_current_theme_key(theme_key)
 
 

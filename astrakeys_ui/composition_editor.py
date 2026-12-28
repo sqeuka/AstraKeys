@@ -8,7 +8,10 @@ from bisect import bisect_right
 
 from PyQt6 import QtCore, QtGui, QtWidgets
 
-from astrakeys_core.composition import serialize_composition
+from astrakeys_core.composition import (
+    serialize_composition,
+    validate_no_same_key_overlaps,
+)
 from astrakeys_core.notes import ROBLOX_KEYS, SHARP_ALIASES, key_to_midi
 
 
@@ -114,6 +117,7 @@ class PianoRollWidget(QtWidgets.QWidget):
     note_selected = QtCore.pyqtSignal(int)
     note_drag_started = QtCore.pyqtSignal(int)
     note_dragged = QtCore.pyqtSignal(int, float, str)
+    note_drag_finished = QtCore.pyqtSignal()
     step_selected = QtCore.pyqtSignal(float)
 
     LEFT = 54
@@ -313,6 +317,7 @@ class PianoRollWidget(QtWidgets.QWidget):
     def mouseReleaseEvent(self, event):
         self._drag_context = None
         self._drag_changed = False
+        self.note_drag_finished.emit()
         super().mouseReleaseEvent(event)
 
 
@@ -330,6 +335,8 @@ class CompositionEditorWidget(QtWidgets.QWidget):
         self.selected_index = -1
         self._undo_stack = []
         self._syncing_duration = False
+        self._drag_in_progress = False
+        self._drag_snapshot_saved = False
         self._build_ui()
 
     def _build_ui(self):
@@ -404,6 +411,7 @@ class CompositionEditorWidget(QtWidgets.QWidget):
         self.roll.note_selected.connect(self._select_note)
         self.roll.note_drag_started.connect(self._begin_note_drag)
         self.roll.note_dragged.connect(self._move_note)
+        self.roll.note_drag_finished.connect(self._end_note_drag)
         self.roll.step_selected.connect(self._select_step)
         root.addWidget(self.roll_scroll, 1)
 
@@ -438,12 +446,20 @@ class CompositionEditorWidget(QtWidgets.QWidget):
             self._undo_stack.pop(0)
 
     def _add_from_keyboard(self, key, modifiers):
-        self._snapshot()
-        self.notes.append({
+        note = {
             "key": key,
             "start": self.next_step,
             "duration": float(self.duration_spin.value()),
-        })
+        }
+        candidate = [*self.notes, note]
+        try:
+            validate_no_same_key_overlaps(candidate)
+        except ValueError:
+            self.status_label.setText(self._tr("composer.same_key_overlap"))
+            return
+
+        self._snapshot()
+        self.notes.append(note)
         if not (modifiers & QtCore.Qt.KeyboardModifier.ControlModifier):
             self.next_step += 1
         self.selected_index = len(self.notes) - 1
@@ -469,23 +485,61 @@ class CompositionEditorWidget(QtWidgets.QWidget):
             float(self.notes[self.selected_index]["duration"]) - float(duration)
         ) < 0.001:
             return
+        candidate = copy.deepcopy(self.notes)
+        candidate[self.selected_index]["duration"] = float(duration)
+        try:
+            validate_no_same_key_overlaps(candidate)
+        except ValueError:
+            self._syncing_duration = True
+            self.duration_spin.setValue(
+                float(self.notes[self.selected_index]["duration"])
+            )
+            self._syncing_duration = False
+            self.status_label.setText(self._tr("composer.same_key_overlap"))
+            return
+
         self._snapshot()
         self.notes[self.selected_index]["duration"] = float(duration)
         self._render()
 
     def _begin_note_drag(self, _index):
-        self._snapshot()
+        self._drag_in_progress = True
+        self._drag_snapshot_saved = False
+
+    def _end_note_drag(self):
+        self._drag_in_progress = False
+        self._drag_snapshot_saved = False
 
     def _move_note(self, index, start, key):
-        if not 0 <= int(index) < len(self.notes):
+        index = int(index)
+        if not 0 <= index < len(self.notes):
             return
-        note = self.notes[int(index)]
-        note["start"] = round(max(0.0, float(start)), 2)
-        note["key"] = str(key)
-        if int(index) == self.selected_index:
-            self.next_step = float(note["start"])
+        candidate = copy.deepcopy(self.notes)
+        candidate[index]["start"] = round(max(0.0, float(start)), 2)
+        candidate[index]["key"] = str(key)
+        try:
+            validate_no_same_key_overlaps(candidate)
+        except ValueError:
+            self.status_label.setText(self._tr("composer.same_key_overlap"))
+            return
+
+        if (
+            abs(candidate[index]["start"] - float(self.notes[index]["start"])) < 0.001
+            and candidate[index]["key"] == self.notes[index]["key"]
+        ):
+            return
+        if self._drag_in_progress:
+            if not self._drag_snapshot_saved:
+                self._snapshot()
+                self._drag_snapshot_saved = True
+        else:
+            self._snapshot()
+
+        self.notes = candidate
+        if index == self.selected_index:
+            self.next_step = float(self.notes[index]["start"])
             self._syncing_duration = True
-            self.duration_spin.setValue(float(note["duration"]))
+            self.duration_spin.setValue(float(self.notes[index]["duration"]))
             self._syncing_duration = False
         self._render()
 

@@ -71,6 +71,16 @@ class UpdateControllerMixin:
         self._update_pause_event = None
         self._update_cancel_event = None
 
+    def _clear_release_lookup_thread_if_current(self, thread):
+        if self._release_lookup_thread is thread:
+            self._release_lookup_thread = None
+            self._release_lookup_worker = None
+
+    def _clear_update_download_thread_if_current(self, thread):
+        if self._update_download_thread is thread:
+            self._update_download_thread = None
+            self._update_download_worker = None
+
     def gui_update_client(self, automatic=False):
         if getattr(self, "_update_in_progress", False):
             return
@@ -94,7 +104,9 @@ class UpdateControllerMixin:
         worker.completed.connect(worker.deleteLater)
         thread.finished.connect(thread.deleteLater)
         thread.finished.connect(
-            lambda: setattr(self, "_release_lookup_thread", None)
+            lambda _=None, finished_thread=thread: (
+                self._clear_release_lookup_thread_if_current(finished_thread)
+            )
         )
         self._release_lookup_thread = thread
         self._release_lookup_worker = worker
@@ -193,7 +205,9 @@ class UpdateControllerMixin:
         worker.completed.connect(worker.deleteLater)
         thread.finished.connect(thread.deleteLater)
         thread.finished.connect(
-            lambda: setattr(self, "_update_download_thread", None)
+            lambda _=None, finished_thread=thread: (
+                self._clear_update_download_thread_if_current(finished_thread)
+            )
         )
         self._update_download_thread = thread
         self._update_download_worker = worker

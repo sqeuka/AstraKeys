@@ -42,9 +42,18 @@ class ApplicationRuntime:
         self.join_timeout = timeout
         self._stop_event = Event()
         self._lock = Lock()
+        self._stop_lock = Lock()
+        self._stop_in_progress = False
         self._workers: dict[str, Thread] = {}
+        self._active_workers: set[Thread] = set()
         self._started = False
         self._stopped = False
+        self._shutdown_finalization_ready = False
+        # If a worker outlives the first join timeout, it may emit a final
+        # output edge after the initial release_all(). Retry release once all
+        # managed workers have actually exited, before closing shared devices.
+        self._release_after_worker_exit = False
+        self._resources_closing = False
         self._resources_closed = False
 
     @property
@@ -55,6 +64,19 @@ class ApplicationRuntime:
     def workers(self) -> dict[str, Thread]:
         with self._lock:
             return dict(self._workers)
+
+    @property
+    def shutdown_complete(self) -> bool:
+        """Whether every worker and shared output device has shut down."""
+        with self._lock:
+            return bool(
+                self._stopped
+                and self._shutdown_finalization_ready
+                and not self._stop_in_progress
+                and not self._resources_closing
+                and self._resources_closed
+                and not self._active_workers
+            )
 
     def start_task(self, name: str, target) -> Thread | None:
         """Start a transient worker under runtime ownership.
@@ -73,6 +95,10 @@ class ApplicationRuntime:
                 target()
             except Exception:
                 logger.exception("Background worker %s failed", task_name)
+            finally:
+                # Track completion under the runtime lock so simultaneous worker
+                # exits cannot miss the one final resource-cleanup transition.
+                self._worker_completed(current_thread())
 
         with self._lock:
             if self._stopped or self._stop_event.is_set():
@@ -88,9 +114,11 @@ class ApplicationRuntime:
                 daemon=True,
             )
             self._workers[task_name] = worker
+            self._active_workers.add(worker)
             try:
                 worker.start()
             except Exception:
+                self._active_workers.discard(worker)
                 if self._workers.get(task_name) is worker:
                     self._workers.pop(task_name, None)
                 raise
@@ -114,6 +142,83 @@ class ApplicationRuntime:
             logger.debug("Skipped join for unstarted worker %s", worker.name)
             return True
         return not worker.is_alive()
+
+    def _close_resources_if_stopped(self) -> bool:
+        """Close shared resources after workers and output routes have stopped.
+
+        A failed device close remains retryable: later stop() calls, or the
+        final worker callback, may retry without losing the underlying handle.
+        """
+        with self._lock:
+            if (
+                not self._stopped
+                or not self._shutdown_finalization_ready
+                or self._stop_in_progress
+                or self._resources_closing
+                or self._resources_closed
+                or self._active_workers
+            ):
+                return False
+            self._resources_closing = True
+            retry_output_release = self._release_after_worker_exit
+
+        succeeded = True
+        if retry_output_release:
+            # At least one managed worker was still alive during the initial
+            # shutdown release. Clear any output it may have emitted before
+            # allowing the shared MIDI/audio devices to close.
+            release_all = getattr(self.host, "release_all", None)
+            if callable(release_all):
+                try:
+                    succeeded = release_all() is not False
+                except Exception:
+                    succeeded = False
+                    logger.exception(
+                        "Could not release output after the final worker exited"
+                    )
+            if not succeeded:
+                with self._lock:
+                    # A previous shutdown attempt may have succeeded before
+                    # this worker emitted a late note. Never reuse that stale
+                    # readiness flag after a failed final release.
+                    self._shutdown_finalization_ready = False
+                logger.warning(
+                    "Output routes remain active after worker shutdown; "
+                    "platform resources will remain open for retry"
+                )
+            else:
+                with self._lock:
+                    self._release_after_worker_exit = False
+                    self._shutdown_finalization_ready = True
+
+        close_resources = getattr(
+            self.host, "close_runtime_resources", None
+        )
+        if succeeded and callable(close_resources):
+            try:
+                result = close_resources()
+                succeeded = result is not False
+                if not succeeded:
+                    logger.warning(
+                        "Platform resources remain open; shutdown cleanup can be retried"
+                    )
+            except Exception:
+                succeeded = False
+                logger.exception(
+                    "Could not close platform resources during application shutdown"
+                )
+
+        with self._lock:
+            self._resources_closing = False
+            if succeeded:
+                self._resources_closed = True
+        return succeeded
+
+    def _worker_completed(self, worker: Thread) -> None:
+        """Remove one completed worker and finish deferred cleanup if it was last."""
+        with self._lock:
+            self._active_workers.discard(worker)
+        self._close_resources_if_stopped()
 
     def _start_worker(self, name: str, target) -> None:
         worker = self.start_task(name, target)
@@ -151,85 +256,98 @@ class ApplicationRuntime:
         return True
 
     def stop(self) -> None:
-        """Signal shutdown and make a best effort to join every managed worker."""
+        """Serialize shutdown attempts; repeated calls retry outstanding releases."""
+        with self._stop_lock:
+            self._stop_impl()
+
+    def _stop_impl(self) -> None:
         with self._lock:
             first_stop = not self._stopped
             self._stopped = True
+            self._stop_in_progress = True
 
-        if first_stop:
-            self._stop_event.set()
+        try:
+            if first_stop:
+                self._stop_event.set()
 
-            # Make cooperative playback waits observe cancellation before
-            # asking the OS listener to stop.
-            for operation, callback in (
-                ("pause song playback", lambda: setattr(self.host, "playing", False)),
-                ("disable freeze mode", lambda: setattr(self.host, "freeze_note", False)),
-                ("release pedal state", lambda: self.host._set_pedal_state(False)),
-                ("stop timed playback", self.host.stop_playback),
-            ):
+                # Make cooperative playback waits observe cancellation before
+                # asking the OS listener to stop.
+                for operation, callback in (
+                    ("pause song playback", lambda: setattr(self.host, "playing", False)),
+                    ("disable freeze mode", lambda: setattr(self.host, "freeze_note", False)),
+                    ("release pedal state", lambda: self.host._set_pedal_state(False)),
+                    ("stop timed playback", self.host.stop_playback),
+                ):
+                    try:
+                        callback()
+                    except Exception:
+                        logger.exception(
+                            "Could not %s during application shutdown", operation
+                        )
+
+                stop_listener = getattr(
+                    self.host.keyboard_backend, "stop_listening", None
+                )
+                if callable(stop_listener):
+                    try:
+                        stop_listener()
+                    except Exception:
+                        logger.exception("Could not stop the global keyboard listener")
+
+            # A second stop() call can retry joins for workers that outlived the
+            # first timeout. Calls are serialized so release_all never races
+            # another shutdown attempt.
+            current = current_thread()
+            with self._lock:
+                workers = list(self._workers.values())
+            for worker in workers:
+                if worker is current:
+                    continue
                 try:
-                    callback()
-                except Exception:
-                    logger.exception(
-                        "Could not %s during application shutdown", operation
+                    worker.join(self.join_timeout)
+                except RuntimeError:
+                    # A worker may have been registered immediately before start()
+                    # failed. Joining a thread that never started is not valid.
+                    logger.debug("Skipped join for unstarted worker %s", worker.name)
+                if worker.is_alive():
+                    logger.warning(
+                        "Background worker %s is still running after %.1f seconds",
+                        worker.name,
+                        self.join_timeout,
                     )
 
-            stop_listener = getattr(
-                self.host.keyboard_backend, "stop_listening", None
-            )
-            if callable(stop_listener):
-                try:
-                    stop_listener()
-                except Exception:
-                    logger.exception("Could not stop the global keyboard listener")
+            # If any managed worker survived its join timeout, it may still
+            # produce output. Record that fact before the release attempt; the
+            # final worker callback will perform one last release before devices
+            # are closed. When no workers remain, this release is already final.
+            with self._lock:
+                self._release_after_worker_exit = bool(self._active_workers)
+                # Readiness belongs to this exact release attempt. A previous
+                # successful attempt must not authorize resource closure after
+                # a later retry fails.
+                self._shutdown_finalization_ready = False
 
-        # A second stop() call can retry joins for workers that outlived the
-        # first timeout. Shutdown callbacks and key release remain one-shot.
-        current = current_thread()
-        with self._lock:
-            workers = list(self._workers.values())
-        for worker in workers:
-            if worker is current:
-                continue
+            # Retry every owned output route on each shutdown attempt. The host
+            # and platform backends retain state for any release that failed.
+            release_succeeded = False
             try:
-                worker.join(self.join_timeout)
-            except RuntimeError:
-                # A worker may have been registered immediately before start()
-                # failed. Joining a thread that never started is not valid.
-                logger.debug("Skipped join for unstarted worker %s", worker.name)
-            if worker.is_alive():
-                logger.warning(
-                    "Background worker %s is still running after %.1f seconds",
-                    worker.name,
-                    self.join_timeout,
-                )
-
-        if first_stop:
-            try:
-                self.host.release_all()
+                release_result = self.host.release_all()
+                # Legacy host implementations may return None. Only explicit
+                # False means an output route is still owned and needs retry.
+                release_succeeded = release_result is not False
             except Exception:
                 logger.exception(
                     "Could not release all keys during application shutdown"
                 )
 
-        # A native timer or other platform resource must not be closed while a
-        # managed playback worker can still be using it. stop() is retryable,
-        # so a later call performs cleanup after an over-time worker exits.
-        with self._lock:
-            resources_can_close = (
-                not self._resources_closed
-                and all(not worker.is_alive() for worker in self._workers.values())
-            )
-            if resources_can_close:
-                self._resources_closed = True
-        if resources_can_close:
-            close_resources = getattr(
-                self.host, "close_runtime_resources", None
-            )
-            if callable(close_resources):
-                try:
-                    close_resources()
-                except Exception:
-                    logger.exception(
-                        "Could not close platform resources during shutdown"
-                    )
+            if release_succeeded:
+                # Resource closure is allowed only after a confirmed release.
+                # A later stop() call may retry when a device rejected key-up.
+                with self._lock:
+                    self._shutdown_finalization_ready = True
+        finally:
+            # Worker completion callbacks must wait until the current release
+            # attempt has finished before closing shared MIDI/audio resources.
+            with self._lock:
+                self._stop_in_progress = False
+            self._close_resources_if_stopped()
