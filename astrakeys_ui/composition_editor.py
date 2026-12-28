@@ -419,9 +419,13 @@ class PianoRollWidget(QtWidgets.QWidget):
         )
         row_delta = round((point.y() - origin.y()) / self.ROW_HEIGHT)
 
-        if len(original_notes) > 1:
+        is_group_drag = len(original_notes) > 1
+        if is_group_drag:
             earliest_start = min(start for _index, start, _key in original_notes)
-            beat_delta = max(beat_delta, -earliest_start)
+            beat_delta = max(
+                beat_delta,
+                self._snap_beat(-earliest_start, direction="ceil"),
+            )
             top_limit = -min(
                 self._rows.get(key, 0) for _index, _start, key in original_notes
             )
@@ -438,8 +442,11 @@ class PianoRollWidget(QtWidgets.QWidget):
                 0,
                 min(len(self._ordered_keys) - 1, original_row + row_delta),
             )
-            new_start = self._snap_beat(
-                max(0.0, original_start + beat_delta)
+            moved_start = max(0.0, original_start + beat_delta)
+            new_start = (
+                round(moved_start, 6)
+                if is_group_drag
+                else self._snap_beat(moved_start)
             )
             new_key = self._ordered_keys[target_row]
             current = self.notes[index]
