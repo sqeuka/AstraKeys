@@ -608,6 +608,10 @@ class CompositionEditorWidget(QtWidgets.QWidget):
         self.clear_btn = QtWidgets.QPushButton(self._tr("composer.clear"))
         self.clear_btn.clicked.connect(self.clear)
         tools.addWidget(self.clear_btn)
+        self.quantize_btn = QtWidgets.QPushButton(self._tr("composer.quantize"))
+        self.quantize_btn.setToolTip(self._tr("composer.quantize_tooltip"))
+        self.quantize_btn.clicked.connect(self.quantize_notes)
+        tools.addWidget(self.quantize_btn)
         tools.addStretch(1)
         self.save_midi_btn = QtWidgets.QPushButton(self._tr("composer.save_midi"))
         self.save_midi_btn.clicked.connect(self.save_midi)
@@ -630,6 +634,48 @@ class CompositionEditorWidget(QtWidgets.QWidget):
         snap_beats = float(snap_beats)
         self.roll.set_snap_beats(snap_beats)
         self.duration_spin.setSingleStep(snap_beats)
+        self.quantize_btn.setToolTip(self._tr("composer.quantize_tooltip"))
+
+    def quantize_notes(self):
+        """Snap selected notes, or the whole composition when nothing is selected."""
+        if not self.notes:
+            return False
+
+        selected = sorted({
+            int(index)
+            for index in self.selected_indices
+            if 0 <= int(index) < len(self.notes)
+        })
+        indices = selected or list(range(len(self.notes)))
+        candidate = copy.deepcopy(self.notes)
+        changed = []
+        for index in indices:
+            snapped = self.roll._snap_beat(
+                max(0.0, float(candidate[index]["start"]))
+            )
+            if abs(snapped - float(candidate[index]["start"])) >= 1e-6:
+                candidate[index]["start"] = snapped
+                changed.append(index)
+
+        if not changed:
+            self.status_label.setText(self._tr("composer.quantize_unchanged"))
+            return False
+
+        try:
+            validate_no_same_key_overlaps(candidate)
+        except ValueError:
+            self.status_label.setText(self._tr("composer.same_key_overlap"))
+            return False
+
+        self._snapshot()
+        self.notes = candidate
+        if self.selected_index in changed:
+            self.next_step = float(self.notes[self.selected_index]["start"])
+        self._render()
+        self.status_label.setText(
+            self._tr("composer.quantized", count=len(changed))
+        )
+        return True
 
     def _capture_history_state(self):
         selected_duration = (
@@ -994,6 +1040,7 @@ class CompositionEditorWidget(QtWidgets.QWidget):
         self.paste_btn.setEnabled(self._clipboard is not None)
         self.delete_btn.setEnabled(has_selection)
         self.clear_btn.setEnabled(bool(self.notes))
+        self.quantize_btn.setEnabled(bool(self.notes))
         self.duration_spin.setEnabled(len(self.selected_indices) <= 1)
 
     def retranslate(self):
@@ -1011,6 +1058,8 @@ class CompositionEditorWidget(QtWidgets.QWidget):
         self.keyboard_hint.setText(self._tr("composer.keyboard_hint"))
         self.roll_title.setText(self._tr("composer.roll_title"))
         self.grid_caption.setText(self._tr("composer.grid"))
+        self.quantize_btn.setText(self._tr("composer.quantize"))
+        self.quantize_btn.setToolTip(self._tr("composer.quantize_tooltip"))
         self.undo_btn.setText(self._tr("composer.undo"))
         self.redo_btn.setText(self._tr("composer.redo"))
         self.copy_btn.setText(self._tr("composer.copy"))
