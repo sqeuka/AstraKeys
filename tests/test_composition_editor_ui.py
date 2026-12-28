@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from PyQt6 import QtCore, QtWidgets
+from PyQt6 import QtCore, QtTest, QtWidgets
 
 from astrakeys_core.notes import TIMED_MARKER, parse_timed_note_text
 from astrakeys_ui.composition_editor import (
@@ -370,6 +370,149 @@ def test_composer_timeline_keeps_long_compositions_visible_and_scrollable():
     )
     assert editor.roll._note_starts == [300.0]
     assert editor.roll_scroll.horizontalScrollBar().maximum() > 0
+
+    editor.deleteLater()
+    app.processEvents()
+
+def test_composer_ctrl_click_toggles_multiple_note_selection():
+    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    editor = CompositionEditorWidget(translate=_translate)
+    editor.resize(1000, 800)
+    editor.show()
+    editor._add_from_keyboard("q", QtCore.Qt.KeyboardModifier.NoModifier)
+    editor._add_from_keyboard("e", QtCore.Qt.KeyboardModifier.NoModifier)
+    app.processEvents()
+
+    q_point = QtCore.QPoint(
+        editor.roll.LEFT + 8,
+        editor.roll.TOP + editor.roll._rows["q"] * editor.roll.ROW_HEIGHT + 5,
+    )
+    e_point = QtCore.QPoint(
+        editor.roll.LEFT + editor.roll.STEP_WIDTH + 8,
+        editor.roll.TOP + editor.roll._rows["e"] * editor.roll.ROW_HEIGHT + 5,
+    )
+
+    QtTest.QTest.mouseClick(
+        editor.roll,
+        QtCore.Qt.MouseButton.LeftButton,
+        QtCore.Qt.KeyboardModifier.NoModifier,
+        q_point,
+    )
+    assert editor.selected_indices == [0]
+
+    QtTest.QTest.mouseClick(
+        editor.roll,
+        QtCore.Qt.MouseButton.LeftButton,
+        QtCore.Qt.KeyboardModifier.ControlModifier,
+        e_point,
+    )
+    assert editor.selected_indices == [0, 1]
+    assert editor.selected_index == 1
+    assert not editor.duration_spin.isEnabled()
+
+    editor.deleteLater()
+    app.processEvents()
+
+
+def test_composer_copies_and_pastes_selected_group_preserving_relative_timing():
+    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    editor = CompositionEditorWidget(translate=_translate)
+    editor.notes = [
+        {"key": "q", "start": 0.0, "duration": 0.5},
+        {"key": "e", "start": 1.0, "duration": 1.5},
+    ]
+    editor.next_step = 0.0
+    editor._render()
+
+    editor._select_notes([0, 1], primary_index=1)
+    editor.copy_selected()
+
+    assert editor._clipboard == [
+        {"key": "q", "offset": 0.0, "duration": 0.5},
+        {"key": "e", "offset": 1.0, "duration": 1.5},
+    ]
+
+    editor.paste_note()
+
+    assert editor.notes[2:] == [
+        {"key": "q", "start": 2.5, "duration": 0.5},
+        {"key": "e", "start": 3.5, "duration": 1.5},
+    ]
+    assert editor.selected_indices == [2, 3]
+    assert editor.selected_index == 3
+    assert editor.next_step == 5.0
+
+    editor.undo()
+    assert len(editor.notes) == 2
+    assert editor.selected_indices == [0, 1]
+    editor.redo()
+    assert len(editor.notes) == 4
+    assert editor.selected_indices == [2, 3]
+
+    editor.deleteLater()
+    app.processEvents()
+
+
+def test_composer_group_move_is_one_undoable_transaction():
+    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    editor = CompositionEditorWidget(translate=_translate)
+    editor.notes = [
+        {"key": "q", "start": 0.0, "duration": 0.5},
+        {"key": "e", "start": 1.0, "duration": 0.75},
+    ]
+    editor._select_notes([0, 1], primary_index=0)
+
+    editor._begin_note_drag(0)
+    editor._move_notes([
+        (0, 0.5, "w"),
+        (1, 1.5, "r"),
+    ])
+    editor._end_note_drag()
+
+    assert [(note["start"], note["key"]) for note in editor.notes] == [
+        (0.5, "w"),
+        (1.5, "r"),
+    ]
+    assert len(editor._undo_stack) == 1
+
+    editor.undo()
+    assert [(note["start"], note["key"]) for note in editor.notes] == [
+        (0.0, "q"),
+        (1.0, "e"),
+    ]
+    assert editor.selected_indices == [0, 1]
+
+    editor.delete_selected()
+    assert editor.notes == []
+    editor.undo()
+    assert len(editor.notes) == 2
+    assert editor.selected_indices == [0, 1]
+
+    editor.deleteLater()
+    app.processEvents()
+
+
+def test_composer_group_move_rejects_all_notes_when_candidate_overlaps():
+    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    editor = CompositionEditorWidget(translate=_translate)
+    editor.notes = [
+        {"key": "q", "start": 0.0, "duration": 1.0},
+        {"key": "e", "start": 1.0, "duration": 1.0},
+    ]
+    editor._select_notes([0, 1], primary_index=0)
+    undo_depth = len(editor._undo_stack)
+
+    editor._move_notes([
+        (0, 0.5, "q"),
+        (1, 0.5, "q"),
+    ])
+
+    assert editor.notes == [
+        {"key": "q", "start": 0.0, "duration": 1.0},
+        {"key": "e", "start": 1.0, "duration": 1.0},
+    ]
+    assert len(editor._undo_stack) == undo_depth
+    assert editor.status_label.text() == "composer.same_key_overlap"
 
     editor.deleteLater()
     app.processEvents()
