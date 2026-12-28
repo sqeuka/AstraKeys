@@ -322,7 +322,16 @@ class PianoRollWidget(QtWidgets.QWidget):
             step = max(0.0, float(self.steps - 1))
 
         selected = -1
-        for index, note in enumerate(self.notes):
+        clicked_beat = max(0.0, (x - self.LEFT) / self.STEP_WIDTH)
+        first_note = bisect_right(
+            self._note_starts,
+            clicked_beat - self._max_note_duration - 1e-9,
+        )
+        last_note = bisect_right(self._note_starts, clicked_beat + 1e-9)
+        for _start, index, _duration in reversed(
+            self._note_order[first_note:last_note]
+        ):
+            note = self.notes[index]
             row = self._rows.get(note["key"])
             if row is None:
                 continue
