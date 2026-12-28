@@ -284,13 +284,6 @@ def test_self_update_rejects_switching_between_full_and_lite(tmp_path, monkeypat
     assert not list(temporary_dir.glob("AstraKeys-update-*.bat"))
 
 
-@pytest.mark.parametrize(
-    "target_name,temporary_name",
-    [
-        ("AstraKeys-full.exe", ".AstraKeys-lite-123-update.exe"),
-        ("AstraKeys-lite.exe", ".AstraKeys-full-123-update.exe"),
-    ],
-)
 def test_update_batch_rejects_switching_installed_full_lite_edition():
     with pytest.raises(
         ValueError,
@@ -309,6 +302,13 @@ def test_update_batch_rejects_switching_installed_full_lite_edition():
         )
 
 
+@pytest.mark.parametrize(
+    "target_name,temporary_name",
+    [
+        ("AstraKeys-full.exe", ".AstraKeys-lite-123-update.exe"),
+        ("AstraKeys-lite.exe", ".AstraKeys-full-123-update.exe"),
+    ],
+)
 def test_update_batch_rejects_temporary_executable_from_other_edition(
     target_name, temporary_name
 ):
