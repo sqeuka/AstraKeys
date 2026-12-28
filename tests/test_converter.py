@@ -638,3 +638,8 @@ def test_read_midi_rejects_non_boolean_flags_before_touching_file(kwargs, field)
     with pytest.raises(TypeError, match=field):
         read_midi("unused.mid", **kwargs)
 
+def test_convert_midi_file_validates_options_before_opening_input(tmp_path):
+    missing_path = tmp_path / "does-not-exist.mid"
+    with pytest.raises(ValueError, match="BPM"):
+        convert_midi_file(missing_path, ConversionOptions(bpm=0))
+
