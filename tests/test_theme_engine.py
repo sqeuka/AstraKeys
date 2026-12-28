@@ -63,6 +63,8 @@ def test_light_palette_maintains_readable_text_and_accent_contrast():
 
     assert _contrast_ratio(theme["accent_text"], theme["accent"]) >= 4.5
     assert _contrast_ratio(theme["accent_text"], theme["accent_hover"]) >= 4.5
+    assert _contrast_ratio(theme["danger"], theme["panel_alt"]) >= 4.5
+    assert _contrast_ratio("#fffdf8", theme["danger"]) >= 4.5
 
 
 def test_builtin_palettes_have_a_complete_stylesheet_contract():
