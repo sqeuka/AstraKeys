@@ -359,6 +359,59 @@ def test_shared_timeline_limit_uses_speed_adjusted_song_time():
     ]
 
 
+def test_shared_timeline_limit_is_relative_to_selected_start_after_seek(monkeypatch):
+    from astrakeys_core import playback
+
+    # Exercise the Python fallback independently of the optional Rust library.
+    monkeypatch.setattr(playback, "_native_schedule_timed_events", lambda *_a, **_k: None)
+    events = [
+        {"time": 12.0, "key": "q", "action": "press"},
+        {"time": 20.0, "key": "w", "action": "press"},
+        {"time": 20.5, "key": "w", "action": "release"},
+        {"time": 20.6, "key": "e", "action": "press"},
+        {"time": 20.7, "key": "e", "action": "release"},
+        {"time": 21.0, "key": "r", "action": "press"},
+    ]
+
+    schedule = build_timed_playback_schedule(
+        events,
+        speed=2.0,
+        start_index=1,
+        limit_seconds=0.3,
+    )
+
+    assert [(item.key, item.action) for item in schedule] == [
+        ("w", "press"),
+        ("w", "release"),
+        ("e", "press"),
+    ]
+    assert [item.deadline_seconds for item in schedule] == pytest.approx(
+        [0.0, 0.25, 0.30]
+    )
+
+
+def test_shared_timeline_keeps_events_exactly_on_relative_limit(monkeypatch):
+    from astrakeys_core import playback
+
+    monkeypatch.setattr(playback, "_native_schedule_timed_events", lambda *_a, **_k: None)
+    schedule = build_timed_playback_schedule(
+        [
+            {"time": 50.0, "key": "q", "action": "press"},
+            {"time": 50.6, "key": "q", "action": "release"},
+            {"time": 50.6001, "key": "w", "action": "press"},
+        ],
+        speed=2.0,
+        start_index=0,
+        limit_seconds=0.3,
+    )
+
+    assert [(item.key, item.action) for item in schedule] == [
+        ("q", "press"),
+        ("q", "release"),
+    ]
+    assert [item.deadline_seconds for item in schedule] == pytest.approx([0.0, 0.3])
+
+
 def test_shared_timeline_returns_empty_for_out_of_range_start_or_empty_events():
     assert build_timed_playback_schedule([]) == []
     assert build_timed_playback_schedule(
