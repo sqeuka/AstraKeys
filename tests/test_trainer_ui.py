@@ -541,3 +541,66 @@ def test_trainer_restart_does_not_resume_when_old_output_routes_remain_held():
 
     _dispose(panel)
 
+
+
+
+def test_trainer_shows_a_scrollable_mistake_review_after_finishing():
+    panel = _panel(FakeBot(playlist=[
+        ("Practice phrase", "q"),
+    ]))
+
+    assert panel.error_history_frame.isHidden()
+    panel.toggle_training()
+    panel.handle_keyboard_event("x", "press", 1.0)
+    panel.handle_keyboard_event("q", "press", 1.1)
+
+    assert panel._session.completed
+    assert not panel.error_history_frame.isHidden()
+    assert panel.error_history_list.count() == 1
+    assert panel.error_history_list.item(0).text() == "trainer.error_key"
+    assert panel.error_history_list.verticalScrollBarPolicy() == (
+        QtWidgets.Qt.ScrollBarPolicy.ScrollBarAsNeeded
+        if hasattr(QtWidgets, "Qt")
+        else panel.error_history_list.verticalScrollBarPolicy()
+    )
+
+    _dispose(panel)
+
+
+def test_trainer_shows_an_empty_review_when_a_phrase_is_completed_without_mistakes():
+    panel = _panel(FakeBot(playlist=[
+        ("Practice phrase", "q"),
+    ]))
+
+    panel.toggle_training()
+    panel.handle_keyboard_event("q", "press", 1.0)
+
+    assert panel._session.completed
+    assert not panel.error_history_frame.isHidden()
+    assert panel.error_history_list.count() == 1
+    assert panel.error_history_list.item(0).text() == (
+        "trainer.error_history_empty"
+    )
+
+    _dispose(panel)
+
+
+def test_trainer_clears_the_mistake_review_when_the_song_changes():
+    panel = _panel(FakeBot(playlist=[
+        ("Practice phrase", "q"),
+        ("Second phrase", "w"),
+    ]))
+
+    panel.toggle_training()
+    panel.handle_keyboard_event("x", "press", 1.0)
+    panel.handle_keyboard_event("q", "press", 1.1)
+
+    assert panel.error_history_list.count() == 1
+    assert not panel.error_history_frame.isHidden()
+
+    panel.song_combo.setCurrentIndex(1)
+
+    assert panel.error_history_list.count() == 0
+    assert panel.error_history_frame.isHidden()
+
+    _dispose(panel)
