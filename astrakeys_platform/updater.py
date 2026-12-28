@@ -228,8 +228,10 @@ if exist "{current}" (
   move /y "{current}" "{backup}" >nul 2>&1
   if exist "{current}" goto rollback
 )
+set "target_existed=0"
 if /I not "{target_name}"=="{current}" (
   if exist "{target_name}" (
+    set "target_existed=1"
     move /y "{target_name}" "{target_backup}" >nul 2>&1
     if exist "{target_name}" goto rollback
   )
@@ -249,7 +251,7 @@ if /I not "{target_name}"=="{current}" (
   if exist "{target_backup}" (
     move /y "{target_backup}" "{target_name}" >nul 2>&1
   ) else (
-    if exist "{target_name}" del /f /q "{target_name}" >nul 2>&1
+    if "%target_existed%"=="0" if exist "{target_name}" del /f /q "{target_name}" >nul 2>&1
   )
 )
 if exist "{backup}" (
