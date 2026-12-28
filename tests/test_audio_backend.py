@@ -134,5 +134,28 @@ def test_audio_callback_does_not_remove_a_note_retriggered_during_render(monkeyp
     assert 60 in player._voices
     assert player._voices[60] is not original_voice
     assert player._voices[60]["velocity"] == 120 / 127
+    assert player._voices[60]["start_frame"] == player.BLOCK_SIZE
+    assert player._frame == player.BLOCK_SIZE
+
+def test_audio_callback_starts_mid_render_notes_at_next_block_boundary(monkeypatch):
+    from astrakeys_platform import audio as audio_module
+
+    sounddevice = FakeSoundDevice()
+    player = AudioNotePlayer(sounddevice_module=sounddevice)
+    starts = []
+
+    def add_note_during_render(_voices_snapshot, **_kwargs):
+        player.note_on(64)
+        starts.append(player._voices[64]["start_frame"])
+        return []
+
+    monkeypatch.setattr(
+        audio_module, "render_native_audio_block", add_note_during_render
+    )
+    output = bytearray(player.BLOCK_SIZE * 2 * 4)
+    player._callback(output, player.BLOCK_SIZE, None, None)
+
+    assert starts == [player.BLOCK_SIZE]
+    assert player._voices[64]["start_frame"] == player.BLOCK_SIZE
     assert player._frame == player.BLOCK_SIZE
 
