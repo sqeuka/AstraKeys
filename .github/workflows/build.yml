@@ -300,7 +300,7 @@ jobs:
             echo "- Source commit: `$release_sha`"
           } >> "$GITHUB_STEP_SUMMARY"
 
-          echo "Prepared $tag. Windows Full/Lite will be published first; macOS/Linux/Android assets will follow after their checks pass."
+          echo "Prepared $tag. This workflow publishes only the Windows Full/Lite editions."
 
   build:
     name: Build Windows x64 executable
@@ -410,218 +410,10 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-  publish-windows-preview:
-    name: Publish Windows Full/Lite prerelease immediately
+  publish:
+    name: Publish Windows-only GitHub Release
     needs: [gate, prepare_release, build]
     if: ${{ needs.gate.outputs.enabled == 'true' && needs.prepare_release.result == 'success' && needs.build.result == 'success' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    permissions:
-      contents: write
-    steps:
-      - name: Download Windows Full edition
-        uses: actions/download-artifact@v7
-        with:
-          name: AstraKeys-windows-x64-full
-          path: release
-
-      - name: Download Windows Lite edition
-        uses: actions/download-artifact@v7
-        with:
-          name: AstraKeys-windows-x64-lite
-          path: release
-
-      - name: Remove previous release before a requested replacement
-        if: ${{ needs.prepare_release.outputs.rebuild_release == 'true' }}
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          RELEASE_TAG: ${{ needs.prepare_release.outputs.release_tag }}
-        run: gh release delete "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag
-
-      - name: Publish Windows preview release
-        uses: softprops/action-gh-release@v3
-        with:
-          tag_name: ${{ needs.prepare_release.outputs.release_tag }}
-          target_commitish: ${{ needs.prepare_release.outputs.release_sha }}
-          name: AstraKeys ${{ needs.prepare_release.outputs.release_tag }} — Windows preview (Full + Lite)
-          prerelease: true
-          make_latest: false
-          body: |
-            ## Windows preview — Full and Lite
-
-            Windows Full and Lite are published first so they can be downloaded and tested immediately.
-
-            macOS, Linux and Android packages will be attached to this same release after their platform-specific build and smoke tests pass. The release will then be promoted from prerelease to stable.
-          files: |
-            release/AstraKeys-full.exe
-            release/AstraKeys-full.exe.sha256
-            release/AstraKeys-full-build.json
-            release/AstraKeys-lite.exe
-            release/AstraKeys-lite.exe.sha256
-            release/AstraKeys-lite-build.json
-          fail_on_unmatched_files: true
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Publish Windows preview link
-        shell: bash
-        env:
-          RELEASE_TAG: ${{ needs.prepare_release.outputs.release_tag }}
-        run: |
-          echo "### Windows Full/Lite are ready" >> "$GITHUB_STEP_SUMMARY"
-          echo "Download and manually test the Windows editions: https://github.com/$GITHUB_REPOSITORY/releases/tag/$RELEASE_TAG" >> "$GITHUB_STEP_SUMMARY"
-
-  android-build:
-    name: Build and test Android APK
-    needs: [gate, prepare_release]
-    if: ${{ needs.gate.outputs.enabled == 'true' && needs.prepare_release.result == 'success' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 35
-    permissions:
-      contents: read
-    steps:
-      - name: Checkout prepared source
-        uses: actions/checkout@v7
-        with:
-          ref: ${{ needs.prepare_release.outputs.release_sha }}
-
-      - name: Set up Java
-        uses: actions/setup-java@v6
-        with:
-          distribution: temurin
-          java-version: "17"
-
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v4
-
-      - name: Install Android platform and build tools
-        run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
-
-      - name: Install Gradle
-        shell: bash
-        run: |
-          set -euo pipefail
-          curl --fail --location --retry 3 --output "${RUNNER_TEMP}/gradle.zip" "https://services.gradle.org/distributions/gradle-8.9-bin.zip"
-          unzip -q "${RUNNER_TEMP}/gradle.zip" -d "${RUNNER_TEMP}"
-          echo "${RUNNER_TEMP}/gradle-8.9/bin" >> "$GITHUB_PATH"
-
-      - name: Run Android unit tests and assemble the single APK
-        shell: bash
-        run: |
-          set -euo pipefail
-          gradle --no-daemon -p android clean testDebugUnitTest assembleDebug
-          APK_PATH="android/app/build/outputs/apk/debug/app-debug.apk"
-          test -f "$APK_PATH"
-          APK_COUNT="$(find android/app/build/outputs/apk -type f -name '*.apk' | wc -l)"
-          if [ "$APK_COUNT" -ne 1 ]; then
-            echo "Expected exactly one Android APK, found $APK_COUNT" >&2
-            find android/app/build/outputs/apk -type f -name '*.apk' -print >&2
-            exit 1
-          fi
-          mkdir -p release-staging
-          cp "$APK_PATH" "release-staging/AstraKeys-Android.apk"
-
-      - name: Upload verified Android APK
-        uses: actions/upload-artifact@v6
-        with:
-          name: AstraKeys-Android
-          path: release-staging/AstraKeys-Android.apk
-          if-no-files-found: error
-          retention-days: 30
-
-  unix-build:
-    name: Build ${{ matrix.target }} Full/Lite packages
-    needs: [gate, prepare_release]
-    if: ${{ needs.gate.outputs.enabled == 'true' && needs.prepare_release.result == 'success' }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - runner: ubuntu-24.04
-            target: linux-x86_64
-          - runner: macos-15
-            target: macos-arm64
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 120
-    permissions:
-      contents: read
-    steps:
-      - name: Checkout prepared source
-        uses: actions/checkout@v7
-        with:
-          ref: ${{ needs.prepare_release.outputs.release_sha }}
-
-      - name: Set up Rust
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Install Linux native build and Qt dependencies
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y \
-            ccache \
-            patchelf \
-            libasound2-dev \
-            libportaudio2 \
-            libgl1 \
-            libegl1 \
-            libxkbcommon-x11-0 \
-            libxcb-cursor0 \
-            xvfb
-
-      - name: Set up Python
-        uses: actions/setup-python@v7
-        with:
-          python-version: "3.11.9"
-          cache: pip
-          cache-dependency-path: |
-            requirements.txt
-            requirements-dev.txt
-            requirements-full.txt
-            requirements-build.txt
-
-      - name: Install pinned compiler and project dependencies
-        run: |
-          python -m pip install --upgrade pip
-          python -m pip install -r requirements-build.txt
-          python -m pip check
-
-      - name: Verify source and lint
-        run: |
-          python scripts/update_readme.py --check
-          python -m compileall -q AstraKeys.py astrakeys_converter.py astrakeys_app astrakeys_core astrakeys_platform astrakeys_ui scripts tests
-          ruff check astrakeys_app astrakeys_core astrakeys_platform astrakeys_ui astrakeys_converter.py scripts tests
-
-      - name: Build and smoke-test Linux Full/Lite packages
-        if: runner.os == 'Linux'
-        run: xvfb-run -a python scripts/build_unix.py
-
-      - name: Build and smoke-test macOS Full/Lite packages
-        if: runner.os == 'macOS'
-        env:
-          QT_QPA_PLATFORM: offscreen
-        run: python scripts/build_unix.py
-
-      - name: Upload verified Unix Full edition
-        uses: actions/upload-artifact@v6
-        with:
-          name: AstraKeys-${{ matrix.target }}-full
-          path: dist/AstraKeys-full-${{ matrix.target }}*
-          if-no-files-found: error
-          retention-days: 30
-
-      - name: Upload verified Unix Lite edition
-        uses: actions/upload-artifact@v6
-        with:
-          name: AstraKeys-${{ matrix.target }}-lite
-          path: dist/AstraKeys-lite-${{ matrix.target }}*
-          if-no-files-found: error
-          retention-days: 30
-
-  publish:
-    name: Publish GitHub Release
-    needs: [gate, prepare_release, build, publish-windows-preview, android-build, unix-build]
-    if: ${{ needs.gate.outputs.enabled == 'true' && needs.prepare_release.result == 'success' && needs.build.result == 'success' && needs.publish-windows-preview.result == 'success' && needs.android-build.result == 'success' && needs.unix-build.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -642,42 +434,6 @@ jobs:
           name: AstraKeys-windows-x64-lite
           path: release
 
-      - name: Download verified Android APK
-        uses: actions/download-artifact@v7
-        with:
-          name: AstraKeys-Android
-          path: release
-
-      - name: Download verified Linux x64 Full edition
-        uses: actions/download-artifact@v7
-        with:
-          name: AstraKeys-linux-x86_64-full
-          path: release
-
-      - name: Download verified Linux x64 Lite edition
-        uses: actions/download-artifact@v7
-        with:
-          name: AstraKeys-linux-x86_64-lite
-          path: release
-
-      - name: Download verified macOS ARM64 Full edition
-        uses: actions/download-artifact@v7
-        with:
-          name: AstraKeys-macos-arm64-full
-          path: release
-
-      - name: Download verified macOS ARM64 Lite edition
-        uses: actions/download-artifact@v7
-        with:
-          name: AstraKeys-macos-arm64-lite
-          path: release
-
-      - name: Generate Android APK checksum
-        shell: bash
-        run: |
-          cd release
-          sha256sum AstraKeys-Android.apk > AstraKeys-Android.apk.sha256
-
       - name: Generate Full edition build provenance
         uses: actions/attest@v4
         with:
@@ -688,56 +444,32 @@ jobs:
         with:
           subject-path: release/AstraKeys-lite.exe
 
-      - name: Generate Android APK build provenance
-        uses: actions/attest@v4
-        with:
-          subject-path: release/AstraKeys-Android.apk
-
-      - name: Generate Linux Full build provenance
-        uses: actions/attest@v4
-        with:
-          subject-path: release/AstraKeys-full-linux-x86_64.tar.gz
-
-      - name: Generate Linux Lite build provenance
-        uses: actions/attest@v4
-        with:
-          subject-path: release/AstraKeys-lite-linux-x86_64.tar.gz
-
-      - name: Generate macOS Full build provenance
-        uses: actions/attest@v4
-        with:
-          subject-path: release/AstraKeys-full-macos-arm64.zip
-
-      - name: Generate macOS Lite build provenance
-        uses: actions/attest@v4
-        with:
-          subject-path: release/AstraKeys-lite-macos-arm64.zip
-
-      - name: Finalize the same release with macOS/Linux/Android assets
+      - name: Publish stable Windows Full/Lite release
         uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ needs.prepare_release.outputs.release_tag }}
           target_commitish: ${{ needs.prepare_release.outputs.release_sha }}
-          name: AstraKeys ${{ needs.prepare_release.outputs.release_tag }} — Windows + macOS + Linux + Android
+          name: AstraKeys ${{ needs.prepare_release.outputs.release_tag }} — Windows (Full + Lite)
           prerelease: false
           make_latest: true
+          body: |
+            ## Windows — Full and Lite
+
+            This release contains the two Windows editions as separate downloads.
+
+            - **Full** includes the complete feature set.
+            - **Lite** is the reduced-size edition.
+
+            Verify the downloaded executable with its accompanying SHA-256 checksum. Other platform packages are intentionally not part of the current release pipeline.
           files: |
-            release/AstraKeys-Android.apk
-            release/AstraKeys-Android.apk.sha256
-            release/AstraKeys-full-linux-x86_64.tar.gz
-            release/AstraKeys-full-linux-x86_64.tar.gz.sha256
-            release/AstraKeys-full-linux-x86_64-build.json
-            release/AstraKeys-lite-linux-x86_64.tar.gz
-            release/AstraKeys-lite-linux-x86_64.tar.gz.sha256
-            release/AstraKeys-lite-linux-x86_64-build.json
-            release/AstraKeys-full-macos-arm64.zip
-            release/AstraKeys-full-macos-arm64.zip.sha256
-            release/AstraKeys-full-macos-arm64-build.json
-            release/AstraKeys-lite-macos-arm64.zip
-            release/AstraKeys-lite-macos-arm64.zip.sha256
-            release/AstraKeys-lite-macos-arm64-build.json
-          generate_release_notes: true
+            release/AstraKeys-full.exe
+            release/AstraKeys-full.exe.sha256
+            release/AstraKeys-full-build.json
+            release/AstraKeys-lite.exe
+            release/AstraKeys-lite.exe.sha256
+            release/AstraKeys-lite-build.json
           fail_on_unmatched_files: true
+          generate_release_notes: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
@@ -756,5 +488,5 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git rm .release-rebuild
-          git commit -m "chore: clear v1.4.7 rebuild marker"
+          git commit -m "chore: clear release rebuild marker"
           git push origin HEAD:main

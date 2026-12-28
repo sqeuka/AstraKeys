@@ -89,7 +89,7 @@
 
 ## 🎯 What is AstraKeys
 
-**AstraKeys** — desktop-студия для Roblox Piano: Windows — основная платформа, Linux и macOS доступны как preview-сборки с явно обозначенными ограничениями. Отдельно развивается нативное Android-приложение-компаньон. Настольная версия воспроизводит и записывает ноты, редактирует композиции и записи, работает с MIDI-устройствами и преобразует MIDI/KAR в нотацию клавиатуры Roblox. Android-компаньон импортирует MIDI/KAR и аудио, затем проигрывает ноты на экранном пианино через координаты, которые пользователь калибрует вручную.
+**AstraKeys** — desktop-студия для Roblox Piano. **Windows 10/11 — единственная платформа, для которой сейчас публикуются готовые релизы Full и Lite.** Воспроизведение и запись нот, редактирование композиций и записей, работа с MIDI-устройствами, импорт/экспорт MIDI/KAR и преобразование в нотацию клавиатуры Roblox доступны в настольном приложении. Поддержка других платформ остаётся отдельным направлением разработки и не входит в текущие релизы.
 
 Теперь в одном приложении доступны обе части проекта:
 - 🎹 Плеер, запись, редактор и экспорт MIDI
@@ -170,7 +170,7 @@
 
 Lite is designed for comfortable gameplay. It keeps the local playlist, playback and essential settings visible while hiding secondary studio tools.
 
-### 📱 Android companion
+### 📱 Android companion (development-only; not in current releases)
 
 - One APK only — there are no Android Full/Lite editions.
 - Local MIDI/KAR import with tempo changes and sustain CC64 support.
@@ -180,7 +180,7 @@ Lite is designed for comfortable gameplay. It keeps the local playlist, playback
 - Timed note presses and releases, including overlapping notes and holds continued across Android gesture segments.
 - Requires Android 8.0+ and the user to enable AstraKeys' Accessibility Service. The service sends touches only to user-calibrated coordinates; it does not read another app's content.
 
-The Android APK is distributed in the [latest public AstraKeys GitHub Release](https://github.com/sqeuka/AstraKeys/releases/latest) alongside the Windows Full/Lite executables, together with a SHA-256 checksum and build provenance. It is currently debug-signed for direct testing, not a Play Store production build. Android's simultaneous-gesture limit still applies; oversized chords are reported and excess notes are skipped rather than silently shifted.
+The Android module remains a separate development target in the repository. **The Android APK is not included in current public releases**: the official release workflow publishes Windows Full and Lite only. A separate Android CI build does not make the APK a supported public release. Android's simultaneous-gesture limit still applies; oversized chords are reported and excess notes are skipped rather than silently shifted.
 
 <details>
 <summary><b>📑 Full feature list</b></summary>
@@ -223,8 +223,6 @@ graph LR
    | Платформа | Full | Lite |
    |---|---|---|
    | Windows x64 | [Скачать Full](https://github.com/sqeuka/AstraKeys/releases/latest/download/AstraKeys-full.exe) | [Скачать Lite](https://github.com/sqeuka/AstraKeys/releases/latest/download/AstraKeys-lite.exe) |
-   | Linux x86_64 | [Скачать Full](https://github.com/sqeuka/AstraKeys/releases/latest/download/AstraKeys-full-linux-x86_64.tar.gz) | [Скачать Lite](https://github.com/sqeuka/AstraKeys/releases/latest/download/AstraKeys-lite-linux-x86_64.tar.gz) |
-   | macOS ARM64 | [Скачать Full](https://github.com/sqeuka/AstraKeys/releases/latest/download/AstraKeys-full-macos-arm64.zip) | [Скачать Lite](https://github.com/sqeuka/AstraKeys/releases/latest/download/AstraKeys-lite-macos-arm64.zip) |
 
    **Lite** не содержит встроенный Chromium/Qt WebEngine и комплектный каталог песен — VP Sheets открывается во внешнем браузере. Поэтому Lite должен загружаться быстрее и занимать меньше места.
 2. Запусти **от имени администратора** (иначе Roblox не увидит нажатия).
@@ -240,15 +238,14 @@ graph LR
 
 | | |
 |:---|:---|
-| **Windows** | Windows 10 / 11 (x64), Full and Lite EXE |
-| **Linux preview** | Ubuntu 24.04 (x86_64), X11 recommended; native Wayland global input is not supported |
-| **macOS preview** | macOS 15 (Apple Silicon / ARM64); Input Monitoring and Accessibility permissions may be required |
-| **Права** | Windows: необходимые права для игры; macOS: разрешения управления клавиатурой |
-| **Место на диске** | ~80 МБ for the Windows executable; Linux/macOS bundles are larger |
+| **Supported release platform** | Windows 10 / 11 (x64), Full and Lite EXE |
+| **Other platforms** | Not included in current public releases |
+| **Права** | Windows: необходимые права для игры |
+| **Место на диске** | ~80 МБ for the Windows executable |
 | **Игра** | Roblox Piano или любая игра с раскладкой `1234567890 qwerty...` |
 
 > [!NOTE]
-> Linux и macOS сборки пока экспериментальные. Linux-пакет проверяется на Ubuntu 24.04 x86_64 и использует X11/XWayland; на native Wayland глобальный ввод и управление окнами ограничены. macOS-пакет сейчас собирается для Apple Silicon и не подписан/notarized. In-app self-update пока поддерживается только в Windows.
+> Сейчас официально распространяются только Windows x64 Full и Lite. Наличие исходников или отдельных CI-проверок для других платформ не означает, что для них опубликован поддерживаемый пользовательский релиз.
 
 <br>
 
@@ -421,7 +418,7 @@ The desktop application is split into four cooperating layers, while `AstraKeys.
 - `astrakeys_platform/` — operating-system and device adapters: keyboard input, window management, permissions, audio, MIDI, persistence and precision waiting.
 - `astrakeys_ui/` — PyQt presentation: main-window composition, playlist controller, Piano Roll editor, trainer, dialogs and widgets.
 - `AstraKeys.py` — connects the application, services and UI; some legacy orchestration and compatibility methods remain here.
-- `android/` — separate native Android companion, not a Python UI port.
+- `android/` — separate native Android development target, not a Python UI port or part of current public releases.
 
 The reusable core is designed to be testable without starting the GUI. Platform adapters isolate OS-specific behaviour so unsupported capabilities can be reported explicitly rather than assumed to work everywhere. The extraction of legacy UI/application responsibilities is ongoing; this structure is not a claim that the monolithic entry module has disappeared.
 
@@ -508,7 +505,7 @@ Files are written to `dist/`:
 
 The Full build includes Qt WebEngine for the embedded VP Sheets browser. Lite excludes the Chromium-based WebEngine packages; its VP Sheets button opens the official site in the system browser. The Lite self-test verifies that WebEngine was not bundled.
 
-The `Build and Release AstraKeys` workflow can be started manually from `main`, or by an explicit versioned `release-request: vMAJOR.MINOR.PATCH` marker commit on `main`. The marker starts the release workflow directly; that workflow runs the required checks and builds before publishing. A normal push, passing PR checks, merging a PR, or processing feedback never publishes a release. The workflow builds and smoke-tests Windows Full/Lite EXEs, the Android APK, Linux x86_64 Full/Lite tarballs and macOS ARM64 Full/Lite app archives. It attaches SHA-256 files, build manifests and provenance attestations only after all platform jobs pass. Linux/macOS are still preview targets: Linux is verified on Ubuntu 24.04 under Xvfb, while macOS builds are not signed or notarized. See [release policy](docs/RELEASE_AUTOMATION.md).
+The `Build and Release AstraKeys` workflow can be started manually from `main`, or by an explicit versioned `release-request: vMAJOR.MINOR.PATCH` marker commit on `main`. The marker starts the release workflow directly; that workflow runs compilation, lint, regression tests and the Windows package checks before publishing. A normal push, passing PR checks, merging a PR, or processing feedback never publishes a release. The workflow builds and smoke-tests **Windows Full and Lite EXEs only**, then attaches their separate SHA-256 files, build manifests and provenance attestations. Android, Linux and macOS source/build targets are not attached to current public releases. See [release policy](docs/RELEASE_AUTOMATION.md).
 
 </details>
 

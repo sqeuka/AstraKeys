@@ -21,18 +21,14 @@ A normal push, a PR, passing PR checks, merging a PR, or an automatic feedback b
 The release workflow calculates/validates the version and then:
 
 - compiles, lints and runs regression tests;
-- builds and smoke-tests Windows Full and Lite executables;
-- builds and smoke-tests Linux x86_64 Full and Lite tar.gz packages on Ubuntu 24.04;
-- builds and smoke-tests macOS ARM64 Full and Lite app archives on macOS 15;
-- builds and tests the Android companion APK;
-- uploads Windows Full, Windows Lite, Linux Full, Linux Lite, macOS Full and macOS Lite as six independent desktop build artifacts; each can be downloaded without fetching the other edition;
-- publishes the desktop editions as separate release assets (one file/archive per OS and edition), so end users select only the Full or Lite package they need;
-- generates per-package SHA-256 files, build manifests and provenance attestations;
-- publishes one GitHub Release only when every required platform job succeeds.
+- builds and smoke-tests the Windows Full and Lite executables on a Windows runner;
+- uploads Full and Lite as two independent build artifacts, so users can download only the edition they need;
+- generates a SHA-256 file, build manifest and provenance attestation for each executable;
+- publishes one stable GitHub Release containing only the Windows Full/Lite assets after the Windows build and checks succeed.
 
-Lite is intended to be the smaller download: it excludes the Chromium-based Qt WebEngine component and the bundled catalogue. Windows and Unix build scripts fail the release build if the Lite package is not smaller than Full.
+Lite is intended to be the smaller download: it excludes the Chromium-based Qt WebEngine component and the bundled catalogue. The Windows build checks that the Lite package is smaller than Full.
 
-Linux and macOS are preview targets at this stage. Linux global keyboard input is intended for X11/XWayland and is not supported on a native Wayland session. macOS packages are not signed or notarized yet; users may need to grant Input Monitoring and Accessibility permissions. In-app self-update is still Windows-only.
+Linux, macOS and Android source/build targets are intentionally excluded from the current public release workflow. A separate Android CI build may produce a workflow artifact, but it is not a public release asset. Other platform packaging code is retained for possible future work and must not be presented as a currently supported download.
 
 ## Emergency pause
 

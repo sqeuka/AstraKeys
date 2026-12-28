@@ -1,43 +1,45 @@
-def test_release_workflow_builds_and_publishes_native_unix_packages():
+def test_release_workflow_builds_and_publishes_windows_only_packages():
     from pathlib import Path
 
     repository_root = Path(__file__).resolve().parents[1]
-    workflow_path = repository_root / ".github" / "workflows" / "build.yml"
-    workflow = workflow_path.read_text(encoding="utf-8")
+    build_path = repository_root / ".github" / "workflows" / "build.yml"
+    build_workflow = build_path.read_text(encoding="utf-8")
 
-    assert "  unix-build:" in workflow
-    assert "target: linux-x86_64" in workflow
-    assert "target: macos-arm64" in workflow
-    assert (
-        "needs: [gate, prepare_release, build, publish-windows-preview, "
-        "android-build, unix-build]" in workflow
-    )
-    assert "publish-windows-preview:" in workflow
-    assert "prerelease: true" in workflow
-    assert "prerelease: false" in workflow
-    assert "Windows preview (Full + Lite)" in workflow
+    assert "  build:" in build_workflow
+    assert "  publish:" in build_workflow
+    assert "needs: [gate, prepare_release, build]" in build_workflow
+    assert "Publish stable Windows Full/Lite release" in build_workflow
+    # Rebuilds must clear their one-time marker after a successful publication.
+    assert "needs.prepare_release.outputs.rebuild_release == 'true'" in build_workflow
+    assert "git rm .release-rebuild" in build_workflow
+    assert "prerelease: false" in build_workflow
+    assert "prerelease: true" not in build_workflow
 
-    # Each edition is a separate downloadable Actions artifact. Users should
-    # never have to download the other edition just to install their choice.
-    assert "name: AstraKeys-windows-x64-full" in workflow
-    assert "name: AstraKeys-windows-x64-lite" in workflow
-    assert "name: AstraKeys-${{ matrix.target }}-full" in workflow
-    assert "name: AstraKeys-${{ matrix.target }}-lite" in workflow
-    assert "name: AstraKeys-windows-x64\n" not in workflow
-    assert "name: AstraKeys-${{ matrix.target }}\n" not in workflow
-    assert "dist/AstraKeys-full-${{ matrix.target }}*" in workflow
-    assert "dist/AstraKeys-lite-${{ matrix.target }}*" in workflow
+    for job in ("android-build:", "unix-build:", "publish-windows-preview:"):
+        assert job not in build_workflow
+
+    # Full and Lite remain independent download choices.
+    assert "name: AstraKeys-windows-x64-full" in build_workflow
+    assert "name: AstraKeys-windows-x64-lite" in build_workflow
+    for asset in (
+        "AstraKeys-full.exe",
+        "AstraKeys-full.exe.sha256",
+        "AstraKeys-full-build.json",
+        "AstraKeys-lite.exe",
+        "AstraKeys-lite.exe.sha256",
+        "AstraKeys-lite-build.json",
+    ):
+        assert f"release/{asset}" in build_workflow
 
     for asset in (
+        "AstraKeys-Android.apk",
         "AstraKeys-full-linux-x86_64.tar.gz",
         "AstraKeys-lite-linux-x86_64.tar.gz",
         "AstraKeys-full-macos-arm64.zip",
         "AstraKeys-lite-macos-arm64.zip",
     ):
-        assert f"release/{asset}" in workflow
+        assert asset not in build_workflow
 
-    assert "Generate Linux Full build provenance" in workflow
-    assert "Generate macOS Full build provenance" in workflow
 
 def test_pr_verification_workflow_uploads_full_and_lite_separately():
     from pathlib import Path
@@ -46,11 +48,11 @@ def test_pr_verification_workflow_uploads_full_and_lite_separately():
     workflow_path = repository_root / ".github" / "workflows" / "tests.yml"
     workflow = workflow_path.read_text(encoding="utf-8")
 
+    assert "  package-windows:" in workflow
     assert "name: AstraKeys-windows-x64-full" in workflow
     assert "name: AstraKeys-windows-x64-lite" in workflow
-    assert "name: AstraKeys-macos-${{ runner.arch }}-full" in workflow
-    assert "name: AstraKeys-macos-${{ runner.arch }}-lite" in workflow
-    assert "name: AstraKeys-linux-${{ runner.arch }}-full" in workflow
-    assert "name: AstraKeys-linux-${{ runner.arch }}-lite" in workflow
+    assert "Build Windows Full/Lite for manual testing" in workflow
+    assert "  package-unix:" not in workflow
+    assert "name: AstraKeys-macos-${{ runner.arch }}-full" not in workflow
+    assert "name: AstraKeys-linux-${{ runner.arch }}-full" not in workflow
     assert "AstraKeys-full-lite-windows-x64" not in workflow
-

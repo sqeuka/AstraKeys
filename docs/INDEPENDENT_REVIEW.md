@@ -74,7 +74,7 @@ On Linux CI, GUI tests run under a virtual X display:
 xvfb-run -a pytest -q
 ```
 
-For package verification, inspect the latest GitHub Actions run for the reviewed SHA. Confirm that the Windows Full/Lite executables, Linux Full/Lite archives, and macOS Full/Lite archives were built and smoke-tested. Do not describe PR verification artifacts as published downloads.
+For package verification, inspect the latest GitHub Actions run for the reviewed SHA. Confirm that the Windows Full/Lite executables were built and smoke-tested for the reviewed SHA. The current public release workflow publishes only those two editions; Android Actions artifacts and other platform build outputs are not official release downloads.
 
 ## Architecture map
 
@@ -89,9 +89,8 @@ The extraction is ongoing. Do not assume every legacy callback or UI responsibil
 
 ## Important scope and limitations to verify
 
-- Windows is the primary desktop target.
-- Linux is a preview target tested on Ubuntu 24.04 x86_64 with X11/XWayland. Native Wayland global input/window control is not claimed.
-- macOS is a preview target for Apple Silicon. Accessibility/Input Monitoring permissions may be required; current packages are not signed or notarized.
+- Windows is the only currently supported public release target (x64 Full/Lite EXE).
+- Linux, macOS and Android code/build targets may remain in the repository for future work, but they are not included in current public releases. Do not infer end-user support from source files or CI artifacts.
 - CI tests and fake-backend tests verify contracts, not actual keyboard delivery in Roblox on every computer. Manual hardware/game verification remains relevant, especially for very short timed input intervals.
 - The Windows high-resolution waitable timer is intended to reduce short-sleep overshoot. It is not a guarantee of zero scheduling jitter or identical latency across systems.
 - Trainer rhythm grading compares relative note onsets after the first correct note. Untimed plain-text songs do not receive a rhythm score. This is not a complete music-theory or absolute-latency assessment.
