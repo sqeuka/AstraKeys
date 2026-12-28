@@ -51,7 +51,7 @@ class FakeUser32:
 
     def VkKeyScanA(self, char_code):
         return {
-            ord("!"): 0x0231,
+            ord("!"): 0x0131,
             ord("é"): -1,
         }.get(char_code, char_code & 0xFF)
 
@@ -201,13 +201,22 @@ def test_physical_key_backend_uses_vk_scan_modifier_flags_for_fallback_keys():
 def test_physical_key_backend_requires_control_and_alt_when_vk_scan_requests_them():
     class ModifierUser32(FakeUser32):
         def VkKeyScanA(self, char_code):
-            return 0x0645 if char_code == ord("x") else super().VkKeyScanA(char_code)
+            return 0x0645 if char_code == ord("é") else super().VkKeyScanA(char_code)
 
     without_modifiers = ModifierUser32(pressed={ord("E")})
     backend = WindowsKeyStateBackend(
         user32=without_modifiers, platform_name="Windows"
     )
-    backend._KNOWN_VK.clear()
     assert backend.any_pressed({"é"}) is False
+
+    with_only_control = ModifierUser32(pressed={ord("E"), 0x11})
+    backend = WindowsKeyStateBackend(
+        user32=with_only_control, platform_name="Windows"
+    )
+    assert backend.any_pressed({"é"}) is False
+
+    with_both = ModifierUser32(pressed={ord("E"), 0x11, 0x12})
+    backend = WindowsKeyStateBackend(user32=with_both, platform_name="Windows")
+    assert backend.any_pressed({"é"}) is True
 
 
