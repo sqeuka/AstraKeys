@@ -385,3 +385,20 @@ def test_trainer_session_records_only_short_chord_holds_that_miss_threshold():
     assert mistake.actual == "we"
     assert mistake.expected_duration_ms == 200.0
     assert abs(mistake.actual_duration_ms - 100.0) < 0.001
+
+
+
+def test_timed_practice_accepts_exact_85_percent_hold_duration_boundary():
+    session = TrainerSession(
+        extract_practice_notes(
+            TIMED_MARKER + "q {0ms press} q {200ms release}"
+        ),
+        duration_match_threshold=85.0,
+    )
+
+    assert session.press("q", timestamp=10.0) == "awaiting_release"
+    assert session.release("q", timestamp=10.17) == "completed"
+    assert session.correct == 1
+    assert session.wrong == 0
+    assert session.duration_accuracy == 85
+    assert session.mistakes == []
