@@ -600,3 +600,72 @@ def test_trainer_clears_the_mistake_review_when_the_song_changes():
     assert panel.error_history_frame.isHidden()
 
     _dispose(panel)
+
+
+
+def test_trainer_error_review_explains_early_or_late_rhythm():
+    panel = _panel(FakeBot(playlist=[
+        (
+            "Timed phrase",
+            "\x03TIMED\x03q {0ms press} q {100ms release} "
+            "w {500ms press} w {600ms release}",
+        ),
+    ]))
+
+    panel.toggle_training()
+    panel.handle_keyboard_event("q", "press", 10.0)
+    panel.handle_keyboard_event("q", "release", 10.1)
+    panel.handle_keyboard_event("w", "press", 10.2)
+    panel.handle_keyboard_event("w", "release", 10.3)
+
+    assert panel._session.completed
+    assert panel.error_history_list.count() == 1
+    assert panel.error_history_list.item(0).text() == "trainer.error_timing"
+
+    _dispose(panel)
+
+
+def test_trainer_error_review_identifies_the_key_with_an_incorrect_hold():
+    panel = _panel(FakeBot(playlist=[
+        (
+            "Timed phrase",
+            "\x03TIMED\x03q {0ms press} q {200ms release}",
+        ),
+    ]))
+
+    panel.toggle_training()
+    panel.handle_keyboard_event("q", "press", 1.0)
+    panel.handle_keyboard_event("q", "release", 1.1)
+    assert panel._session.wrong == 1
+
+    panel.handle_keyboard_event("q", "press", 2.0)
+    panel.handle_keyboard_event("q", "release", 2.18)
+
+    assert panel._session.completed
+    assert panel.error_history_list.count() == 1
+    assert panel.error_history_list.item(0).text() == (
+        "trainer.error_duration"
+    )
+
+    _dispose(panel)
+
+
+def test_trainer_restart_clears_the_previous_mistake_review():
+    panel = _panel(FakeBot(playlist=[
+        ("Practice phrase", "q"),
+    ]))
+
+    panel.toggle_training()
+    panel.handle_keyboard_event("x", "press", 1.0)
+    panel.stop_training()
+
+    assert panel.error_history_list.count() == 1
+    assert not panel.error_history_frame.isHidden()
+
+    panel.restart_training()
+
+    assert panel._active
+    assert panel.error_history_list.count() == 0
+    assert panel.error_history_frame.isHidden()
+
+    _dispose(panel)
