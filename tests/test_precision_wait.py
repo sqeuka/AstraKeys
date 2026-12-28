@@ -186,3 +186,20 @@ def test_wait_until_uses_native_spin_for_the_final_short_window(monkeypatch):
     assert len(waits) == 1
     assert waits[0] == 400_000
 
+def test_wait_ignores_non_finite_durations_without_touching_timer_or_sleep(
+    monkeypatch,
+):
+    api = FakeKernel32()
+    waiter = PrecisionWaiter(platform_name="Windows", kernel32=api)
+    sleeps = []
+    monkeypatch.setattr(
+        "astrakeys_platform.precision_wait.time.sleep",
+        lambda seconds: sleeps.append(seconds),
+    )
+
+    for duration in (float("nan"), float("inf"), float("-inf")):
+        waiter.wait(duration)
+
+    assert api.waits == []
+    assert sleeps == []
+
