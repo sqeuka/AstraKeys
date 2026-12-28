@@ -23,6 +23,42 @@ from astrakeys_ui.theme_engine import (
 )
 
 
+def _relative_luminance(color):
+    channels = [
+        int(color[index:index + 2], 16) / 255
+        for index in (1, 3, 5)
+    ]
+    linear = [
+        channel / 12.92
+        if channel <= 0.04045
+        else ((channel + 0.055) / 1.055) ** 2.4
+        for channel in channels
+    ]
+    return (
+        0.2126 * linear[0]
+        + 0.7152 * linear[1]
+        + 0.0722 * linear[2]
+    )
+
+
+def _contrast_ratio(first, second):
+    luminance_first = _relative_luminance(first)
+    luminance_second = _relative_luminance(second)
+    lighter = max(luminance_first, luminance_second)
+    darker = min(luminance_first, luminance_second)
+    return (lighter + 0.05) / (darker + 0.05)
+
+
+def test_light_palette_maintains_readable_text_and_accent_contrast():
+    theme = THEMES["light"]
+    for field in ("text", "text_muted", "text_dim", "accent", "accent_hover"):
+        assert _contrast_ratio(theme[field], theme["bg"]) >= 4.5, field
+        assert _contrast_ratio(theme[field], theme["panel"]) >= 4.5, field
+
+    assert _contrast_ratio(theme["accent_text"], theme["accent"]) >= 4.5
+    assert _contrast_ratio(theme["accent_text"], theme["accent_hover"]) >= 4.5
+
+
 def test_builtin_palettes_have_a_complete_stylesheet_contract():
     required = {
         "bg", "bg_alt", "panel", "panel_alt", "input", "text", "text_muted",
