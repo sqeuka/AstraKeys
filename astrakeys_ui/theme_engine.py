@@ -73,8 +73,11 @@ THEMES = {
     "light": _mk_theme(
         "light", "theme.light", False,
         "#f4f1e9", "#ebe7dc", "#fffdf8", "#f8f6ef", "#ffffff",
-        "#28312f", "#697773", "#929d98",
-        "#8eaa9b", "#a8c1b2", "#6f9281", "#17231d", "#d9e0da",
+        "#28312f", "#566d62", "#536b60",
+        "#4a6e5d", "#426b56", "#365846", "#fffdf8", "#d9e0da",
+        danger="#a8322a",
+        danger_hover="#9f3028",
+        success="#386b48",
     ),
 }
 
@@ -652,7 +655,11 @@ def build_qss(t):
 def apply_theme(app):
     if app is None:
         return
-    app.setStyleSheet(build_qss(get_theme()))
+    stylesheet = build_qss(get_theme())
+    current_stylesheet = getattr(app, "styleSheet", None)
+    if callable(current_stylesheet) and current_stylesheet() == stylesheet:
+        return
+    app.setStyleSheet(stylesheet)
 
 __all__ = [
     "BUILTIN_THEME_KEYS",

@@ -23,6 +23,50 @@ from astrakeys_ui.theme_engine import (
 )
 
 
+def _relative_luminance(color):
+    channels = [
+        int(color[index:index + 2], 16) / 255
+        for index in (1, 3, 5)
+    ]
+    linear = [
+        channel / 12.92
+        if channel <= 0.04045
+        else ((channel + 0.055) / 1.055) ** 2.4
+        for channel in channels
+    ]
+    return (
+        0.2126 * linear[0]
+        + 0.7152 * linear[1]
+        + 0.0722 * linear[2]
+    )
+
+
+def _contrast_ratio(first, second):
+    luminance_first = _relative_luminance(first)
+    luminance_second = _relative_luminance(second)
+    lighter = max(luminance_first, luminance_second)
+    darker = min(luminance_first, luminance_second)
+    return (lighter + 0.05) / (darker + 0.05)
+
+
+def test_light_palette_maintains_readable_text_and_accent_contrast():
+    theme = THEMES["light"]
+    light_surfaces = (
+        "bg", "bg_alt", "panel", "panel_alt", "input"
+    )
+    for field in ("text", "text_muted", "text_dim", "accent", "accent_hover", "success", "danger", "danger_hover"):
+        for surface in light_surfaces:
+            assert _contrast_ratio(theme[field], theme[surface]) >= 4.5, (
+                field,
+                surface,
+            )
+
+    assert _contrast_ratio(theme["accent_text"], theme["accent"]) >= 4.5
+    assert _contrast_ratio(theme["accent_text"], theme["accent_hover"]) >= 4.5
+    assert _contrast_ratio(theme["danger"], theme["panel_alt"]) >= 4.5
+    assert _contrast_ratio("#fffdf8", theme["danger"]) >= 4.5
+
+
 def test_builtin_palettes_have_a_complete_stylesheet_contract():
     required = {
         "bg", "bg_alt", "panel", "panel_alt", "input", "text", "text_muted",
@@ -36,7 +80,7 @@ def test_builtin_palettes_have_a_complete_stylesheet_contract():
     assert {
         "gold": ("#d4af37", "#0a0a0a"),
         "graphite": ("#c49a6c", "#17191b"),
-        "light": ("#8eaa9b", "#f4f1e9"),
+        "light": ("#4a6e5d", "#f4f1e9"),
     } == {
         key: (THEMES[key]["accent"], THEMES[key]["bg"])
         for key in BUILTIN_THEME_KEYS
@@ -129,13 +173,23 @@ def test_apply_theme_is_safe_without_a_live_application():
 
     class FakeApplication:
         stylesheet = None
+        set_calls = 0
+
+        def styleSheet(self):
+            return self.stylesheet or ""
 
         def setStyleSheet(self, stylesheet):
             self.stylesheet = stylesheet
+            self.set_calls += 1
 
     application = FakeApplication()
     apply_theme(application)
     assert application.stylesheet == build_qss(get_theme())
+    assert application.set_calls == 1
+
+    # Reapplying an unchanged palette should not trigger another Qt repolish.
+    apply_theme(application)
+    assert application.set_calls == 1
 
 
 def test_theme_engine_imports_without_qt_or_application_composition():
