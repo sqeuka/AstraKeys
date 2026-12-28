@@ -18,7 +18,6 @@ from .notes import (
 
 
 @dataclass(frozen=True)
-@dataclass(frozen=True)
 class TrainerMistake:
     """One actionable mistake recorded during a practice session."""
 
@@ -44,6 +43,7 @@ def _format_modifier_label(modifiers: Iterable[str], keys: Iterable[str]) -> str
     return "+".join((*prefixes, key_label)) if prefixes else key_label
 
 
+@dataclass(frozen=True)
 class PracticeNote:
     """One expected piano input, with modifier-compatible chord groups."""
 
