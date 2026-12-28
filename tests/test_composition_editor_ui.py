@@ -313,6 +313,7 @@ def test_composer_grid_controls_note_snapping_and_short_durations():
 
     editor.grid_combo.setCurrentIndex(editor.grid_combo.findData(0.125))
     assert editor.roll.snap_beats == 0.125
+    assert editor.roll._snap_beat(-0.31) == -0.25
     assert editor.duration_spin.singleStep() == 0.125
     assert editor.duration_spin.minimum() == 0.125
 
