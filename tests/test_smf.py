@@ -126,3 +126,51 @@ def test_native_writer_round_trips_into_native_parser(tmp_path: Path):
     assert events[1][1:] == (2, 0, 53, 0)
     assert events[1][0] == pytest.approx(0.5)
     assert end_time == pytest.approx(0.5)
+
+def test_python_writer_rounds_half_ticks_like_the_native_rust_writer(
+    monkeypatch,
+):
+    from astrakeys_core import native_playback
+
+    monkeypatch.setattr(native_playback, "_NATIVE_LIBRARY", None)
+    half_tick_beats = 0.5 / 480.0
+    data = encode_midi_file(
+        [(60, 0.0, half_tick_beats, 96)],
+        bpm=120,
+    )
+    midi = mido.MidiFile(file=io.BytesIO(data))
+
+    absolute_ticks = 0
+    note_events = []
+    for message in midi.tracks[0]:
+        absolute_ticks += message.time
+        if message.type in {"note_on", "note_off"}:
+            note_events.append((message.type, absolute_ticks, message.note))
+
+    # Rust f64::round() sends the exact half-tick start to tick 1.
+    assert note_events == [
+        ("note_on", 1, 60),
+        ("note_off", 2, 60),
+    ]
+
+
+@pytest.mark.skipif(not native_smf_available(), reason="Rust SMF core is not built")
+def test_python_and_native_writers_are_byte_identical_at_half_tick_boundaries(
+    monkeypatch,
+):
+    from astrakeys_core import native_playback
+
+    library = native_playback._NATIVE_LIBRARY
+    notes = [
+        (60, 0.5 / 480.0, 0.5 / 480.0, 96),
+        (64, 2.5 / 480.0, 1.5 / 480.0, 110),
+    ]
+
+    monkeypatch.setattr(native_playback, "_NATIVE_LIBRARY", library)
+    native_bytes = encode_midi_file(notes, bpm=120)
+
+    monkeypatch.setattr(native_playback, "_NATIVE_LIBRARY", None)
+    fallback_bytes = encode_midi_file(notes, bpm=120)
+
+    assert fallback_bytes == native_bytes
+
