@@ -252,11 +252,12 @@ def test_composer_rejects_pasting_a_clipboard_note_into_an_overlapping_interval(
     editor._add_from_keyboard("q", QtCore.Qt.KeyboardModifier.NoModifier)
     editor.copy_selected()
     editor._select_step(0)
+    undo_depth = len(editor._undo_stack)
     editor.paste_note()
 
     assert len(editor.notes) == 1
+    assert len(editor._undo_stack) == undo_depth
     assert editor.status_label.text() == "composer.same_key_overlap"
-    assert editor.undo_btn.isEnabled() is False
 
     editor.deleteLater()
     app.processEvents()
