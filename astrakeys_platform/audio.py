@@ -181,6 +181,10 @@ class AudioNotePlayer:
                 return
             with self._voices_lock:
                 current_frame = self._frame
+                # Reserve this block before releasing the lock. Notes arriving
+                # during rendering then start at the next block boundary rather
+                # than being backdated to this block's first frame.
+                self._frame += frames
                 # Keep the original voice objects as identity tokens. A note
                 # may be retriggered while this block renders; its replacement
                 # must not be removed by the previous voice's finished flag.
@@ -227,7 +231,6 @@ class AudioNotePlayer:
                 for note in finished_notes:
                     if self._voices.get(note) is voices_snapshot.get(note):
                         self._voices.pop(note, None)
-                self._frame += frames
         except Exception:
             logger.exception("Audio callback failed")
             try:
