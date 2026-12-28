@@ -132,6 +132,7 @@ class PianoRollWidget(QtWidgets.QWidget):
         self.selected_index = -1
         self.next_step = 0
         self.steps = 16
+        self.snap_beats = 0.25
         self._rows = {
             key: index
             for index, (key, _pitch, _black) in enumerate(
@@ -167,6 +168,21 @@ class PianoRollWidget(QtWidgets.QWidget):
         self._refresh_size()
         self.update()
 
+    def set_snap_beats(self, snap_beats):
+        value = float(snap_beats)
+        if not math.isfinite(value) or not 0 < value <= 1:
+            raise ValueError("snap grid must be between 0 and 1 beat")
+        self.snap_beats = value
+        self.update()
+
+    def _snap_beat(self, beat, *, direction="nearest"):
+        units = max(0.0, float(beat)) / self.snap_beats
+        if direction == "ceil":
+            units = math.ceil(units - 1e-9)
+        else:
+            units = round(units)
+        return round(max(0.0, units * self.snap_beats), 6)
+
     def minimumSizeHint(self):
         return QtCore.QSize(
             self.LEFT + self.steps * self.STEP_WIDTH + 8,
@@ -197,11 +213,12 @@ class PianoRollWidget(QtWidgets.QWidget):
             painter.setPen(QtGui.QPen(self.palette().color(QtGui.QPalette.ColorRole.Mid), 1))
             painter.drawLine(self.LEFT, int(y), self.width(), int(y))
 
-        for subdivision in range(self.steps * 4 + 1):
-            beat = subdivision / 4
+        subdivisions_per_beat = max(1, round(1.0 / self.snap_beats))
+        for subdivision in range(self.steps * subdivisions_per_beat + 1):
+            beat = subdivision / subdivisions_per_beat
             x = self.LEFT + beat * self.STEP_WIDTH
-            is_beat = subdivision % 4 == 0
-            is_bar = subdivision % 16 == 0
+            is_beat = subdivision % subdivisions_per_beat == 0
+            is_bar = subdivision % (subdivisions_per_beat * 4) == 0
             color = (
                 accent
                 if is_bar
@@ -251,10 +268,7 @@ class PianoRollWidget(QtWidgets.QWidget):
         point = event.position()
         x = point.x()
         y = point.y()
-        step = max(
-            0.0,
-            round(((x - self.LEFT) / self.STEP_WIDTH) * 4) / 4,
-        )
+        step = self._snap_beat((x - self.LEFT) / self.STEP_WIDTH)
         if step >= self.steps:
             step = max(0.0, float(self.steps - 1))
 
@@ -293,15 +307,15 @@ class PianoRollWidget(QtWidgets.QWidget):
             return
         index, origin, original_start, original_key = self._drag_context
         point = event.position()
-        beat_delta = round(
-            ((point.x() - origin.x()) / self.STEP_WIDTH) * 4
-        ) / 4
+        beat_delta = self._snap_beat(
+            (point.x() - origin.x()) / self.STEP_WIDTH
+        )
         original_row = self._rows.get(original_key, 0)
         row_delta = round((point.y() - origin.y()) / self.ROW_HEIGHT)
         target_row = max(
             0, min(len(self._ordered_keys) - 1, original_row + row_delta)
         )
-        new_start = max(0.0, original_start + beat_delta)
+        new_start = self._snap_beat(original_start + beat_delta)
         new_key = self._ordered_keys[target_row]
         note = self.notes[index]
         if (
@@ -367,7 +381,8 @@ class CompositionEditorWidget(QtWidgets.QWidget):
         self.duration_caption = QtWidgets.QLabel(self._tr("composer.duration"))
         header.addWidget(self.duration_caption)
         self.duration_spin = QtWidgets.QDoubleSpinBox()
-        self.duration_spin.setRange(0.25, 4.0)
+        self.duration_spin.setRange(0.125, 4.0)
+        self.duration_spin.setDecimals(3)
         self.duration_spin.setSingleStep(0.25)
         self.duration_spin.setValue(1.0)
         self.duration_spin.setSuffix(
@@ -398,6 +413,14 @@ class CompositionEditorWidget(QtWidgets.QWidget):
         self.roll_title = QtWidgets.QLabel(self._tr("composer.roll_title"))
         self.roll_title.setObjectName("section_label")
         roll_header.addWidget(self.roll_title)
+        self.grid_caption = QtWidgets.QLabel(self._tr("composer.grid"))
+        roll_header.addWidget(self.grid_caption)
+        self.grid_combo = QtWidgets.QComboBox()
+        for label, beats in (("1/4", 1.0), ("1/8", 0.5), ("1/16", 0.25), ("1/32", 0.125)):
+            self.grid_combo.addItem(label, beats)
+        self.grid_combo.setCurrentIndex(2)
+        self.grid_combo.setFixedWidth(76)
+        roll_header.addWidget(self.grid_combo)
         self.playhead_label = QtWidgets.QLabel(self._tr("composer.step", step=1))
         self.playhead_label.setObjectName("status_normal")
         roll_header.addStretch(1)
@@ -410,6 +433,8 @@ class CompositionEditorWidget(QtWidgets.QWidget):
         self.roll_scroll.setMinimumHeight(250)
         self.roll = PianoRollWidget()
         self.roll_scroll.setWidget(self.roll)
+        self.grid_combo.currentIndexChanged.connect(self._change_grid)
+        self._change_grid(self.grid_combo.currentIndex())
         self.roll.note_selected.connect(self._select_note)
         self.roll.note_drag_started.connect(self._begin_note_drag)
         self.roll.note_dragged.connect(self._move_note)
@@ -451,6 +476,14 @@ class CompositionEditorWidget(QtWidgets.QWidget):
         root.addWidget(self.status_label)
         self._render()
 
+    def _change_grid(self, _index):
+        snap_beats = self.grid_combo.currentData()
+        if snap_beats is None:
+            return
+        snap_beats = float(snap_beats)
+        self.roll.set_snap_beats(snap_beats)
+        self.duration_spin.setSingleStep(snap_beats)
+
     def _capture_history_state(self):
         selected_duration = (
             float(self.notes[self.selected_index]["duration"])
@@ -486,7 +519,7 @@ class CompositionEditorWidget(QtWidgets.QWidget):
     def _add_from_keyboard(self, key, modifiers):
         note = {
             "key": key,
-            "start": self.next_step,
+            "start": self.roll._snap_beat(self.next_step),
             "duration": float(self.duration_spin.value()),
         }
         candidate = [*self.notes, note]
@@ -499,7 +532,7 @@ class CompositionEditorWidget(QtWidgets.QWidget):
         self._snapshot()
         self.notes.append(note)
         if not (modifiers & QtCore.Qt.KeyboardModifier.ControlModifier):
-            self.next_step += 1
+            self.next_step = round(note["start"] + 1.0, 6)
         self.selected_index = len(self.notes) - 1
         self._render()
         self.status_label.setText(
@@ -553,7 +586,7 @@ class CompositionEditorWidget(QtWidgets.QWidget):
         if not 0 <= index < len(self.notes):
             return
         candidate = copy.deepcopy(self.notes)
-        candidate[index]["start"] = round(max(0.0, float(start)), 2)
+        candidate[index]["start"] = self.roll._snap_beat(max(0.0, float(start)))
         candidate[index]["key"] = str(key)
         try:
             validate_no_same_key_overlaps(candidate)
@@ -582,7 +615,7 @@ class CompositionEditorWidget(QtWidgets.QWidget):
         self._render()
 
     def _select_step(self, step):
-        self.next_step = max(0.0, float(step))
+        self.next_step = self.roll._snap_beat(max(0.0, float(step)))
         self.selected_index = -1
         self._render()
 
@@ -618,14 +651,17 @@ class CompositionEditorWidget(QtWidgets.QWidget):
         note = copy.deepcopy(self._clipboard)
         if 0 <= self.selected_index < len(self.notes):
             selected = self.notes[self.selected_index]
-            start = max(
-                float(self.next_step),
-                float(selected["start"]) + float(selected["duration"]),
+            start = self.roll._snap_beat(
+                max(
+                    float(self.next_step),
+                    float(selected["start"]) + float(selected["duration"]),
+                ),
+                direction="ceil",
             )
         else:
-            start = max(0.0, float(self.next_step))
+            start = self.roll._snap_beat(max(0.0, float(self.next_step)))
 
-        note["start"] = round(start, 2)
+        note["start"] = start
         candidate = [*self.notes, note]
         try:
             validate_no_same_key_overlaps(candidate)
@@ -638,7 +674,7 @@ class CompositionEditorWidget(QtWidgets.QWidget):
         self.selected_index = len(self.notes) - 1
         self.next_step = round(
             max(start + 1.0, start + float(note["duration"])),
-            2,
+            6,
         )
         self._syncing_duration = True
         self.duration_spin.setValue(float(note["duration"]))
@@ -695,6 +731,7 @@ class CompositionEditorWidget(QtWidgets.QWidget):
         self._default_name = self._tr("composer.default_name")
         self.keyboard_hint.setText(self._tr("composer.keyboard_hint"))
         self.roll_title.setText(self._tr("composer.roll_title"))
+        self.grid_caption.setText(self._tr("composer.grid"))
         self.undo_btn.setText(self._tr("composer.undo"))
         self.redo_btn.setText(self._tr("composer.redo"))
         self.copy_btn.setText(self._tr("composer.copy"))
