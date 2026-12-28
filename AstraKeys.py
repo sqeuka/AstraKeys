@@ -112,6 +112,7 @@ from astrakeys_platform.audio import AUDIO_AVAILABLE as HAS_AUDIO, AudioNotePlay
 from astrakeys_core.converter import convert_notes
 from astrakeys_core.playlist_library import (
     filter_playlist_indices,
+    normalize_playlist_entries,
 )
 from astrakeys_core.build_config import BUILD_FLAVOR as _BUILD_FLAVOR
 from astrakeys_platform.paths import AppPaths
@@ -3610,11 +3611,10 @@ class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
         try:
             data = self.playlist_store.load()
             if data is not None:
-                self.bot.playlist = [
-                    (str(d.get('name') or 'Song').strip() or 'Song',
-                        self.bot.sanitize_song(d.get('content') or d.get('song', '')))
-                    for d in data
-                ]
+                self.bot.playlist = normalize_playlist_entries(
+                    data,
+                    self.bot.sanitize_song,
+                )
             self._load_bundled_catalog()
             self.bot.song_index = 0
             if self.bot.playlist:
