@@ -293,11 +293,16 @@ class WindowsKeyStateBackend:
 
         try:
             value = int(self._user32.VkKeyScanA(ord(key)))
-            if value == -1:
-                return None
             scan = value & 0xFFFF
+            if value == -1 or scan == 0xFFFF:
+                return None
             virtual_key = scan & 0xFF
             modifiers = (scan >> 8) & 0xFF
+            supported_modifiers = (
+                self._MOD_SHIFT | self._MOD_CONTROL | self._MOD_ALT
+            )
+            if modifiers & ~supported_modifiers:
+                return None
             return (virtual_key, modifiers) if virtual_key else None
         except Exception as exc:  # noqa: BLE001 - key may not map in the active layout
             logger.debug("Could not resolve virtual key for %r: %s", key, exc)
