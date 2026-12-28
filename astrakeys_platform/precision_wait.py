@@ -123,7 +123,7 @@ class PrecisionWaiter:
             duration = float(seconds)
         except (TypeError, ValueError, OverflowError):
             return
-        if duration <= 0:
+        if not math.isfinite(duration) or duration <= 0:
             return
 
         if self._handle is not None:
