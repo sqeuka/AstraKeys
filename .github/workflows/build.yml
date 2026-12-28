@@ -472,3 +472,21 @@ jobs:
           generate_release_notes: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Check out main to clear the one-time rebuild marker
+        if: ${{ needs.prepare_release.outputs.rebuild_release == 'true' }}
+        uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Clear the one-time rebuild marker
+        if: ${{ needs.prepare_release.outputs.rebuild_release == 'true' }}
+        shell: bash
+        run: |
+          git pull --ff-only origin main
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git rm .release-rebuild
+          git commit -m "chore: clear release rebuild marker"
+          git push origin HEAD:main
