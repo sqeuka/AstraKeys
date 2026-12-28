@@ -37,8 +37,9 @@ def synthesize_audio_block(voices, current_frame, frames, sample_rate, volume, n
             release_age = (current_frame + samples - release_frame) / sample_rate
             release_mask = release_age >= 0.0
             if np.any(release_mask):
+                release_ratio = np.clip(1.0 - release_age / 0.3, 0.0, 1.0)
                 envelope *= np.where(
-                    release_mask, np.exp(-8.0 * release_age), 1.0
+                    release_mask, release_ratio * release_ratio, 1.0
                 )
             if release_age[-1] > 0.3:
                 remove_notes.append(note)
@@ -129,7 +130,8 @@ def synthesize_audio_block_into(
             if release_frame is not None:
                 release_age = (absolute_frame - release_frame) / rate
                 if release_age >= 0.0:
-                    envelope *= math.exp(-8.0 * release_age)
+                    release_ratio = max(0.0, min(1.0, 1.0 - release_age / 0.3))
+                    envelope *= release_ratio * release_ratio
 
             phase = (2.0 * math.pi * frequency * age_frames) / rate
             wave = (

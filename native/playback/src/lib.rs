@@ -740,7 +740,11 @@ pub unsafe extern "C" fn astrakeys_synthesize_audio_block(
                 let release_age =
                     (absolute_frame as f64 - voice.release_frame as f64) / sample_rate;
                 if release_age >= 0.0 {
-                    envelope *= (-8.0 * release_age).exp();
+                    // Fade smoothly to exact silence at the same 300 ms
+                    // boundary used by finished_mask, avoiding a 9% cutoff.
+                    let release_ratio =
+                        (1.0 - release_age / RELEASE_SECONDS).clamp(0.0, 1.0);
+                    envelope *= release_ratio * release_ratio;
                 }
             }
 
