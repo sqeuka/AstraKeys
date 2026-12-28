@@ -260,7 +260,7 @@ class WindowsKeyStateBackend:
         self._user32 = user32
         self.import_error: Exception | None = None
         self._cached_keys: frozenset[str] = frozenset()
-        self._cached_vk: dict[str, int] = {}
+        self._cached_vk: dict[str, tuple[int, int]] = {}
 
         if self._user32 is not None or (platform_name or os.name) != "nt":
             return
