@@ -275,6 +275,7 @@ class SongPlaybackService:
                     ),
                 )
                 if not current_note_delays:
+                    no_pedal_next_start_deadline = None
                     if host.freeze_note and host.playing and not host.restart:
                         host._frozen_loop(chord, no_ctrl, with_ctrl)
                         continue
