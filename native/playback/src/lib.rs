@@ -234,7 +234,7 @@ mod tests {
         assert_eq!(output[1].key_id, 3);
         assert_eq!(output[1].deadline_seconds, 0.25);
         assert_eq!(output[2].key_id, 4);
-        assert_eq!(output[2].deadline_seconds, 0.3);
+        assert!((output[2].deadline_seconds - 0.3).abs() < 1e-9);
     }
 
     #[test]
