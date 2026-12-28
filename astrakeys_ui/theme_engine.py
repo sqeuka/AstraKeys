@@ -655,7 +655,11 @@ def build_qss(t):
 def apply_theme(app):
     if app is None:
         return
-    app.setStyleSheet(build_qss(get_theme()))
+    stylesheet = build_qss(get_theme())
+    current_stylesheet = getattr(app, "styleSheet", None)
+    if callable(current_stylesheet) and current_stylesheet() == stylesheet:
+        return
+    app.setStyleSheet(stylesheet)
 
 __all__ = [
     "BUILTIN_THEME_KEYS",
