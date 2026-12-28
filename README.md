@@ -80,7 +80,7 @@
 - Switch MIDI device output to python-rtmidi directly and remove Mido and MIDIUtil from runtime dependencies.
 - Replace requests with a standard-library HTTP client and remove the unused requests/urllib3 dependency stack and bundled certifi data.
 - Exclude unused Qt WebEngine DevTools resources from packages while preserving the browser resources required by Full.
-- Reduce Windows Full/Lite package sizes versus v1.5.8 by approximately 1.3 MiB per edition.
+- Reduce package sizes versus v1.5.8 by approximately 1.3 MiB per Windows edition, 1.6 MiB per Linux edition, 12.8 MiB for macOS Full and 1.7 MiB for macOS Lite.
 <!-- ASTRAKEYS:CHANGELOG:END -->
 
 <br>
