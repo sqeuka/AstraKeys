@@ -610,3 +610,36 @@ def test_timed_note_parser_decodes_grid_indices_and_legacy_milliseconds():
     assert grid_events[1]["time"] == pytest.approx(0.25)
     assert ms_events[0]["time"] == pytest.approx(0.125)
     assert ms_events[1]["time"] == pytest.approx(0.25)
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("rests", "false"),
+        ("rests", 0),
+        ("include_drums", "false"),
+        ("include_drums", 1),
+        ("respect_sustain", "false"),
+        ("respect_sustain", None),
+    ],
+)
+def test_conversion_options_reject_non_boolean_flags(field, value):
+    with pytest.raises(TypeError, match=field):
+        ConversionOptions(**{field: value}).validate()
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "field"),
+    [
+        ({"include_drums": "false"}, "include_drums"),
+        ({"respect_sustain": 1}, "respect_sustain"),
+    ],
+)
+def test_read_midi_rejects_non_boolean_flags_before_touching_file(kwargs, field):
+    with pytest.raises(TypeError, match=field):
+        read_midi("unused.mid", **kwargs)
+
+def test_convert_midi_file_validates_options_before_opening_input(tmp_path):
+    missing_path = tmp_path / "does-not-exist.mid"
+    with pytest.raises(ValueError, match="BPM"):
+        convert_midi_file(missing_path, ConversionOptions(bpm=0))
+
