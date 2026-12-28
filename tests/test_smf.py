@@ -135,7 +135,7 @@ def test_python_writer_rounds_half_ticks_like_the_native_rust_writer(
     monkeypatch.setattr(native_playback, "_NATIVE_LIBRARY", None)
     half_tick_beats = 0.5 / 480.0
     data = encode_midi_file(
-        [(60, 0.0, half_tick_beats, 96)],
+        [(60, half_tick_beats, half_tick_beats, 96)],
         bpm=120,
     )
     midi = mido.MidiFile(file=io.BytesIO(data))
