@@ -129,6 +129,9 @@ class PianoRollWidget(QtWidgets.QWidget):
         super().__init__(parent)
         self.entries = _piano_entries()
         self.notes = []
+        self._note_order = []
+        self._note_starts = []
+        self._max_note_duration = 0.0
         self.selected_index = -1
         self.next_step = 0
         self.steps = 16
@@ -154,7 +157,7 @@ class PianoRollWidget(QtWidgets.QWidget):
             ]
             + [float(self.next_step)]
         )
-        self.steps = min(max(16, math.ceil(used_steps)), 256)
+        self.steps = min(max(16, math.ceil(used_steps)), 100_001)
         self.setMinimumSize(
             self.LEFT + self.steps * self.STEP_WIDTH + 8,
             self.TOP + len(self._ordered_keys) * self.ROW_HEIGHT + 8,
@@ -163,6 +166,19 @@ class PianoRollWidget(QtWidgets.QWidget):
 
     def set_composition(self, notes, next_step, selected_index=-1):
         self.notes = list(notes)
+        self._note_order = sorted(
+            (
+                float(note["start"]),
+                index,
+                float(note["duration"]),
+            )
+            for index, note in enumerate(self.notes)
+        )
+        self._note_starts = [entry[0] for entry in self._note_order]
+        self._max_note_duration = max(
+            (entry[2] for entry in self._note_order),
+            default=0.0,
+        )
         self.next_step = max(0.0, float(next_step))
         self.selected_index = int(selected_index)
         self._refresh_size()
@@ -189,7 +205,7 @@ class PianoRollWidget(QtWidgets.QWidget):
             self.TOP + len(self._ordered_keys) * self.ROW_HEIGHT + 8,
         )
 
-    def paintEvent(self, _event):
+    def paintEvent(self, event):
         painter = QtGui.QPainter(self)
         painter.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
         background = self.palette().color(QtGui.QPalette.ColorRole.Base)
@@ -214,7 +230,26 @@ class PianoRollWidget(QtWidgets.QWidget):
             painter.drawLine(self.LEFT, int(y), self.width(), int(y))
 
         subdivisions_per_beat = max(1, round(1.0 / self.snap_beats))
-        for subdivision in range(self.steps * subdivisions_per_beat + 1):
+        clip = event.rect()
+        visible_left = max(self.LEFT, clip.left())
+        visible_right = min(self.width(), clip.right())
+        first_subdivision = max(
+            0,
+            math.floor(
+                (visible_left - self.LEFT)
+                * subdivisions_per_beat
+                / self.STEP_WIDTH
+            ),
+        )
+        last_subdivision = min(
+            self.steps * subdivisions_per_beat,
+            math.ceil(
+                (visible_right - self.LEFT)
+                * subdivisions_per_beat
+                / self.STEP_WIDTH
+            ),
+        )
+        for subdivision in range(first_subdivision, last_subdivision + 1):
             beat = subdivision / subdivisions_per_beat
             x = self.LEFT + beat * self.STEP_WIDTH
             is_beat = subdivision % subdivisions_per_beat == 0
@@ -244,7 +279,21 @@ class PianoRollWidget(QtWidgets.QWidget):
         painter.setPen(QtGui.QPen(accent, 2, QtCore.Qt.PenStyle.DashLine))
         painter.drawLine(int(playhead_x), self.TOP, int(playhead_x), self.height())
 
-        for index, note in enumerate(self.notes):
+        visible_start_beat = max(
+            0.0,
+            (clip.left() - self.LEFT) / self.STEP_WIDTH,
+        )
+        visible_end_beat = max(
+            visible_start_beat,
+            (clip.right() - self.LEFT) / self.STEP_WIDTH,
+        )
+        first_note = bisect_right(
+            self._note_starts,
+            visible_start_beat - self._max_note_duration - 1e-9,
+        )
+        last_note = bisect_right(self._note_starts, visible_end_beat)
+        for _start, index, _duration in self._note_order[first_note:last_note]:
+            note = self.notes[index]
             row = self._rows.get(note["key"])
             if row is None:
                 continue
@@ -710,6 +759,12 @@ class CompositionEditorWidget(QtWidgets.QWidget):
     def _render(self):
         self.roll.set_composition(
             self.notes, self.next_step, self.selected_index
+        )
+        self.roll_scroll.ensureVisible(
+            int(self.roll.LEFT + self.next_step * self.roll.STEP_WIDTH),
+            self.roll.TOP,
+            self.roll.STEP_WIDTH,
+            self.roll.ROW_HEIGHT,
         )
         self.playhead_label.setText(
             self._tr("composer.step", step=self.next_step + 1)
