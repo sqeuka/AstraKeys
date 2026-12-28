@@ -208,6 +208,56 @@ def test_runtime_closes_host_resources_only_after_all_workers_exit():
     assert host.resource_close_calls == 1
 
 
+def test_runtime_releases_late_worker_output_before_closing_devices():
+    class LateOutputHost(FakeRuntimeHost):
+        def __init__(self):
+            super().__init__()
+            self.late_output_active = False
+            self.closed_with_active_output = None
+
+        def release_all(self):
+            self.release_calls += 1
+            if self.late_output_active:
+                self.late_output_active = False
+            return True
+
+        def close_runtime_resources(self):
+            self.resource_close_calls += 1
+            self.closed_with_active_output = self.late_output_active
+            self.resources_closed.set()
+
+    host = LateOutputHost()
+    runtime = ApplicationRuntime(host, join_timeout=0.01)
+    started = Event()
+    allow_late_output = Event()
+
+    def worker():
+        started.set()
+        allow_late_output.wait(2)
+        host.late_output_active = True
+
+    task = runtime.start_task("late-output", worker)
+    assert task is not None
+    assert started.wait(1)
+
+    runtime.stop()
+    assert task.is_alive()
+    assert host.release_calls == 1
+    assert host.resource_close_calls == 0
+
+    # Simulate the worker emitting one final note after the first release.
+    allow_late_output.set()
+    assert host.resources_closed.wait(1)
+    task.join(1)
+
+    assert not task.is_alive()
+    assert host.release_calls == 2
+    assert host.late_output_active is False
+    assert host.closed_with_active_output is False
+    assert host.resource_close_calls == 1
+    assert runtime.shutdown_complete is True
+
+
 def test_runtime_auto_closes_resources_when_overdue_worker_eventually_exits():
     host = FakeRuntimeHost()
     runtime = ApplicationRuntime(host, join_timeout=0.01)
