@@ -95,3 +95,31 @@ def test_backup_store_cleans_temporary_file_when_copy_fails(tmp_path, monkeypatc
     assert not list(backup_dir.glob("playlist_*.json"))
     assert not list(backup_dir.glob(".playlist-backup-*.tmp"))
 
+def test_backup_store_keeps_previous_snapshot_when_atomic_publish_fails(
+    tmp_path,
+    monkeypatch,
+):
+    import astrakeys_platform.backups as backups_module
+
+    source = tmp_path / "playlist.json"
+    source.write_text('{"songs": ["new"]}', encoding="utf-8")
+    backup_dir = tmp_path / "backups"
+    store = PlaylistBackupStore(backup_dir)
+    existing = store.backup(
+        source,
+        timestamp="20261228_153000",
+    )
+    assert existing is not None
+    existing.write_text('{"songs": ["previous"]}', encoding="utf-8")
+    source.write_text('{"songs": ["replacement"]}', encoding="utf-8")
+
+    def fail_replace(*_args, **_kwargs):
+        raise OSError("simulated target lock")
+
+    monkeypatch.setattr(backups_module.os, "replace", fail_replace)
+
+    assert store.backup(source, timestamp="20261228_153000") is None
+    assert existing.read_text(encoding="utf-8") == '{"songs": ["previous"]}'
+    assert not list(backup_dir.glob("playlist_20261228_153000_*.json"))
+    assert not list(backup_dir.glob(".playlist-backup-*.tmp"))
+
