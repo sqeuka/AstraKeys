@@ -219,7 +219,7 @@ mod tests {
             event(12.0, 1, 1),
             event(20.0, 2, 1),
             event(20.5, 3, 2),
-            event(20.7, 4, 1),
+            event(20.6, 4, 1),
             event(21.0, 5, 2),
         ];
 
@@ -234,7 +234,7 @@ mod tests {
         assert_eq!(output[1].key_id, 3);
         assert_eq!(output[1].deadline_seconds, 0.25);
         assert_eq!(output[2].key_id, 4);
-        assert_eq!(output[2].deadline_seconds, 0.35_f64.min(0.3));
+        assert_eq!(output[2].deadline_seconds, 0.3);
     }
 
     #[test]
