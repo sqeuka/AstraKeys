@@ -416,7 +416,12 @@ class CompositionEditorWidget(QtWidgets.QWidget):
         self.grid_caption = QtWidgets.QLabel(self._tr("composer.grid"))
         roll_header.addWidget(self.grid_caption)
         self.grid_combo = QtWidgets.QComboBox()
-        for label, beats in (("1/4", 1.0), ("1/8", 0.5), ("1/16", 0.25), ("1/32", 0.125)):
+        for label, beats in (
+            ("1/4", 1.0),
+            ("1/8", 0.5),
+            ("1/16", 0.25),
+            ("1/32", 0.125),
+        ):
             self.grid_combo.addItem(label, beats)
         self.grid_combo.setCurrentIndex(2)
         self.grid_combo.setFixedWidth(76)
