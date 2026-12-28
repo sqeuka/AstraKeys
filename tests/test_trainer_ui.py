@@ -558,11 +558,7 @@ def test_trainer_shows_a_scrollable_mistake_review_after_finishing():
     assert not panel.error_history_frame.isHidden()
     assert panel.error_history_list.count() == 1
     assert panel.error_history_list.item(0).text() == "trainer.error_key"
-    assert panel.error_history_list.verticalScrollBarPolicy() == (
-        QtWidgets.Qt.ScrollBarPolicy.ScrollBarAsNeeded
-        if hasattr(QtWidgets, "Qt")
-        else panel.error_history_list.verticalScrollBarPolicy()
-    )
+    assert panel.error_history_list.maximumHeight() == 132
 
     _dispose(panel)
 
