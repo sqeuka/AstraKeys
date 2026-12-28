@@ -90,18 +90,21 @@ def test_converted_song_does_not_change_playlist_or_active_song_when_save_fails(
     assert warnings[0][2] == "playlist.save_failed"
 
 
-def test_first_converted_song_becomes_active_only_after_successful_save():
+def test_new_converted_song_becomes_active_only_after_successful_save():
     _app()
-    host = _host([], save_result=True)
+    host = _host([("Current", "q w e")], save_result=True)
 
     result = AstraKeys.BotGUI._add_converted_song(
-        host, "q w e", "Imported MIDI"
+        host, "r t y", "Imported MIDI"
     )
 
     assert result is True
-    assert host.bot.playlist == [("Imported MIDI", "q w e")]
+    assert host.bot.playlist == [
+        ("Current", "q w e"),
+        ("Imported MIDI", "r t y"),
+    ]
     assert (host.bot.song_index, host.bot.song_name, host.bot.song) == (
-        0, "Imported MIDI", "q w e"
+        1, "Imported MIDI", "r t y"
     )
     assert (
         host.bot.note_index,
