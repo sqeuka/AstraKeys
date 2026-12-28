@@ -9,7 +9,9 @@ from __future__ import annotations
 
 import ctypes
 import math
+import os
 import struct
+import tempfile
 from collections.abc import Iterable, Sequence
 from pathlib import Path
 
@@ -411,7 +413,28 @@ def encode_midi_file(notes: Iterable[Sequence[float]], bpm: float = 120.0) -> by
 
 
 def write_midi_file(path: str | Path, notes: Iterable[Sequence[float]], bpm: float = 120.0) -> Path:
-    """Write a Standard MIDI File using Rust or the standard-library fallback."""
+    """Atomically write an SMF so a failed export cannot destroy an existing file."""
     target = Path(path)
-    target.write_bytes(encode_midi_file(notes, bpm))
+    data = encode_midi_file(notes, bpm)
+    temporary_path = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="wb",
+            prefix=f".{target.name}.",
+            suffix=".tmp",
+            dir=target.parent,
+            delete=False,
+        ) as handle:
+            temporary_path = Path(handle.name)
+            handle.write(data)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temporary_path, target)
+        temporary_path = None
+    finally:
+        if temporary_path is not None:
+            try:
+                temporary_path.unlink()
+            except OSError:
+                pass
     return target
