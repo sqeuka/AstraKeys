@@ -46,6 +46,7 @@ class ApplicationRuntime:
         self._started = False
         self._stopped = False
         self._resources_closed = False
+        self._resources_closing = False
 
     @property
     def stop_event(self) -> Event:
@@ -218,18 +219,29 @@ class ApplicationRuntime:
         with self._lock:
             resources_can_close = (
                 not self._resources_closed
+                and not self._resources_closing
                 and all(not worker.is_alive() for worker in self._workers.values())
             )
             if resources_can_close:
-                self._resources_closed = True
+                # Reserve the close attempt so concurrent stop() calls cannot
+                # close the same native resource twice.
+                self._resources_closing = True
         if resources_can_close:
-            close_resources = getattr(
-                self.host, "close_runtime_resources", None
-            )
-            if callable(close_resources):
-                try:
+            try:
+                close_resources = getattr(
+                    self.host, "close_runtime_resources", None
+                )
+                if callable(close_resources):
                     close_resources()
-                except Exception:
-                    logger.exception(
-                        "Could not close platform resources during shutdown"
-                    )
+            except Exception:
+                # Do not mark cleanup complete on failure. A later stop()
+                # can retry once the underlying failure has been resolved.
+                with self._lock:
+                    self._resources_closing = False
+                logger.exception(
+                    "Could not close platform resources during application shutdown"
+                )
+            else:
+                with self._lock:
+                    self._resources_closed = True
+                    self._resources_closing = False
