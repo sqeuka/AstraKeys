@@ -258,6 +258,72 @@ def test_runtime_releases_late_worker_output_before_closing_devices():
     assert runtime.shutdown_complete is True
 
 
+def test_runtime_does_not_close_devices_after_a_later_release_retry_fails():
+    class IntermittentReleaseHost(FakeRuntimeHost):
+        def __init__(self):
+            super().__init__()
+            self.release_results = [True, False, False, True]
+            self.late_output_active = False
+            self.closed_with_active_output = None
+
+        def release_all(self):
+            self.release_calls += 1
+            result = self.release_results.pop(0)
+            if result:
+                self.late_output_active = False
+            return result
+
+        def close_runtime_resources(self):
+            self.resource_close_calls += 1
+            self.closed_with_active_output = self.late_output_active
+            self.resources_closed.set()
+
+    host = IntermittentReleaseHost()
+    runtime = ApplicationRuntime(host, join_timeout=0.01)
+    started = Event()
+    release = Event()
+
+    def late_worker():
+        started.set()
+        release.wait(2)
+        host.late_output_active = True
+
+    worker = runtime.start_task("intermittent-late-output", late_worker)
+    assert worker is not None
+    assert started.wait(1)
+
+    # The first release succeeds while the worker is still running.
+    runtime.stop()
+    assert worker.is_alive()
+    assert host.release_calls == 1
+    assert host.resource_close_calls == 0
+
+    # The final worker release fails, so the previously successful release
+    # must not leave shutdown marked ready.
+    release.set()
+    worker.join(1)
+    assert not worker.is_alive()
+    assert host.release_calls == 2
+    assert host.resource_close_calls == 0
+    assert host.late_output_active is True
+    assert runtime.shutdown_complete is False
+
+    # A subsequent retry also fails. Devices still must not be closed.
+    runtime.stop()
+    assert host.release_calls == 3
+    assert host.resource_close_calls == 0
+    assert host.late_output_active is True
+    assert runtime.shutdown_complete is False
+
+    # Only the next confirmed release permits final resource cleanup.
+    runtime.stop()
+    assert host.release_calls == 4
+    assert host.resource_close_calls == 1
+    assert host.late_output_active is False
+    assert host.closed_with_active_output is False
+    assert runtime.shutdown_complete is True
+
+
 def test_runtime_auto_closes_resources_when_overdue_worker_eventually_exits():
     host = FakeRuntimeHost()
     runtime = ApplicationRuntime(host, join_timeout=0.01)
