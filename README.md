@@ -211,7 +211,7 @@ The Android APK is **not included in current public releases**. The native sourc
 
 ```mermaid
 graph LR
-    A[📥 Download .exe]:::step --> B[▶ Run as admin]:::step
+    A[📥 Download .exe]:::step --> B[▶ Open AstraKeys]:::step
     B --> C[📝 Paste notes]:::step
     C --> D[🎹 Press F1]:::final
 
