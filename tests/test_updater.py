@@ -291,6 +291,24 @@ def test_self_update_rejects_switching_between_full_and_lite(tmp_path, monkeypat
         ("AstraKeys-lite.exe", ".AstraKeys-full-123-update.exe"),
     ],
 )
+def test_update_batch_rejects_switching_installed_full_lite_edition():
+    with pytest.raises(
+        ValueError,
+        match="keep the currently installed Full/Lite edition",
+    ):
+        updater.build_update_batch_script(
+            install_dir=r"C:\\AstraKeys",
+            temporary_dir=r"C:\\Users\\User\\AppData\\Local\\Temp",
+            current_name="AstraKeys-full.exe",
+            target_name="AstraKeys-lite.exe",
+            new_name=".AstraKeys-lite-123-update.exe",
+            backup_name="AstraKeys-full.exe.backup",
+            target_backup_name="AstraKeys-lite.exe.old",
+            ready_name="AstraKeys-ready.tmp",
+            process_id=123,
+        )
+
+
 def test_update_batch_rejects_temporary_executable_from_other_edition(
     target_name, temporary_name
 ):
