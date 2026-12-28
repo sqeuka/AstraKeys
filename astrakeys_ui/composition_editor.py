@@ -334,6 +334,8 @@ class CompositionEditorWidget(QtWidgets.QWidget):
         self.next_step = 0
         self.selected_index = -1
         self._undo_stack = []
+        self._redo_stack = []
+        self._clipboard = None
         self._syncing_duration = False
         self._drag_in_progress = False
         self._drag_snapshot_saved = False
@@ -419,6 +421,15 @@ class CompositionEditorWidget(QtWidgets.QWidget):
         self.undo_btn = QtWidgets.QPushButton(self._tr("composer.undo"))
         self.undo_btn.clicked.connect(self.undo)
         tools.addWidget(self.undo_btn)
+        self.redo_btn = QtWidgets.QPushButton(self._tr("composer.redo"))
+        self.redo_btn.clicked.connect(self.redo)
+        tools.addWidget(self.redo_btn)
+        self.copy_btn = QtWidgets.QPushButton(self._tr("composer.copy"))
+        self.copy_btn.clicked.connect(self.copy_selected)
+        tools.addWidget(self.copy_btn)
+        self.paste_btn = QtWidgets.QPushButton(self._tr("composer.paste"))
+        self.paste_btn.clicked.connect(self.paste_note)
+        tools.addWidget(self.paste_btn)
         self.delete_btn = QtWidgets.QPushButton(self._tr("composer.delete_note"))
         self.delete_btn.clicked.connect(self.delete_selected)
         tools.addWidget(self.delete_btn)
@@ -444,6 +455,7 @@ class CompositionEditorWidget(QtWidgets.QWidget):
         self._undo_stack.append((copy.deepcopy(self.notes), self.next_step))
         if len(self._undo_stack) > 100:
             self._undo_stack.pop(0)
+        self._redo_stack.clear()
 
     def _add_from_keyboard(self, key, modifiers):
         note = {
@@ -551,9 +563,66 @@ class CompositionEditorWidget(QtWidgets.QWidget):
     def undo(self):
         if not self._undo_stack:
             return
+        self._redo_stack.append((copy.deepcopy(self.notes), self.next_step))
         self.notes, self.next_step = self._undo_stack.pop()
         self.selected_index = -1
         self._render()
+
+    def redo(self):
+        if not self._redo_stack:
+            return
+        self._undo_stack.append((copy.deepcopy(self.notes), self.next_step))
+        if len(self._undo_stack) > 100:
+            self._undo_stack.pop(0)
+        self.notes, self.next_step = self._redo_stack.pop()
+        self.selected_index = -1
+        self._render()
+
+    def copy_selected(self):
+        if not 0 <= self.selected_index < len(self.notes):
+            self.status_label.setText(self._tr("composer.select_note_to_copy"))
+            return
+        self._clipboard = copy.deepcopy(self.notes[self.selected_index])
+        self._render()
+        self.status_label.setText(self._tr("composer.note_copied"))
+
+    def paste_note(self):
+        if self._clipboard is None:
+            self.status_label.setText(self._tr("composer.clipboard_empty"))
+            return
+
+        note = copy.deepcopy(self._clipboard)
+        if 0 <= self.selected_index < len(self.notes):
+            selected = self.notes[self.selected_index]
+            start = max(
+                float(self.next_step),
+                float(selected["start"]) + float(selected["duration"]),
+            )
+        else:
+            start = max(0.0, float(self.next_step))
+
+        note["start"] = round(start, 2)
+        candidate = [*self.notes, note]
+        try:
+            validate_no_same_key_overlaps(candidate)
+        except ValueError:
+            self.status_label.setText(self._tr("composer.same_key_overlap"))
+            return
+
+        self._snapshot()
+        self.notes = candidate
+        self.selected_index = len(self.notes) - 1
+        self.next_step = round(
+            max(start + 1.0, start + float(note["duration"])),
+            2,
+        )
+        self._syncing_duration = True
+        self.duration_spin.setValue(float(note["duration"]))
+        self._syncing_duration = False
+        self._render()
+        self.status_label.setText(
+            self._tr("composer.note_pasted", key=note["key"], step=self.next_step + 1)
+        )
 
     def delete_selected(self):
         if not 0 <= self.selected_index < len(self.notes):
@@ -581,9 +650,11 @@ class CompositionEditorWidget(QtWidgets.QWidget):
             self._tr("composer.step", step=self.next_step + 1)
         )
         self.undo_btn.setEnabled(bool(self._undo_stack))
-        self.delete_btn.setEnabled(
-            0 <= self.selected_index < len(self.notes)
-        )
+        self.redo_btn.setEnabled(bool(self._redo_stack))
+        has_selection = 0 <= self.selected_index < len(self.notes)
+        self.copy_btn.setEnabled(has_selection)
+        self.paste_btn.setEnabled(self._clipboard is not None)
+        self.delete_btn.setEnabled(has_selection)
         self.clear_btn.setEnabled(bool(self.notes))
 
     def retranslate(self):
@@ -601,6 +672,9 @@ class CompositionEditorWidget(QtWidgets.QWidget):
         self.keyboard_hint.setText(self._tr("composer.keyboard_hint"))
         self.roll_title.setText(self._tr("composer.roll_title"))
         self.undo_btn.setText(self._tr("composer.undo"))
+        self.redo_btn.setText(self._tr("composer.redo"))
+        self.copy_btn.setText(self._tr("composer.copy"))
+        self.paste_btn.setText(self._tr("composer.paste"))
         self.delete_btn.setText(self._tr("composer.delete_note"))
         self.clear_btn.setText(self._tr("composer.clear"))
         self.save_midi_btn.setText(self._tr("composer.save_midi"))
