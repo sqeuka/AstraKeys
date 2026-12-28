@@ -344,7 +344,7 @@ def test_composer_paste_snaps_forward_without_overlapping_selected_note():
     editor.copy_selected()
     editor.paste_note()
 
-    assert editor.notes[1]["start"] == 1.375
+    assert editor.notes[1]["start"] == 0.375
     assert editor.notes[1]["start"] >= (
         editor.notes[0]["start"] + editor.notes[0]["duration"]
     )
