@@ -275,3 +275,31 @@ def test_composer_shows_clear_clipboard_feedback_when_paste_is_used_without_copy
 
     editor.deleteLater()
     app.processEvents()
+
+
+
+def test_composer_undo_and_redo_restore_selected_note_duration():
+    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    editor = CompositionEditorWidget(translate=_translate)
+
+    editor._add_from_keyboard("q", QtCore.Qt.KeyboardModifier.NoModifier)
+    editor._select_note(0)
+    editor.duration_spin.setValue(1.5)
+
+    assert editor.notes[0]["duration"] == 1.5
+    assert editor.duration_spin.value() == 1.5
+
+    editor.undo()
+
+    assert editor.notes[0]["duration"] == 1.0
+    assert editor.selected_index == 0
+    assert editor.duration_spin.value() == 1.0
+
+    editor.redo()
+
+    assert editor.notes[0]["duration"] == 1.5
+    assert editor.selected_index == 0
+    assert editor.duration_spin.value() == 1.5
+
+    editor.deleteLater()
+    app.processEvents()
