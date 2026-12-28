@@ -310,16 +310,16 @@ class WindowsKeyStateBackend:
             logger.debug("Could not poll virtual key %s: %s", virtual_key, exc)
             return False
 
-    def _required_modifiers_down(self, modifiers: int) -> bool:
-        required = (
+    def _modifiers_match(self, required_modifiers: int) -> bool:
+        """Require the exact Shift/Ctrl/Alt state that produces this character."""
+        modifier_keys = (
             (self._MOD_SHIFT, self._VK_SHIFT),
             (self._MOD_CONTROL, self._VK_CONTROL),
             (self._MOD_ALT, self._VK_MENU),
         )
         return all(
-            self._is_key_down(virtual_key)
-            for flag, virtual_key in required
-            if modifiers & flag
+            self._is_key_down(virtual_key) == bool(required_modifiers & flag)
+            for flag, virtual_key in modifier_keys
         )
 
     def any_pressed(self, keys: Iterable[str]) -> bool:
@@ -336,7 +336,7 @@ class WindowsKeyStateBackend:
             self._cached_keys = current_keys
 
         for virtual_key, required_modifiers in self._cached_vk.values():
-            if not self._required_modifiers_down(required_modifiers):
+            if not self._modifiers_match(required_modifiers):
                 continue
             if self._is_key_down(virtual_key):
                 return True
