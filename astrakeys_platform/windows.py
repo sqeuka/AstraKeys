@@ -103,7 +103,12 @@ class WindowsWindowBackend:
             return False
         try:
             self._win32gui.ShowWindow(handle, self._win32con.SW_RESTORE)
-            self._win32gui.SetForegroundWindow(handle)
+            focused = self._win32gui.SetForegroundWindow(handle)
+            # Some pywin32 versions expose this BOOL-returning API as None;
+            # preserve that success convention while honoring explicit False.
+            if focused is not None and not bool(focused):
+                logger.debug("Windows refused foreground activation for %s", handle)
+                return False
             return True
         except Exception as exc:  # noqa: BLE001 - native window may disappear
             logger.debug("Could not activate native window %s: %s", handle, exc)
@@ -190,12 +195,21 @@ class WindowsWindowBackend:
                 red, green, blue = (max(0, min(255, int(value))) for value in rgb)
                 colorref = red | (green << 8) | (blue << 16)
                 value = ctypes.c_uint(colorref)
-                dwmapi.DwmSetWindowAttribute(
+                result = dwmapi.DwmSetWindowAttribute(
                     ctypes.c_void_p(int(handle)),
                     attribute,
                     ctypes.byref(value),
                     ctypes.sizeof(value),
                 )
+                # DwmSetWindowAttribute returns HRESULT: negative values are
+                # failures even when the DLL and symbol loaded successfully.
+                if int(result) < 0:
+                    logger.debug(
+                        "DWM rejected caption attribute %s with HRESULT 0x%08X",
+                        attribute,
+                        int(result) & 0xFFFFFFFF,
+                    )
+                    return False
             return True
         except Exception as exc:  # noqa: BLE001 - DWM may be unavailable or reject this window
             logger.debug("Could not set native caption colors: %s", exc)
