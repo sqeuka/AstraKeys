@@ -109,3 +109,53 @@ def test_audio_callback_falls_back_to_python_buffer_renderer(monkeypatch):
     assert any(abs(sample) > 0.0001 for sample in samples)
     assert all(samples[index] == samples[index + 1] for index in range(0, len(samples), 2))
     assert player._frame == player.BLOCK_SIZE
+
+def test_audio_callback_does_not_remove_a_note_retriggered_during_render(monkeypatch):
+    from astrakeys_platform import audio as audio_module
+
+    sounddevice = FakeSoundDevice()
+    player = AudioNotePlayer(sounddevice_module=sounddevice)
+    player.note_on(60, velocity=80)
+    original_voice = player._voices[60]
+    rendered = []
+
+    def finish_old_voice_then_retrigger(voices_snapshot, **_kwargs):
+        rendered.append(voices_snapshot[60])
+        player.note_on(60, velocity=120)
+        return [60]
+
+    monkeypatch.setattr(
+        audio_module, "render_native_audio_block", finish_old_voice_then_retrigger
+    )
+    output = bytearray(player.BLOCK_SIZE * 2 * 4)
+    player._callback(output, player.BLOCK_SIZE, None, None)
+
+    assert rendered == [original_voice]
+    assert 60 in player._voices
+    assert player._voices[60] is not original_voice
+    assert player._voices[60]["velocity"] == 120 / 127
+    assert player._voices[60]["start_frame"] == player.BLOCK_SIZE
+    assert player._frame == player.BLOCK_SIZE
+
+def test_audio_callback_starts_mid_render_notes_at_next_block_boundary(monkeypatch):
+    from astrakeys_platform import audio as audio_module
+
+    sounddevice = FakeSoundDevice()
+    player = AudioNotePlayer(sounddevice_module=sounddevice)
+    starts = []
+
+    def add_note_during_render(_voices_snapshot, **_kwargs):
+        player.note_on(64)
+        starts.append(player._voices[64]["start_frame"])
+        return []
+
+    monkeypatch.setattr(
+        audio_module, "render_native_audio_block", add_note_during_render
+    )
+    output = bytearray(player.BLOCK_SIZE * 2 * 4)
+    player._callback(output, player.BLOCK_SIZE, None, None)
+
+    assert starts == [player.BLOCK_SIZE]
+    assert player._voices[64]["start_frame"] == player.BLOCK_SIZE
+    assert player._frame == player.BLOCK_SIZE
+
