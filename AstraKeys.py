@@ -3409,7 +3409,6 @@ class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
             name = f"{base_name} ({suffix})"
             suffix += 1
 
-        was_empty = not self.bot.playlist
         candidate = [*self.bot.playlist, (name, sanitized)]
         if not self.playlist_controller._commit_playlist(candidate):
             QtWidgets.QMessageBox.warning(
@@ -3417,9 +3416,8 @@ class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
             )
             return False
 
-        if was_empty:
-            self.bot.song_index = 0
-            self.bot.song_name = name
+        self.bot.song_index = len(candidate) - 1
+        self.bot.song_name = name
             self.bot.song = sanitized
             self.bot.note_index = 0
             self.bot.frozen_note_index = 0
