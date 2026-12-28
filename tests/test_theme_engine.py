@@ -80,7 +80,7 @@ def test_builtin_palettes_have_a_complete_stylesheet_contract():
     assert {
         "gold": ("#d4af37", "#0a0a0a"),
         "graphite": ("#c49a6c", "#17191b"),
-        "light": ("#8eaa9b", "#f4f1e9"),
+        "light": ("#4a6e5d", "#f4f1e9"),
     } == {
         key: (THEMES[key]["accent"], THEMES[key]["bg"])
         for key in BUILTIN_THEME_KEYS
