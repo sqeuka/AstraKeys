@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from PyQt6 import QtCore, QtTest, QtWidgets
+from PyQt6 import QtCore, QtGui, QtTest, QtWidgets
 
 from astrakeys_core.notes import TIMED_MARKER, parse_timed_note_text
 from astrakeys_ui.composition_editor import (
@@ -513,6 +513,37 @@ def test_composer_group_move_rejects_all_notes_when_candidate_overlaps():
     ]
     assert len(editor._undo_stack) == undo_depth
     assert editor.status_label.text() == "composer.same_key_overlap"
+
+    editor.deleteLater()
+    app.processEvents()
+
+def test_composer_group_drag_uses_one_shared_delta_for_off_grid_notes():
+    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    editor = CompositionEditorWidget(translate=_translate)
+    editor.notes = [
+        {"key": "q", "start": 0.1, "duration": 0.05},
+        {"key": "e", "start": 1.25, "duration": 0.5},
+    ]
+    editor._select_notes([0, 1], primary_index=0)
+
+    updates = []
+    editor.roll.notes_dragged.connect(updates.extend)
+    editor.roll._drag_context = (
+        [0, 1],
+        QtCore.QPointF(0.0, 0.0),
+        [(0, 0.1, "q"), (1, 1.25, "e")],
+    )
+    event = QtGui.QMouseEvent(
+        QtCore.QEvent.Type.MouseMove,
+        QtCore.QPointF(13.0, 0.0),
+        QtCore.Qt.MouseButton.NoButton,
+        QtCore.Qt.MouseButton.LeftButton,
+        QtCore.Qt.KeyboardModifier.NoModifier,
+    )
+    editor.roll.mouseMoveEvent(event)
+
+    assert updates == [(0, 0.35, "q"), (1, 1.5, "e")]
+    assert updates[1][1] - updates[0][1] == 1.15
 
     editor.deleteLater()
     app.processEvents()
