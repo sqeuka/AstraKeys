@@ -252,8 +252,7 @@ def build_update_batch_script(
         re.IGNORECASE,
     ):
         raise ValueError(
-            "AstraKeys updates must keep the currently installed Full/Lite edition; "
-            "the temporary filename does not match the target."
+            "The temporary update file does not match the target Full/Lite edition."
         )
     for name in (backup_name, target_backup_name, ready_name):
         if not re.fullmatch(r"[A-Za-z0-9._-]+", name):
