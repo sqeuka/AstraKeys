@@ -53,6 +53,7 @@ class FakeUser32:
         return {
             ord("!"): 0x0131,
             ord("é"): -1,
+            ord("ö"): 0xFFFF,
         }.get(char_code, char_code & 0xFF)
 
     def GetAsyncKeyState(self, virtual_key):
@@ -200,6 +201,7 @@ def test_physical_key_backend_uses_vk_scan_modifier_flags_for_fallback_keys():
     assert backend.any_pressed({"é"}) is False
     # Unknown/unmappable characters must not fall through to a false VK 0xFF.
     assert backend._virtual_key("é") is None
+    assert backend._virtual_key("ö") is None
 
 
 def test_physical_key_backend_requires_control_and_alt_when_vk_scan_requests_them():
