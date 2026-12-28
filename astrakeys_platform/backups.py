@@ -96,4 +96,4 @@ class PlaylistBackupStore:
             candidate = self.backup_dir / f"playlist_{timestamp}_{suffix:03d}.json"
             if not candidate.exists():
                 return candidate
-            suffix += 1n
+            suffix += 1
