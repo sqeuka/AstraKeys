@@ -548,3 +548,89 @@ def test_composer_group_drag_uses_one_shared_delta_for_off_grid_notes():
     editor.deleteLater()
     app.processEvents()
 
+def test_composer_quantizes_selected_notes_as_one_undoable_edit():
+    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    editor = CompositionEditorWidget(translate=_translate)
+    editor.notes = [
+        {"key": "q", "start": 0.12, "duration": 0.4},
+        {"key": "w", "start": 0.63, "duration": 0.7},
+        {"key": "e", "start": 1.11, "duration": 0.2},
+    ]
+    editor._select_notes([0, 1], primary_index=1)
+
+    assert editor.quantize_notes() is True
+    assert editor.notes == [
+        {"key": "q", "start": 0.0, "duration": 0.4},
+        {"key": "w", "start": 0.75, "duration": 0.7},
+        {"key": "e", "start": 1.11, "duration": 0.2},
+    ]
+    assert editor.next_step == 0.75
+    assert len(editor._undo_stack) == 1
+    assert editor.status_label.text() == "composer.quantized"
+
+    editor.undo()
+    assert [note["start"] for note in editor.notes] == [0.12, 0.63, 1.11]
+    assert editor.selected_indices == [0, 1]
+
+    editor.redo()
+    assert [note["start"] for note in editor.notes] == [0.0, 0.75, 1.11]
+    assert editor.selected_indices == [0, 1]
+
+    editor.deleteLater()
+    app.processEvents()
+
+
+def test_composer_quantizes_all_notes_when_no_selection_exists():
+    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    editor = CompositionEditorWidget(translate=_translate)
+    editor.notes = [
+        {"key": "q", "start": 0.13, "duration": 0.1},
+        {"key": "w", "start": 0.62, "duration": 0.1},
+    ]
+    editor._render()
+
+    assert editor.selected_indices == []
+    assert editor.quantize_notes() is True
+    assert [note["start"] for note in editor.notes] == [0.25, 0.5]
+    assert editor.status_label.text() == "composer.quantized"
+
+    editor.deleteLater()
+    app.processEvents()
+
+
+def test_composer_quantize_rejects_new_same_key_overlap_without_history():
+    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    editor = CompositionEditorWidget(translate=_translate)
+    editor.notes = [
+        {"key": "q", "start": 0.24, "duration": 0.3},
+        {"key": "q", "start": 0.56, "duration": 0.1},
+    ]
+    editor._render()
+    original = [dict(note) for note in editor.notes]
+    history_size = len(editor._undo_stack)
+
+    assert editor.quantize_notes() is False
+    assert editor.notes == original
+    assert len(editor._undo_stack) == history_size
+    assert editor.status_label.text() == "composer.same_key_overlap"
+
+    editor.deleteLater()
+    app.processEvents()
+
+
+def test_composer_quantize_is_a_no_op_when_notes_are_already_aligned():
+    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    editor = CompositionEditorWidget(translate=_translate)
+    editor.notes = [
+        {"key": "q", "start": 0.25, "duration": 0.5},
+        {"key": "w", "start": 0.5, "duration": 0.5},
+    ]
+    editor._render()
+
+    assert editor.quantize_notes() is False
+    assert editor._undo_stack == []
+    assert editor.status_label.text() == "composer.quantize_unchanged"
+
+    editor.deleteLater()
+    app.processEvents()
+
