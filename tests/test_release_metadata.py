@@ -100,6 +100,7 @@ def test_semantic_version_tuple():
     [
         ("1.4.3", "1.4.4"),
         ("1.4.9", "1.5.0"),
+        ("1.5.9", "1.6.0"),
         ("1.9.9", "2.0.0"),
         ("2.0.0", "2.0.1"),
         ("1.10.9", "1.11.0"),
@@ -122,7 +123,8 @@ def test_prepare_release_moves_unreleased_notes_into_versioned_section():
     assert sections[0][0] == "1.5.2"
     assert "- Add build verification." in sections[0][1]
     assert "- Generate README metadata." in sections[0][1]
-    assert "Include the native Android companion as one APK" in sections[0][1]
+    assert "Publish Windows Full and Lite as separate downloads" in sections[0][1]
+    assert "AstraKeys-Android.apk" not in sections[0][1]
     assert "Unreleased" not in result
     assert "## 1.3.2" in result
 
@@ -169,7 +171,7 @@ def test_prepare_release_creates_section_when_unreleased_is_missing():
     result = prepare_changelog_for_release(existing, "1.5.2")
     sections = changelog_sections(result)
     assert sections[0][0] == "1.5.2"
-    assert "Include the native Android companion as one APK" in sections[0][1]
+    assert "Publish Windows Full and Lite as separate downloads" in sections[0][1]
     assert "## 1.5.1" in result
 
 
