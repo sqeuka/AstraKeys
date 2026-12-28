@@ -188,5 +188,10 @@ def test_replacement_script_waits_for_current_pid_and_rolls_back_failed_swaps(
     assert 'if not exist ".AstraKeys-lite-12345-update.exe" goto rollback' in script
     assert 'if exist ".AstraKeys-lite-12345-update.exe" goto rollback' in script
     assert 'move /y "AstraKeys-full.exe.bak" "AstraKeys-full.exe"' in script
+    assert 'if /I not "AstraKeys-lite.exe"=="AstraKeys-full.exe" (' in script
+    assert 'move /y "AstraKeys-lite.exe" "AstraKeys-lite.exe.update.bak"' in script
+    assert 'move /y "AstraKeys-lite.exe.update.bak" "AstraKeys-lite.exe"' in script
+    assert 'if exist "AstraKeys-lite.exe" del /f /q "AstraKeys-lite.exe" >nul 2>&1' in script
+
     assert 'if exist "AstraKeys-full.exe" start "" "AstraKeys-full.exe"' in script
 
