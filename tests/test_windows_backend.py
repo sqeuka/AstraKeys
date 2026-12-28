@@ -411,7 +411,10 @@ def test_window_backend_checks_cached_roblox_pid_without_reopening_process_image
 
     gui.foreground = 3
     assert backend.is_roblox_foreground() is False
-    assert process_name_calls == [1, 2, 3]
+    # Foreground checks use the cached trusted Roblox PID and must not reopen
+    # process images for every playback event.
+    assert process_name_calls == [3, 1, 2]
+    assert process_id_calls == [1, 1, 1, 3]
 
 
 def test_window_backend_rejects_replaced_foreground_process_pid():
