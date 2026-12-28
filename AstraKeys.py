@@ -193,7 +193,7 @@ except Exception:  # noqa: BLE001 - external MIDI output is optional
 #                            CONSTANTS
 # ═══════════════════════════════════════════════════════════════════
 
-CURRENT_VERSION = "1.5.9"
+CURRENT_VERSION = "1.6.0"
 GITHUB_OWNER = "sqeuka"
 GITHUB_REPO = "AstraKeys"
 BUILD_FLAVOR = _BUILD_FLAVOR if _BUILD_FLAVOR in {"full", "lite"} else "full"

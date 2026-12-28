@@ -30,7 +30,7 @@
 
 <sub>
 <!-- ASTRAKEYS:VERSION:START -->
-<img src="https://img.shields.io/badge/version-v1.5.9-d4af37?style=flat-square&labelColor=0a0a0a" alt="Version v1.5.9">
+<img src="https://img.shields.io/badge/version-v1.6.0-d4af37?style=flat-square&labelColor=0a0a0a" alt="Version v1.6.0">
 <!-- ASTRAKEYS:VERSION:END -->
 <img src="https://img.shields.io/badge/Windows_10/11-0078D6?style=flat-square&logo=windows11&logoColor=white&labelColor=0a0a0a" alt="Windows 10/11">
 <img src="https://img.shields.io/badge/Python_3.10+-3776AB?style=flat-square&logo=python&logoColor=white&labelColor=0a0a0a" alt="Python 3.10+">
@@ -72,15 +72,11 @@
 ## 🆕 What's new
 
 <!-- ASTRAKEYS:CHANGELOG:START -->
-<p><strong>Current version: <code>v1.5.9</code></strong> · <a href="CHANGELOG.md">Full changelog</a></p>
+<p><strong>Current version: <code>v1.6.0</code></strong> · <a href="CHANGELOG.md">Full changelog</a></p>
 
-### v1.5.9
+### v1.6.0
 
-- Move Standard MIDI File import and export into the native Rust core, retaining multi-track tempo maps, SMPTE timing, running status, sustain pedal and controller handling; source runs retain a standard-library fallback.
-- Switch MIDI device output to python-rtmidi directly and remove Mido and MIDIUtil from runtime dependencies.
-- Replace requests with a standard-library HTTP client and remove the unused requests/urllib3 dependency stack and bundled certifi data.
-- Exclude unused Qt WebEngine DevTools resources from packages while preserving the browser resources required by Full.
-- Reduce package sizes versus v1.5.8 by approximately 1.3 MiB per Windows edition, 1.6 MiB per Linux edition, 12.8 MiB for macOS Full and 1.7 MiB for macOS Lite.
+- Publish Windows Full and Lite as separate downloads, each with a SHA-256 checksum and build manifest.
 <!-- ASTRAKEYS:CHANGELOG:END -->
 
 <br>

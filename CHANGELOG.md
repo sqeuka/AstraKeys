@@ -6,6 +6,10 @@
 
 
 
+
+## 1.6.0
+
+- Publish Windows Full and Lite as separate downloads, each with a SHA-256 checksum and build manifest.
 ## 1.5.9
 
 
