@@ -51,9 +51,15 @@ def _contrast_ratio(first, second):
 
 def test_light_palette_maintains_readable_text_and_accent_contrast():
     theme = THEMES["light"]
+    light_surfaces = (
+        "bg", "bg_alt", "panel", "panel_alt", "input"
+    )
     for field in ("text", "text_muted", "text_dim", "accent", "accent_hover"):
-        assert _contrast_ratio(theme[field], theme["bg"]) >= 4.5, field
-        assert _contrast_ratio(theme[field], theme["panel"]) >= 4.5, field
+        for surface in light_surfaces:
+            assert _contrast_ratio(theme[field], theme[surface]) >= 4.5, (
+                field,
+                surface,
+            )
 
     assert _contrast_ratio(theme["accent_text"], theme["accent"]) >= 4.5
     assert _contrast_ratio(theme["accent_text"], theme["accent_hover"]) >= 4.5
