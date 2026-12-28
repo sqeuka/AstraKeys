@@ -283,6 +283,7 @@ def test_runtime_auto_closes_resources_when_overdue_worker_eventually_exits():
 
     assert not worker.is_alive()
     assert host.resource_close_calls == 1
+    assert host.release_calls == 2
 
 
 def test_runtime_retries_failed_output_release_before_closing_devices():
