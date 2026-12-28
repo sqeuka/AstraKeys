@@ -409,12 +409,20 @@ def test_window_backend_checks_cached_roblox_pid_without_reopening_process_image
     assert process_name_calls == [3, 1, 2]
     assert process_id_calls == [1, 1, 1]
 
-    gui.foreground = 3
+    # A browser can title its window "Roblox". It must be rejected by
+    # process identity without re-opening process images on the hot path.
+    gui.windows[7] = {
+        "title": "Roblox",
+        "visible": True,
+        "minimized": False,
+        "bounds": (0, 0, 1000, 700),
+        "class": "Browser",
+    }
+    process_ids[7] = 707
+    gui.foreground = 7
     assert backend.is_roblox_foreground() is False
-    # Foreground checks use the cached trusted Roblox PID and must not reopen
-    # process images for every playback event.
     assert process_name_calls == [3, 1, 2]
-    assert process_id_calls == [1, 1, 1, 3]
+    assert process_id_calls == [1, 1, 1, 7]
 
 
 def test_window_backend_rejects_replaced_foreground_process_pid():
