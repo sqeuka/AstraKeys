@@ -609,6 +609,7 @@ def convert_midi_file(
 ) -> ConversionResult:
     """Read and convert a MIDI/KAR file."""
     options = options or ConversionOptions()
+    options.validate()
     notes = read_midi(
         path,
         include_drums=options.include_drums,
