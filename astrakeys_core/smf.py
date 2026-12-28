@@ -362,6 +362,8 @@ def _normalize_notes(notes: Iterable[Sequence[float]]) -> list[tuple[int, int, f
 
 def _round_smf_tick(value: float) -> int:
     """Round a non-negative SMF tick like Rust f64::round (half away from zero)."""
+    if not math.isfinite(value) or value < 0:
+        raise ValueError("MIDI tick value must be finite and non-negative")
     return math.floor(value + 0.5)
 
 
