@@ -192,3 +192,10 @@ def test_python_writer_rounds_half_microsecond_tempo_like_rust(monkeypatch):
     )
     assert tempo == 500_001
 
+def test_python_writer_rejects_tick_overflow_with_a_value_error(monkeypatch):
+    from astrakeys_core import native_playback
+
+    monkeypatch.setattr(native_playback, "_NATIVE_LIBRARY", None)
+    with pytest.raises(ValueError, match="tick value"):
+        encode_midi_file([(60, 1e308, 0.5, 96)], bpm=120)
+
