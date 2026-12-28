@@ -126,3 +126,25 @@ def test_native_writer_round_trips_into_native_parser(tmp_path: Path):
     assert events[1][1:] == (2, 0, 53, 0)
     assert events[1][0] == pytest.approx(0.5)
     assert end_time == pytest.approx(0.5)
+
+def test_midi_writer_preserves_existing_file_when_atomic_replace_fails(
+    tmp_path: Path,
+    monkeypatch,
+):
+    from astrakeys_core import smf
+
+    target = tmp_path / "existing.mid"
+    original = b"previous valid MIDI"
+    target.write_bytes(original)
+
+    def fail_replace(_source, _destination):
+        raise OSError("target is temporarily locked")
+
+    monkeypatch.setattr(smf.os, "replace", fail_replace)
+
+    with pytest.raises(OSError, match="temporarily locked"):
+        write_midi_file(target, [(60, 0.0, 0.5, 96)], bpm=120)
+
+    assert target.read_bytes() == original
+    assert list(tmp_path.iterdir()) == [target]
+

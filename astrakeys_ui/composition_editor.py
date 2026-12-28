@@ -115,8 +115,10 @@ class PianoRollWidget(QtWidgets.QWidget):
     """Scrollable piano-roll canvas displaying notes as timed coloured blocks."""
 
     note_selected = QtCore.pyqtSignal(int)
+    notes_selected = QtCore.pyqtSignal(object, int)
     note_drag_started = QtCore.pyqtSignal(int)
     note_dragged = QtCore.pyqtSignal(int, float, str)
+    notes_dragged = QtCore.pyqtSignal(object)
     note_drag_finished = QtCore.pyqtSignal()
     step_selected = QtCore.pyqtSignal(float)
 
@@ -129,9 +131,14 @@ class PianoRollWidget(QtWidgets.QWidget):
         super().__init__(parent)
         self.entries = _piano_entries()
         self.notes = []
+        self._note_order = []
+        self._note_starts = []
+        self._max_note_duration = 0.0
         self.selected_index = -1
+        self.selected_indices = set()
         self.next_step = 0
         self.steps = 16
+        self.snap_beats = 0.25
         self._rows = {
             key: index
             for index, (key, _pitch, _black) in enumerate(
@@ -153,19 +160,64 @@ class PianoRollWidget(QtWidgets.QWidget):
             ]
             + [float(self.next_step)]
         )
-        self.steps = min(max(16, math.ceil(used_steps)), 256)
+        self.steps = min(max(16, math.ceil(used_steps)), 100_001)
         self.setMinimumSize(
             self.LEFT + self.steps * self.STEP_WIDTH + 8,
             self.TOP + len(self._ordered_keys) * self.ROW_HEIGHT + 8,
         )
         self.resize(self.minimumSizeHint())
 
-    def set_composition(self, notes, next_step, selected_index=-1):
+    def set_composition(
+        self,
+        notes,
+        next_step,
+        selected_index=-1,
+        selected_indices=None,
+    ):
         self.notes = list(notes)
+        self._note_order = sorted(
+            (
+                float(note["start"]),
+                index,
+                float(note["duration"]),
+            )
+            for index, note in enumerate(self.notes)
+        )
+        self._note_starts = [entry[0] for entry in self._note_order]
+        self._max_note_duration = max(
+            (entry[2] for entry in self._note_order),
+            default=0.0,
+        )
         self.next_step = max(0.0, float(next_step))
         self.selected_index = int(selected_index)
+        if selected_indices is None:
+            selected_indices = (
+                [self.selected_index]
+                if 0 <= self.selected_index < len(self.notes)
+                else []
+            )
+        self.selected_indices = {
+            int(index)
+            for index in selected_indices
+            if 0 <= int(index) < len(self.notes)
+        }
         self._refresh_size()
         self.update()
+
+    def set_snap_beats(self, snap_beats):
+        value = float(snap_beats)
+        if not math.isfinite(value) or not 0 < value <= 1:
+            raise ValueError("snap grid must be between 0 and 1 beat")
+        self.snap_beats = value
+        self.update()
+
+    def _snap_beat(self, beat, *, direction="nearest"):
+        units = float(beat) / self.snap_beats
+        if direction == "ceil":
+            units = math.ceil(units - 1e-9)
+        else:
+            units = round(units)
+        return round(units * self.snap_beats, 6)
 
     def minimumSizeHint(self):
         return QtCore.QSize(
@@ -173,7 +225,7 @@ class PianoRollWidget(QtWidgets.QWidget):
             self.TOP + len(self._ordered_keys) * self.ROW_HEIGHT + 8,
         )
 
-    def paintEvent(self, _event):
+    def paintEvent(self, event):
         painter = QtGui.QPainter(self)
         painter.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
         background = self.palette().color(QtGui.QPalette.ColorRole.Base)
@@ -197,11 +249,31 @@ class PianoRollWidget(QtWidgets.QWidget):
             painter.setPen(QtGui.QPen(self.palette().color(QtGui.QPalette.ColorRole.Mid), 1))
             painter.drawLine(self.LEFT, int(y), self.width(), int(y))
 
-        for subdivision in range(self.steps * 4 + 1):
-            beat = subdivision / 4
+        subdivisions_per_beat = max(1, round(1.0 / self.snap_beats))
+        clip = event.rect()
+        visible_left = max(self.LEFT, clip.left())
+        visible_right = min(self.width(), clip.right())
+        first_subdivision = max(
+            0,
+            math.floor(
+                (visible_left - self.LEFT)
+                * subdivisions_per_beat
+                / self.STEP_WIDTH
+            ),
+        )
+        last_subdivision = min(
+            self.steps * subdivisions_per_beat,
+            math.ceil(
+                (visible_right - self.LEFT)
+                * subdivisions_per_beat
+                / self.STEP_WIDTH
+            ),
+        )
+        for subdivision in range(first_subdivision, last_subdivision + 1):
+            beat = subdivision / subdivisions_per_beat
             x = self.LEFT + beat * self.STEP_WIDTH
-            is_beat = subdivision % 4 == 0
-            is_bar = subdivision % 16 == 0
+            is_beat = subdivision % subdivisions_per_beat == 0
+            is_bar = subdivision % (subdivisions_per_beat * 4) == 0
             color = (
                 accent
                 if is_bar
@@ -227,7 +299,21 @@ class PianoRollWidget(QtWidgets.QWidget):
         painter.setPen(QtGui.QPen(accent, 2, QtCore.Qt.PenStyle.DashLine))
         painter.drawLine(int(playhead_x), self.TOP, int(playhead_x), self.height())
 
-        for index, note in enumerate(self.notes):
+        visible_start_beat = max(
+            0.0,
+            (clip.left() - self.LEFT) / self.STEP_WIDTH,
+        )
+        visible_end_beat = max(
+            visible_start_beat,
+            (clip.right() - self.LEFT) / self.STEP_WIDTH,
+        )
+        first_note = bisect_right(
+            self._note_starts,
+            visible_start_beat - self._max_note_duration - 1e-9,
+        )
+        last_note = bisect_right(self._note_starts, visible_end_beat)
+        for _start, index, _duration in self._note_order[first_note:last_note]:
+            note = self.notes[index]
             row = self._rows.get(note["key"])
             if row is None:
                 continue
@@ -236,7 +322,7 @@ class PianoRollWidget(QtWidgets.QWidget):
             width = max(8.0, float(note["duration"]) * self.STEP_WIDTH - 4)
             rect = QtCore.QRectF(x, y, width, self.ROW_HEIGHT - 4)
             fill = QtGui.QColor(accent)
-            if index == self.selected_index:
+            if index in self.selected_indices:
                 fill = fill.lighter(145)
             painter.setPen(QtGui.QPen(fill.darker(125), 1))
             painter.setBrush(fill)
@@ -251,15 +337,21 @@ class PianoRollWidget(QtWidgets.QWidget):
         point = event.position()
         x = point.x()
         y = point.y()
-        step = max(
-            0.0,
-            round(((x - self.LEFT) / self.STEP_WIDTH) * 4) / 4,
-        )
+        step = self._snap_beat((x - self.LEFT) / self.STEP_WIDTH)
         if step >= self.steps:
             step = max(0.0, float(self.steps - 1))
 
         selected = -1
-        for index, note in enumerate(self.notes):
+        clicked_beat = max(0.0, (x - self.LEFT) / self.STEP_WIDTH)
+        first_note = bisect_right(
+            self._note_starts,
+            clicked_beat - self._max_note_duration - 1e-9,
+        )
+        last_note = bisect_right(self._note_starts, clicked_beat + 1e-9)
+        for _start, index, _duration in reversed(
+            self._note_order[first_note:last_note]
+        ):
+            note = self.notes[index]
             row = self._rows.get(note["key"])
             if row is None:
                 continue
@@ -270,14 +362,43 @@ class PianoRollWidget(QtWidgets.QWidget):
             if left <= x <= right and top <= y <= bottom:
                 selected = index
                 break
-        if selected >= 0:
-            self.note_selected.emit(selected)
-            note = self.notes[selected]
+
+        control_pressed = bool(
+            event.modifiers() & QtCore.Qt.KeyboardModifier.ControlModifier
+        )
+        if selected >= 0 and control_pressed:
+            indices = set(self.selected_indices)
+            if selected in indices:
+                indices.remove(selected)
+            else:
+                indices.add(selected)
+            primary = (
+                selected
+                if selected in indices
+                else (max(indices) if indices else -1)
+            )
+            self._drag_context = None
+            self._drag_changed = False
+            self.notes_selected.emit(sorted(indices), primary)
+        elif selected >= 0:
+            if selected not in self.selected_indices:
+                self.note_selected.emit(selected)
+                selected_indices = [selected]
+            else:
+                selected_indices = sorted(self.selected_indices)
+                if selected != self.selected_index:
+                    self.notes_selected.emit(selected_indices, selected)
             self._drag_context = (
-                selected,
+                selected_indices,
                 point,
-                float(note["start"]),
-                str(note["key"]),
+                [
+                    (
+                        index,
+                        float(self.notes[index]["start"]),
+                        str(self.notes[index]["key"]),
+                    )
+                    for index in selected_indices
+                ],
             )
             self._drag_changed = False
         elif x >= self.LEFT:
@@ -291,28 +412,60 @@ class PianoRollWidget(QtWidgets.QWidget):
         ):
             super().mouseMoveEvent(event)
             return
-        index, origin, original_start, original_key = self._drag_context
+        indices, origin, original_notes = self._drag_context
         point = event.position()
-        beat_delta = round(
-            ((point.x() - origin.x()) / self.STEP_WIDTH) * 4
-        ) / 4
-        original_row = self._rows.get(original_key, 0)
-        row_delta = round((point.y() - origin.y()) / self.ROW_HEIGHT)
-        target_row = max(
-            0, min(len(self._ordered_keys) - 1, original_row + row_delta)
+        beat_delta = self._snap_beat(
+            (point.x() - origin.x()) / self.STEP_WIDTH
         )
-        new_start = max(0.0, original_start + beat_delta)
-        new_key = self._ordered_keys[target_row]
-        note = self.notes[index]
-        if (
-            abs(new_start - float(note["start"])) < 0.001
-            and new_key == note["key"]
-        ):
+        row_delta = round((point.y() - origin.y()) / self.ROW_HEIGHT)
+
+        is_group_drag = len(original_notes) > 1
+        if is_group_drag:
+            earliest_start = min(start for _index, start, _key in original_notes)
+            beat_delta = max(
+                beat_delta,
+                self._snap_beat(-earliest_start, direction="ceil"),
+            )
+            top_limit = -min(
+                self._rows.get(key, 0) for _index, _start, key in original_notes
+            )
+            bottom_limit = min(
+                len(self._ordered_keys) - 1 - self._rows.get(key, 0)
+                for _index, _start, key in original_notes
+            )
+            row_delta = max(top_limit, min(bottom_limit, row_delta))
+
+        updates = []
+        for index, original_start, original_key in original_notes:
+            original_row = self._rows.get(original_key, 0)
+            target_row = max(
+                0,
+                min(len(self._ordered_keys) - 1, original_row + row_delta),
+            )
+            moved_start = max(0.0, original_start + beat_delta)
+            new_start = (
+                round(moved_start, 6)
+                if is_group_drag
+                else self._snap_beat(moved_start)
+            )
+            new_key = self._ordered_keys[target_row]
+            current = self.notes[index]
+            if (
+                abs(new_start - float(current["start"])) >= 0.001
+                or new_key != current["key"]
+            ):
+                updates.append((index, new_start, new_key))
+
+        if not updates:
             return
         if not self._drag_changed:
-            self.note_drag_started.emit(index)
+            self.note_drag_started.emit(indices[0])
             self._drag_changed = True
-        self.note_dragged.emit(index, new_start, new_key)
+        if len(indices) == 1:
+            index, start, key = updates[0]
+            self.note_dragged.emit(index, start, key)
+        else:
+            self.notes_dragged.emit(updates)
 
     def mouseReleaseEvent(self, event):
         self._drag_context = None
@@ -333,7 +486,10 @@ class CompositionEditorWidget(QtWidgets.QWidget):
         self.notes = []
         self.next_step = 0
         self.selected_index = -1
+        self.selected_indices = []
         self._undo_stack = []
+        self._redo_stack = []
+        self._clipboard = None
         self._syncing_duration = False
         self._drag_in_progress = False
         self._drag_snapshot_saved = False
@@ -365,7 +521,8 @@ class CompositionEditorWidget(QtWidgets.QWidget):
         self.duration_caption = QtWidgets.QLabel(self._tr("composer.duration"))
         header.addWidget(self.duration_caption)
         self.duration_spin = QtWidgets.QDoubleSpinBox()
-        self.duration_spin.setRange(0.25, 4.0)
+        self.duration_spin.setRange(0.125, 4.0)
+        self.duration_spin.setDecimals(3)
         self.duration_spin.setSingleStep(0.25)
         self.duration_spin.setValue(1.0)
         self.duration_spin.setSuffix(
@@ -396,6 +553,19 @@ class CompositionEditorWidget(QtWidgets.QWidget):
         self.roll_title = QtWidgets.QLabel(self._tr("composer.roll_title"))
         self.roll_title.setObjectName("section_label")
         roll_header.addWidget(self.roll_title)
+        self.grid_caption = QtWidgets.QLabel(self._tr("composer.grid"))
+        roll_header.addWidget(self.grid_caption)
+        self.grid_combo = QtWidgets.QComboBox()
+        for label, beats in (
+            ("1/4", 1.0),
+            ("1/8", 0.5),
+            ("1/16", 0.25),
+            ("1/32", 0.125),
+        ):
+            self.grid_combo.addItem(label, beats)
+        self.grid_combo.setCurrentIndex(2)
+        self.grid_combo.setFixedWidth(76)
+        roll_header.addWidget(self.grid_combo)
         self.playhead_label = QtWidgets.QLabel(self._tr("composer.step", step=1))
         self.playhead_label.setObjectName("status_normal")
         roll_header.addStretch(1)
@@ -408,9 +578,13 @@ class CompositionEditorWidget(QtWidgets.QWidget):
         self.roll_scroll.setMinimumHeight(250)
         self.roll = PianoRollWidget()
         self.roll_scroll.setWidget(self.roll)
+        self.grid_combo.currentIndexChanged.connect(self._change_grid)
+        self._change_grid(self.grid_combo.currentIndex())
         self.roll.note_selected.connect(self._select_note)
+        self.roll.notes_selected.connect(self._select_notes)
         self.roll.note_drag_started.connect(self._begin_note_drag)
         self.roll.note_dragged.connect(self._move_note)
+        self.roll.notes_dragged.connect(self._move_notes)
         self.roll.note_drag_finished.connect(self._end_note_drag)
         self.roll.step_selected.connect(self._select_step)
         root.addWidget(self.roll_scroll, 1)
@@ -419,6 +593,15 @@ class CompositionEditorWidget(QtWidgets.QWidget):
         self.undo_btn = QtWidgets.QPushButton(self._tr("composer.undo"))
         self.undo_btn.clicked.connect(self.undo)
         tools.addWidget(self.undo_btn)
+        self.redo_btn = QtWidgets.QPushButton(self._tr("composer.redo"))
+        self.redo_btn.clicked.connect(self.redo)
+        tools.addWidget(self.redo_btn)
+        self.copy_btn = QtWidgets.QPushButton(self._tr("composer.copy"))
+        self.copy_btn.clicked.connect(self.copy_selected)
+        tools.addWidget(self.copy_btn)
+        self.paste_btn = QtWidgets.QPushButton(self._tr("composer.paste"))
+        self.paste_btn.clicked.connect(self.paste_note)
+        tools.addWidget(self.paste_btn)
         self.delete_btn = QtWidgets.QPushButton(self._tr("composer.delete_note"))
         self.delete_btn.clicked.connect(self.delete_selected)
         tools.addWidget(self.delete_btn)
@@ -440,15 +623,60 @@ class CompositionEditorWidget(QtWidgets.QWidget):
         root.addWidget(self.status_label)
         self._render()
 
+    def _change_grid(self, _index):
+        snap_beats = self.grid_combo.currentData()
+        if snap_beats is None:
+            return
+        snap_beats = float(snap_beats)
+        self.roll.set_snap_beats(snap_beats)
+        self.duration_spin.setSingleStep(snap_beats)
+
+    def _capture_history_state(self):
+        selected_duration = (
+            float(self.notes[self.selected_index]["duration"])
+            if 0 <= self.selected_index < len(self.notes)
+            else float(self.duration_spin.value())
+        )
+        return (
+            copy.deepcopy(self.notes),
+            float(self.next_step),
+            int(self.selected_index),
+            list(self.selected_indices),
+            selected_duration,
+        )
+
+    def _restore_history_state(self, state):
+        notes, next_step, selected_index, selected_indices, duration = state
+        self.notes = notes
+        self.next_step = max(0.0, float(next_step))
+        self.selected_index = (
+            int(selected_index)
+            if 0 <= int(selected_index) < len(self.notes)
+            else -1
+        )
+        self.selected_indices = sorted({
+            int(index)
+            for index in selected_indices
+            if 0 <= int(index) < len(self.notes)
+        })
+        if self.selected_index not in self.selected_indices:
+            self.selected_index = (
+                self.selected_indices[-1] if self.selected_indices else -1
+            )
+        self._syncing_duration = True
+        self.duration_spin.setValue(float(duration))
+        self._syncing_duration = False
+
     def _snapshot(self):
-        self._undo_stack.append((copy.deepcopy(self.notes), self.next_step))
+        self._undo_stack.append(self._capture_history_state())
         if len(self._undo_stack) > 100:
             self._undo_stack.pop(0)
+        self._redo_stack.clear()
 
     def _add_from_keyboard(self, key, modifiers):
         note = {
             "key": key,
-            "start": self.next_step,
+            "start": self.roll._snap_beat(self.next_step),
             "duration": float(self.duration_spin.value()),
         }
         candidate = [*self.notes, note]
@@ -461,24 +689,41 @@ class CompositionEditorWidget(QtWidgets.QWidget):
         self._snapshot()
         self.notes.append(note)
         if not (modifiers & QtCore.Qt.KeyboardModifier.ControlModifier):
-            self.next_step += 1
+            self.next_step = round(note["start"] + 1.0, 6)
         self.selected_index = len(self.notes) - 1
+        self.selected_indices = [self.selected_index]
         self._render()
         self.status_label.setText(
             self._tr("composer.note_added", key=key, step=self.next_step + 1)
         )
 
     def _select_note(self, index):
-        self.selected_index = int(index)
-        self.next_step = float(self.notes[index]["start"])
-        self._syncing_duration = True
-        self.duration_spin.setValue(float(self.notes[index]["duration"]))
-        self._syncing_duration = False
+        self._select_notes([int(index)], int(index))
+
+    def _select_notes(self, indices, primary_index=-1):
+        self.selected_indices = sorted({
+            int(index)
+            for index in indices
+            if 0 <= int(index) < len(self.notes)
+        })
+        self.selected_index = (
+            int(primary_index)
+            if int(primary_index) in self.selected_indices
+            else (self.selected_indices[-1] if self.selected_indices else -1)
+        )
+        if 0 <= self.selected_index < len(self.notes):
+            selected_note = self.notes[self.selected_index]
+            self.next_step = float(selected_note["start"])
+            self._syncing_duration = True
+            self.duration_spin.setValue(float(selected_note["duration"]))
+            self._syncing_duration = False
         self._render()
 
     def _apply_selected_duration(self, duration):
-        if self._syncing_duration or not (
-            0 <= self.selected_index < len(self.notes)
+        if (
+            self._syncing_duration
+            or len(self.selected_indices) > 1
+            or not 0 <= self.selected_index < len(self.notes)
         ):
             return
         if abs(
@@ -511,23 +756,32 @@ class CompositionEditorWidget(QtWidgets.QWidget):
         self._drag_snapshot_saved = False
 
     def _move_note(self, index, start, key):
-        index = int(index)
-        if not 0 <= index < len(self.notes):
-            return
+        self._move_notes([(int(index), float(start), str(key))])
+
+    def _move_notes(self, updates):
         candidate = copy.deepcopy(self.notes)
-        candidate[index]["start"] = round(max(0.0, float(start)), 2)
-        candidate[index]["key"] = str(key)
+        changed = False
+        for index, start, key in updates:
+            index = int(index)
+            if not 0 <= index < len(candidate):
+                return
+            new_start = self.roll._snap_beat(max(0.0, float(start)))
+            new_key = str(key)
+            if (
+                abs(new_start - float(candidate[index]["start"])) >= 0.001
+                or new_key != candidate[index]["key"]
+            ):
+                candidate[index]["start"] = new_start
+                candidate[index]["key"] = new_key
+                changed = True
+        if not changed:
+            return
         try:
             validate_no_same_key_overlaps(candidate)
         except ValueError:
             self.status_label.setText(self._tr("composer.same_key_overlap"))
             return
 
-        if (
-            abs(candidate[index]["start"] - float(self.notes[index]["start"])) < 0.001
-            and candidate[index]["key"] == self.notes[index]["key"]
-        ):
-            return
         if self._drag_in_progress:
             if not self._drag_snapshot_saved:
                 self._snapshot()
@@ -536,31 +790,172 @@ class CompositionEditorWidget(QtWidgets.QWidget):
             self._snapshot()
 
         self.notes = candidate
-        if index == self.selected_index:
-            self.next_step = float(self.notes[index]["start"])
+        if self.selected_index in {
+            int(index) for index, _start, _key in updates
+        }:
+            self.next_step = float(self.notes[self.selected_index]["start"])
             self._syncing_duration = True
-            self.duration_spin.setValue(float(self.notes[index]["duration"]))
+            self.duration_spin.setValue(
+                float(self.notes[self.selected_index]["duration"])
+            )
             self._syncing_duration = False
         self._render()
 
     def _select_step(self, step):
-        self.next_step = max(0.0, float(step))
+        self.next_step = self.roll._snap_beat(max(0.0, float(step)))
         self.selected_index = -1
+        self.selected_indices = []
         self._render()
 
     def undo(self):
         if not self._undo_stack:
             return
-        self.notes, self.next_step = self._undo_stack.pop()
-        self.selected_index = -1
+        self._redo_stack.append(self._capture_history_state())
+        self._restore_history_state(self._undo_stack.pop())
         self._render()
 
+    def redo(self):
+        if not self._redo_stack:
+            return
+        self._undo_stack.append(self._capture_history_state())
+        if len(self._undo_stack) > 100:
+            self._undo_stack.pop(0)
+        self._restore_history_state(self._redo_stack.pop())
+        self._render()
+
+    def copy_selected(self):
+        selected = [
+            index for index in self.selected_indices
+            if 0 <= index < len(self.notes)
+        ]
+        if not selected and 0 <= self.selected_index < len(self.notes):
+            selected = [self.selected_index]
+        if not selected:
+            self.status_label.setText(self._tr("composer.select_note_to_copy"))
+            return
+
+        ordered = sorted(
+            selected,
+            key=lambda index: (
+                float(self.notes[index]["start"]),
+                index,
+            ),
+        )
+        if len(ordered) == 1:
+            self._clipboard = copy.deepcopy(self.notes[ordered[0]])
+            self.status_label.setText(self._tr("composer.note_copied"))
+        else:
+            base_start = min(float(self.notes[index]["start"]) for index in ordered)
+            self._clipboard = [
+                {
+                    "key": self.notes[index]["key"],
+                    "offset": round(float(self.notes[index]["start"]) - base_start, 6),
+                    "duration": float(self.notes[index]["duration"]),
+                }
+                for index in ordered
+            ]
+            self.status_label.setText(
+                self._tr("composer.notes_copied", count=len(ordered))
+            )
+        self._render()
+
+    def paste_note(self):
+        if self._clipboard is None:
+            self.status_label.setText(self._tr("composer.clipboard_empty"))
+            return
+
+        if isinstance(self._clipboard, list):
+            clipboard_notes = copy.deepcopy(self._clipboard)
+        else:
+            clipboard_notes = [
+                {
+                    "key": self._clipboard["key"],
+                    "offset": 0.0,
+                    "duration": float(self._clipboard["duration"]),
+                }
+            ]
+
+        selected = [
+            index for index in self.selected_indices
+            if 0 <= index < len(self.notes)
+        ]
+        if not selected and 0 <= self.selected_index < len(self.notes):
+            selected = [self.selected_index]
+        if selected:
+            selection_end = max(
+                float(self.notes[index]["start"])
+                + float(self.notes[index]["duration"])
+                for index in selected
+            )
+            start = self.roll._snap_beat(
+                max(float(self.next_step), selection_end),
+                direction="ceil",
+            )
+        else:
+            start = self.roll._snap_beat(max(0.0, float(self.next_step)))
+
+        pasted_notes = [
+            {
+                "key": note["key"],
+                "start": round(start + float(note["offset"]), 6),
+                "duration": float(note["duration"]),
+            }
+            for note in clipboard_notes
+        ]
+        candidate = [*self.notes, *pasted_notes]
+        try:
+            validate_no_same_key_overlaps(candidate)
+        except ValueError:
+            self.status_label.setText(self._tr("composer.same_key_overlap"))
+            return
+
+        self._snapshot()
+        first_index = len(self.notes)
+        self.notes = candidate
+        self.selected_indices = list(
+            range(first_index, first_index + len(pasted_notes))
+        )
+        self.selected_index = self.selected_indices[-1]
+        end = max(
+            float(note["start"]) + float(note["duration"])
+            for note in pasted_notes
+        )
+        self.next_step = round(max(start + 1.0, end), 6)
+        self._syncing_duration = True
+        self.duration_spin.setValue(
+            float(self.notes[self.selected_index]["duration"])
+        )
+        self._syncing_duration = False
+        self._render()
+        if len(pasted_notes) == 1:
+            note = pasted_notes[0]
+            self.status_label.setText(
+                self._tr(
+                    "composer.note_pasted",
+                    key=note["key"],
+                    step=self.next_step + 1,
+                )
+            )
+        else:
+            self.status_label.setText(
+                self._tr("composer.notes_pasted", count=len(pasted_notes))
+            )
+
     def delete_selected(self):
-        if not 0 <= self.selected_index < len(self.notes):
+        selected = sorted({
+            index
+            for index in self.selected_indices
+            if 0 <= index < len(self.notes)
+        }, reverse=True)
+        if not selected and 0 <= self.selected_index < len(self.notes):
+            selected = [self.selected_index]
+        if not selected:
             return
         self._snapshot()
-        self.notes.pop(self.selected_index)
+        for index in selected:
+            self.notes.pop(index)
         self.selected_index = -1
+        self.selected_indices = []
         self._render()
 
     def clear(self):
@@ -570,21 +965,36 @@ class CompositionEditorWidget(QtWidgets.QWidget):
         self.notes.clear()
         self.next_step = 0
         self.selected_index = -1
+        self.selected_indices = []
         self._render()
         self.status_label.setText(self._tr("composer.empty"))
 
     def _render(self):
         self.roll.set_composition(
-            self.notes, self.next_step, self.selected_index
+            self.notes,
+            self.next_step,
+            self.selected_index,
+            self.selected_indices,
+        )
+        self.roll_scroll.ensureVisible(
+            int(self.roll.LEFT + self.next_step * self.roll.STEP_WIDTH),
+            self.roll.TOP,
+            self.roll.STEP_WIDTH,
+            self.roll.ROW_HEIGHT,
         )
         self.playhead_label.setText(
             self._tr("composer.step", step=self.next_step + 1)
         )
         self.undo_btn.setEnabled(bool(self._undo_stack))
-        self.delete_btn.setEnabled(
+        self.redo_btn.setEnabled(bool(self._redo_stack))
+        has_selection = bool(self.selected_indices) or (
             0 <= self.selected_index < len(self.notes)
         )
+        self.copy_btn.setEnabled(has_selection)
+        self.paste_btn.setEnabled(self._clipboard is not None)
+        self.delete_btn.setEnabled(has_selection)
         self.clear_btn.setEnabled(bool(self.notes))
+        self.duration_spin.setEnabled(len(self.selected_indices) <= 1)
 
     def retranslate(self):
         current_default = self.name_edit.text() == self._default_name
@@ -600,7 +1010,11 @@ class CompositionEditorWidget(QtWidgets.QWidget):
         self._default_name = self._tr("composer.default_name")
         self.keyboard_hint.setText(self._tr("composer.keyboard_hint"))
         self.roll_title.setText(self._tr("composer.roll_title"))
+        self.grid_caption.setText(self._tr("composer.grid"))
         self.undo_btn.setText(self._tr("composer.undo"))
+        self.redo_btn.setText(self._tr("composer.redo"))
+        self.copy_btn.setText(self._tr("composer.copy"))
+        self.paste_btn.setText(self._tr("composer.paste"))
         self.delete_btn.setText(self._tr("composer.delete_note"))
         self.clear_btn.setText(self._tr("composer.clear"))
         self.save_midi_btn.setText(self._tr("composer.save_midi"))
