@@ -206,6 +206,7 @@ def perform_replacement_and_restart(new_file, target_name, is_frozen):
         raise RuntimeError("The current executable filename is not supported for self-update.")
 
     backup = current + ".bak"
+    target_backup = target_name + ".update.bak"
     process_id = os.getpid()
     new_name = os.path.basename(new_file_path)
     if not re.fullmatch(r"\.AstraKeys-(?:full|lite)-[0-9]+-update\.exe", new_name):
@@ -222,9 +223,16 @@ tasklist /fi "PID eq {process_id}" 2>nul | findstr /c:"{process_id}" >nul && (
   goto wait_for_exit
 )
 if exist "{backup}" del /f /q "{backup}" >nul 2>&1
+if exist "{target_backup}" del /f /q "{target_backup}" >nul 2>&1
 if exist "{current}" (
   move /y "{current}" "{backup}" >nul 2>&1
   if exist "{current}" goto rollback
+)
+if /I not "{target_name}"=="{current}" (
+  if exist "{target_name}" (
+    move /y "{target_name}" "{target_backup}" >nul 2>&1
+    if exist "{target_name}" goto rollback
+  )
 )
 if not exist "{new_name}" goto rollback
 move /y "{new_name}" "{target_name}" >nul 2>&1
@@ -233,9 +241,17 @@ if not exist "{target_name}" goto rollback
 start "" "{target_name}"
 if errorlevel 1 goto rollback
 if exist "{backup}" del /f /q "{backup}" >nul 2>&1
+if exist "{target_backup}" del /f /q "{target_backup}" >nul 2>&1
 goto finish
 
 :rollback
+if /I not "{target_name}"=="{current}" (
+  if exist "{target_backup}" (
+    move /y "{target_backup}" "{target_name}" >nul 2>&1
+  ) else (
+    if exist "{target_name}" del /f /q "{target_name}" >nul 2>&1
+  )
+)
 if exist "{backup}" (
   move /y "{backup}" "{current}" >nul 2>&1
 )
