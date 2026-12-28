@@ -174,3 +174,21 @@ def test_python_and_native_writers_are_byte_identical_at_half_tick_boundaries(
 
     assert fallback_bytes == native_bytes
 
+def test_python_writer_rounds_half_microsecond_tempo_like_rust(monkeypatch):
+    from astrakeys_core import native_playback
+
+    monkeypatch.setattr(native_playback, "_NATIVE_LIBRARY", None)
+    half_microsecond_tempo_bpm = 60_000_000.0 / 500_000.5
+    data = encode_midi_file(
+        [(60, 0.0, 0.5, 96)],
+        bpm=half_microsecond_tempo_bpm,
+    )
+    midi = mido.MidiFile(file=io.BytesIO(data))
+
+    tempo = next(
+        message.tempo
+        for message in midi.tracks[0]
+        if message.type == "set_tempo"
+    )
+    assert tempo == 500_001
+
