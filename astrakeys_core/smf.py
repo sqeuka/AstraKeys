@@ -420,7 +420,7 @@ def write_midi_file(path: str | Path, notes: Iterable[Sequence[float]], bpm: flo
     try:
         with tempfile.NamedTemporaryFile(
             mode="wb",
-            prefix=f".{target.name}.",
+            prefix=".astrakeys-midi-",
             suffix=".tmp",
             dir=target.parent,
             delete=False,
