@@ -206,6 +206,8 @@ def perform_replacement_and_restart(new_file, target_name, is_frozen):
         raise RuntimeError("The current executable filename is not supported for self-update.")
 
     backup = current + ".bak"
+    target_backup = target_name + ".update.bak"
+    process_id = os.getpid()
     new_name = os.path.basename(new_file_path)
     if not re.fullmatch(r"\.AstraKeys-(?:full|lite)-[0-9]+-update\.exe", new_name):
         raise RuntimeError("The temporary update filename is invalid.")
@@ -216,22 +218,51 @@ def perform_replacement_and_restart(new_file, target_name, is_frozen):
 setlocal
 cd /d "%~dp0"
 :wait_for_exit
-tasklist /fi "IMAGENAME eq {current}" 2>nul | findstr /i /c:"{current}" >nul && (
+tasklist /fi "PID eq {process_id}" 2>nul | findstr /c:"{process_id}" >nul && (
   timeout /t 1 /nobreak >nul
   goto wait_for_exit
 )
 if exist "{backup}" del /f /q "{backup}" >nul 2>&1
-if exist "{current}" move /y "{current}" "{backup}" >nul 2>&1
-if exist "{new_name}" move /y "{new_name}" "{target_name}" >nul 2>&1
-if exist "{target_name}" (
-  start "" "{target_name}"
-  del /f /q "{backup}" >nul 2>&1
-) else (
-  if exist "{backup}" (
-    move /y "{backup}" "{current}" >nul 2>&1
-    start "" "{current}"
+if exist "{target_backup}" del /f /q "{target_backup}" >nul 2>&1
+set "target_existed=0"
+set "target_swap_started=0"
+if exist "{current}" (
+  move /y "{current}" "{backup}" >nul 2>&1
+  if exist "{current}" goto rollback
+)
+set "target_swap_started=1"
+if /I not "{target_name}"=="{current}" (
+  if exist "{target_name}" (
+    set "target_existed=1"
+    move /y "{target_name}" "{target_backup}" >nul 2>&1
+    if exist "{target_name}" goto rollback
   )
 )
+if not exist "{new_name}" goto rollback
+move /y "{new_name}" "{target_name}" >nul 2>&1
+if exist "{new_name}" goto rollback
+if not exist "{target_name}" goto rollback
+start "" "{target_name}"
+if errorlevel 1 goto rollback
+if exist "{backup}" del /f /q "{backup}" >nul 2>&1
+if exist "{target_backup}" del /f /q "{target_backup}" >nul 2>&1
+goto finish
+
+:rollback
+if "%target_swap_started%"=="1" if /I not "{target_name}"=="{current}" (
+  if exist "{target_backup}" (
+    move /y "{target_backup}" "{target_name}" >nul 2>&1
+  ) else (
+    if "%target_existed%"=="0" if exist "{target_name}" del /f /q "{target_name}" >nul 2>&1
+  )
+)
+if exist "{backup}" (
+  move /y "{backup}" "{current}" >nul 2>&1
+)
+if exist "{current}" start "" "{current}"
+if exist "{new_name}" del /f /q "{new_name}" >nul 2>&1
+
+:finish
 del /f /q "%~f0" >nul 2>&1
 exit
 """

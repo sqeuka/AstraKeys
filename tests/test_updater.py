@@ -153,3 +153,53 @@ def test_self_update_target_names_are_limited_to_official_full_and_lite_exes():
     assert not updater.is_valid_update_target_name("AstraKeys.exe")
     assert not updater.is_valid_update_target_name("../AstraKeys-full.exe")
     assert not updater.is_valid_update_target_name('AstraKeys-full.exe" & calc & "')
+
+def test_replacement_script_waits_for_current_pid_and_rolls_back_failed_swaps(
+    tmp_path, monkeypatch
+):
+    import pytest
+
+    current = tmp_path / "AstraKeys-full.exe"
+    current.write_bytes(b"old executable")
+    process_id = 12345
+    temporary = tmp_path / f".AstraKeys-lite-{process_id}-update.exe"
+    temporary.write_bytes(b"new executable")
+    launched = []
+
+    monkeypatch.setattr(updater.sys, "argv", [str(current)])
+    monkeypatch.setattr(updater, "is_self_update_supported", lambda *_args: True)
+    monkeypatch.setattr(
+        updater.os, "getpid", lambda: process_id
+    )
+    monkeypatch.setattr(
+        updater.os, "startfile", lambda path: launched.append(path), raising=False
+    )
+
+    with pytest.raises(SystemExit) as stopped:
+        updater.perform_replacement_and_restart(
+            str(temporary), "AstraKeys-lite.exe", True
+        )
+
+    assert stopped.value.code == 0
+    assert len(launched) == 1
+    script = (tmp_path / "update.bat").read_text(encoding="utf-8")
+    assert f'tasklist /fi "PID eq {process_id}"' in script
+    assert 'tasklist /fi "IMAGENAME eq AstraKeys-full.exe"' not in script
+    assert 'if not exist ".AstraKeys-lite-12345-update.exe" goto rollback' in script
+    assert 'if exist ".AstraKeys-lite-12345-update.exe" goto rollback' in script
+    assert 'move /y "AstraKeys-full.exe.bak" "AstraKeys-full.exe"' in script
+    assert 'if /I not "AstraKeys-lite.exe"=="AstraKeys-full.exe" (' in script
+    assert 'move /y "AstraKeys-lite.exe" "AstraKeys-lite.exe.update.bak"' in script
+    assert 'set "target_existed=0"' in script
+    assert 'set "target_swap_started=0"' in script
+    assert 'set "target_swap_started=1"' in script
+    assert 'if "%target_swap_started%"=="1" if /I not "AstraKeys-lite.exe"=="AstraKeys-full.exe" (' in script
+
+    assert 'set "target_existed=1"' in script
+    assert 'if "%target_existed%"=="0" if exist "AstraKeys-lite.exe" del /f /q "AstraKeys-lite.exe" >nul 2>&1' in script
+
+    assert 'move /y "AstraKeys-lite.exe.update.bak" "AstraKeys-lite.exe"' in script
+    assert 'if exist "AstraKeys-lite.exe" del /f /q "AstraKeys-lite.exe" >nul 2>&1' in script
+
+    assert 'if exist "AstraKeys-full.exe" start "" "AstraKeys-full.exe"' in script
+
