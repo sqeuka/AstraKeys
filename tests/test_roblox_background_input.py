@@ -1,0 +1,187 @@
+from __future__ import annotations
+
+from types import SimpleNamespace
+
+import pytest
+
+from astrakeys_platform.roblox_input import (
+    RobloxBackgroundKeyboardController,
+    RobloxInputTargetError,
+)
+
+
+class FakeWindowBackend:
+    available = True
+
+    def __init__(self):
+        self.handle = 101
+        self.minimized = False
+        self.messages = []
+
+    def find_roblox_window(self):
+        return self.handle
+
+    def get_window_state(self, handle):
+        if handle != self.handle:
+            return None
+        return SimpleNamespace(
+            title="Roblox",
+            visible=True,
+            minimized=self.minimized,
+            bounds=(0, 0, 800, 600),
+        )
+
+    def is_window(self, handle):
+        return handle in {101, 202}
+
+    def post_message(self, handle, message, wparam, lparam):
+        self.messages.append((handle, message, wparam, lparam))
+        return True
+
+
+class FakeUser32:
+    @staticmethod
+    def MapVirtualKeyW(virtual_key, _map_type):
+        return virtual_key & 0xFF
+
+
+def make_controller(window=None):
+    backend = window or FakeWindowBackend()
+    controller = RobloxBackgroundKeyboardController(
+        backend,
+        user32=FakeUser32(),
+        platform_name="Windows",
+    )
+    return controller, backend
+
+
+def test_background_controller_posts_only_to_roblox_and_pairs_key_edges():
+    controller, windows = make_controller()
+
+    controller.press("a")
+    controller.release("a")
+
+    assert [message[:3] for message in windows.messages] == [
+        (101, controller.WM_KEYDOWN, ord("A")),
+        (101, controller.WM_KEYUP, ord("A")),
+    ]
+    assert windows.messages[0][3] & (1 << 30) == 0
+    assert windows.messages[1][3] & (1 << 30)
+    assert windows.messages[1][3] & (1 << 31)
+
+
+def test_release_is_sent_to_the_same_window_that_received_key_down():
+    controller, windows = make_controller()
+
+    controller.press("q")
+    windows.handle = 202
+    controller.release("q")
+
+    assert [message[0] for message in windows.messages] == [101, 101]
+
+
+def test_modifier_and_navigation_keys_use_expected_virtual_keys():
+    controller, windows = make_controller()
+
+    controller.press(SimpleNamespace(name="shift"))
+    controller.press(SimpleNamespace(name="ctrl_l"))
+    controller.press(SimpleNamespace(name="up"))
+    controller.release_all()
+
+    assert [message[2] for message in windows.messages] == [
+        0x10, 0x11, 0x26, 0x10, 0x11, 0x26
+    ]
+    assert windows.messages[2][3] & (1 << 24)
+    assert windows.messages[5][3] & (1 << 24)
+
+
+@pytest.mark.parametrize(
+    ("key", "expected"),
+    [
+        ("a", ord("A")),
+        ("9", ord("9")),
+        (";", 0xBA),
+        ("=", 0xBB),
+        (",", 0xBC),
+        ("-", 0xBD),
+        (".", 0xBE),
+        ("/", 0xBF),
+        ("[", 0xDB),
+        ("\\\\", 0xDC),
+        ("]", 0xDD),
+        ("'", 0xDE),
+    ],
+)
+def test_note_keys_map_to_layout_independent_windows_virtual_keys(key, expected):
+    assert RobloxBackgroundKeyboardController._virtual_key(key) == expected
+
+
+def test_duplicate_key_down_does_not_create_multiple_held_entries():
+    controller, windows = make_controller()
+
+    controller.press("c")
+    controller.press("c")
+    controller.release("c")
+    controller.release("c")
+
+    assert [message[1] for message in windows.messages] == [
+        controller.WM_KEYDOWN,
+        controller.WM_KEYUP,
+    ]
+
+
+def test_missing_or_minimized_roblox_target_blocks_input_without_fallback():
+    controller, windows = make_controller()
+    windows.handle = None
+
+    with pytest.raises(RobloxInputTargetError, match="not found"):
+        controller.press("x")
+
+    assert windows.messages == []
+
+    windows.handle = 101
+    windows.minimized = True
+    with pytest.raises(RobloxInputTargetError, match="Restore"):
+        controller.press("x")
+
+    assert windows.messages == []
+
+
+def test_target_status_distinguishes_ready_missing_and_minimized():
+    controller, windows = make_controller()
+
+    assert controller.target_status == "ready"
+    windows.minimized = True
+    assert controller.target_status == "minimized"
+    windows.minimized = False
+    windows.handle = None
+    assert controller.target_status == "missing"
+
+
+def test_release_all_clears_held_state_and_is_safe_for_empty_controller():
+    controller, windows = make_controller()
+
+    controller.press("a")
+    controller.press("b")
+    controller.release_all()
+    controller.release_all()
+
+    assert len(windows.messages) == 4
+    assert controller._held == {}
+    assert [message[1] for message in windows.messages] == [
+        controller.WM_KEYDOWN,
+        controller.WM_KEYDOWN,
+        controller.WM_KEYUP,
+        controller.WM_KEYUP,
+    ]
+
+
+def test_controller_never_claims_availability_without_native_window_backend():
+    controller = RobloxBackgroundKeyboardController(
+        SimpleNamespace(available=False),
+        user32=FakeUser32(),
+        platform_name="Windows",
+    )
+
+    assert controller.available is False
+    assert controller.target_status == "unavailable"
