@@ -226,9 +226,9 @@ class TimedPlaybackService:
                         ),
                         frozen=bool(getattr(host, "freeze_note", False)),
                     )
-                    # Pedal mode deliberately ignores the recording's timeline:
-                    # press events wait only for pedal-down, releases only for
-                    # pedal-up. Pause/freeze still suspend the stream.
+                    # Pedal mode ignores MIDI note durations: note-on waits
+                    # for pedal-down; the active chord is released on pedal-up.
+                    # Pause/freeze still suspend advancement to the next chord.
                     if paused_or_frozen or must_wait:
                         wait_started = time.perf_counter()
                         time.sleep(0.01)
