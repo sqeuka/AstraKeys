@@ -7,6 +7,15 @@
 
 
 
+
+## Unreleased
+
+- Preserve converted MIDI note-on/note-off positions with a 1-microsecond notation grid; continue reading legacy 0.1-millisecond `g` playlists.
+- Group simultaneous converted note events into chord dispatches so random start delays share one pedal-down origin instead of splitting each chord note into a separate delay cycle.
+- Preserve source order when simultaneous notes require different modifiers, and release same-time key groups together.
+- Add regression coverage for microsecond high-PPQN MIDI round-trips, legacy notation compatibility, Ctrl ordering, and pedal-driven chord grouping.
+
+
 ## 1.6.0
 
 - Publish Windows Full and Lite as separate downloads, each with a SHA-256 checksum and build manifest.
