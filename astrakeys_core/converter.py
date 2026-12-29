@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from types import SimpleNamespace
 
-from .notes import TIMED_GRID_STEP_MS
+from .notes import TIMED_GRID_STEP_MS, TIMED_MICROSECOND_STEP_MS
 from .smf import parse_midi_file
 
 logger = logging.getLogger(__name__)
@@ -420,7 +420,13 @@ def render_timed_tokens(
             raise ValueError("Grid step must be a positive finite number.")
 
     origin = min(item[0] for item in notes)
-    unit = "ms" if grid_step_ms is None else "g"
+    unit = (
+        "ms" if grid_step_ms is None
+        else "us" if math.isclose(
+            grid_step_ms, TIMED_MICROSECOND_STEP_MS, rel_tol=0.0, abs_tol=1e-12
+        )
+        else "g"
+    )
 
     def to_units(timestamp: float) -> int:
         milliseconds = max(0.0, (timestamp - origin) * 1000.0)
@@ -531,9 +537,9 @@ def convert_notes(
         slots = {}
         if options.timing_mode == "pedal_grid":
             tokens, chords = render_timed_tokens(
-                prepared, table, grid_step_ms=TIMED_GRID_STEP_MS
+                prepared, table, grid_step_ms=TIMED_MICROSECOND_STEP_MS
             )
-            step = TIMED_GRID_STEP_MS / 1000.0
+            step = TIMED_MICROSECOND_STEP_MS / 1000.0
         else:
             tokens, chords = render_timed_tokens(prepared, table)
         trimmed = 0
@@ -562,7 +568,7 @@ def convert_notes(
             f"Нот: {len(prepared)} из {len(notes)} "
             f"(фильтр {dropped_filter}, вне диапазона {dropped_range}) · "
             f"Аккордов: {chords} · "
-            "Педальная сетка: шаг 0,1 мс; начала и отпускания сохранены"
+            "Точная сетка: шаг 1 мкс; начала и отпускания сохранены"
         )
     elif options.timing_mode == "exact":
         stats = (
