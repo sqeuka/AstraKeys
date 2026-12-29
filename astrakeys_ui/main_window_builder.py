@@ -712,15 +712,51 @@ def build_main_window(
 
     trainer_tools = QtWidgets.QHBoxLayout()
     self.trainer_record_btn = self._tr_btn("trainer.record", trainer_tools)
+    self.trainer_record_btn.setProperty("role", "primary")
+    self.trainer_record_btn.setMinimumWidth(180)
+    self.trainer_record_btn.setMinimumHeight(42)
     self.trainer_record_btn.clicked.connect(self.toggle_recording)
-    self.manage_btn = self._tr_btn("playlist.manage_recordings", trainer_tools)
+
+    self.manage_btn = self._tr_btn("playlist.manage_recordings")
+    self.manage_btn.setParent(trainer_page)
     self.manage_btn.clicked.connect(self.load_and_play)
-    self.history_btn = self._tr_btn("playlist.history", trainer_tools)
+    self.history_btn = self._tr_btn("playlist.history")
+    self.history_btn.setParent(trainer_page)
     self.history_btn.clicked.connect(self.open_history)
-    self.overlay_btn = self._tr_btn("playlist.overlay", trainer_tools)
+    self.overlay_btn = self._tr_btn("playlist.overlay")
+    self.overlay_btn.setParent(trainer_page)
     self.overlay_btn.clicked.connect(self.toggle_overlay)
-    self.hotkeys_btn = self._tr_btn("playlist.hotkeys", trainer_tools)
+    self.hotkeys_btn = self._tr_btn("playlist.hotkeys")
+    self.hotkeys_btn.setParent(trainer_page)
     self.hotkeys_btn.clicked.connect(self.open_hotkeys)
+    for secondary_button in (
+        self.manage_btn, self.history_btn, self.overlay_btn, self.hotkeys_btn
+    ):
+        secondary_button.hide()
+
+    self.trainer_more_menu = QtWidgets.QMenu(trainer_page)
+    for label_key, target_button in (
+        ("playlist.manage_recordings", self.manage_btn),
+        ("playlist.history", self.history_btn),
+        ("playlist.overlay", self.overlay_btn),
+        ("playlist.hotkeys", self.hotkeys_btn),
+    ):
+        action = self.trainer_more_menu.addAction(translate(label_key))
+        action.triggered.connect(
+            lambda _checked=False, button=target_button: button.click()
+        )
+        self._i18n_widgets.setdefault(label_key, []).append(("text", action))
+
+    self.trainer_more_btn = QtWidgets.QToolButton()
+    self.trainer_more_btn.setText("⋯ " + translate("trainer.more_tools"))
+    self.trainer_more_btn.setPopupMode(
+        QtWidgets.QToolButton.ToolButtonPopupMode.InstantPopup
+    )
+    self.trainer_more_btn.setMenu(self.trainer_more_menu)
+    self._i18n_widgets.setdefault("trainer.more_tools", []).append(
+        ("text", self.trainer_more_btn)
+    )
+    trainer_tools.addWidget(self.trainer_more_btn)
     trainer_layout.addLayout(trainer_tools)
     self.main_stack.addWidget(trainer_page)
 
