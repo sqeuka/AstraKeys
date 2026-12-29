@@ -569,9 +569,9 @@ def test_pedal_grid_mode_round_trips_note_starts_and_releases():
     result = convert_notes(notes, ConversionOptions(timing_mode="pedal_grid"))
 
     assert is_timed_note_text(result.text)
-    assert "g press" in result.text
-    assert "g release" in result.text
-    assert result.step_seconds == pytest.approx(0.0001)
+    assert "us press" in result.text
+    assert "us release" in result.text
+    assert result.step_seconds == pytest.approx(0.000001)
     events = parse_timed_note_text(result.text)
     assert events is not None
 
@@ -580,10 +580,60 @@ def test_pedal_grid_mode_round_trips_note_starts_and_releases():
         for event in events
     }
     assert actual[("t", "press")] == pytest.approx(0.0, abs=0.00005)
-    assert actual[("t", "release")] == pytest.approx(0.25, abs=0.00005)
-    assert actual[("u", "press")] == pytest.approx(0.125, abs=0.00005)
-    assert actual[("u", "release")] == pytest.approx(0.2, abs=0.00005)
+    assert actual[("t", "release")] == pytest.approx(0.25002, abs=0.0000005)
+    assert actual[("u", "press")] == pytest.approx(0.12502, abs=0.0000005)
+    assert actual[("u", "release")] == pytest.approx(0.2, abs=0.0000005)
     assert result.output_notes == 2
+
+
+
+def test_pedal_grid_round_trip_preserves_microsecond_note_offsets():
+    notes = [
+        (10.000040, 10.250063, 60, 100),
+        (10.000045, 10.200047, 64, 90),
+    ]
+
+    result = convert_notes(notes, ConversionOptions(timing_mode="pedal_grid"))
+    events = parse_timed_note_text(result.text)
+    assert events is not None
+
+    actual = {
+        (event["key"], event["action"]): event["time"]
+        for event in events
+    }
+    assert actual[("t", "press")] == pytest.approx(0.0, abs=1e-9)
+    assert actual[("u", "press")] == pytest.approx(0.000005, abs=1e-9)
+    assert actual[("t", "release")] == pytest.approx(0.250023, abs=1e-9)
+    assert actual[("u", "release")] == pytest.approx(0.200007, abs=1e-9)
+
+
+def test_midi_file_conversion_preserves_sub_tenth_millisecond_events(tmp_path: Path):
+    midi = mido.MidiFile(ticks_per_beat=9600)
+    track = mido.MidiTrack()
+    midi.tracks.append(track)
+    track.extend([
+        mido.Message("note_on", note=60, velocity=100, time=0),
+        mido.Message("note_off", note=60, velocity=0, time=1),
+        mido.Message("note_on", note=64, velocity=90, time=1),
+        mido.Message("note_off", note=64, velocity=0, time=1),
+    ])
+    path = tmp_path / "micro-timing.mid"
+    midi.save(path)
+
+    result = convert_midi_file(
+        path, ConversionOptions(timing_mode="pedal_grid")
+    )
+    events = parse_timed_note_text(result.text)
+    assert events is not None
+
+    actual = {
+        (event["key"], event["action"]): event["time"]
+        for event in events
+    }
+    assert actual[("t", "press")] == pytest.approx(0.0, abs=1e-9)
+    assert actual[("t", "release")] == pytest.approx(0.000052, abs=1e-9)
+    assert actual[("u", "press")] == pytest.approx(0.000104, abs=1e-9)
+    assert actual[("u", "release")] == pytest.approx(0.000156, abs=1e-9)
 
 
 def test_pedal_grid_is_the_default_and_legacy_modes_remain_available():
@@ -592,21 +642,27 @@ def test_pedal_grid_is_the_default_and_legacy_modes_remain_available():
         ConversionOptions(),
     )
 
-    assert "g press" in result.text
+    assert "us press" in result.text
     assert ConversionOptions(timing_mode="exact").timing_mode == "exact"
     assert ConversionOptions(timing_mode="grid").timing_mode == "grid"
 
 
-def test_timed_note_parser_decodes_grid_indices_and_legacy_milliseconds():
+def test_timed_note_parser_decodes_legacy_grid_milliseconds_and_microseconds():
     grid_text = "t {1250g press} t {2500g release}"
     ms_text = "u {125ms press} u {250ms release}"
+    us_text = "q {5us press} q {17us release}"
 
     grid_events = parse_timed_note_text(grid_text)
     ms_events = parse_timed_note_text(ms_text)
+    us_events = parse_timed_note_text(us_text)
 
     assert grid_events is not None
     assert ms_events is not None
+    assert us_events is not None
+    # Legacy "g" remains one tenth of a millisecond per cell.
     assert grid_events[0]["time"] == pytest.approx(0.125)
     assert grid_events[1]["time"] == pytest.approx(0.25)
     assert ms_events[0]["time"] == pytest.approx(0.125)
     assert ms_events[1]["time"] == pytest.approx(0.25)
+    assert us_events[0]["time"] == pytest.approx(0.000005)
+    assert us_events[1]["time"] == pytest.approx(0.000017)

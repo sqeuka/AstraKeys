@@ -2,8 +2,15 @@ from __future__ import annotations
 
 import subprocess
 import sys
+from threading import Lock
 
 from astrakeys_app.playback_service import TimedPlaybackService
+from astrakeys_core.converter import ConversionOptions, convert_notes
+from astrakeys_core.notes import (
+    TIMED_MARKER,
+    parse_timed_note_text,
+    sanitize_note_text,
+)
 
 
 class FakePlaybackHost:
@@ -24,8 +31,11 @@ class FakePlaybackHost:
         self._preview_active = True
         self.auto_play_no_pedal = True
         self.hold_star = False
+        self._pedal_generation = 0
+        self._pedal_state_lock = Lock()
         self.freeze_note = False
         self.pressed = []
+        self.press_pedal_generations = []
         self.released = []
         self.release_all_calls = 0
         self.gui_updates = 0
@@ -37,14 +47,24 @@ class FakePlaybackHost:
         self.delay_calls = []
 
     def _press_chord_with_delays(
-        self, no_ctrl, with_ctrl, *, pedal_bound, press_origin, cancel_fn
+        self, no_ctrl, with_ctrl, *, pedal_bound, press_origin, cancel_fn,
+        expected_pedal_generation=None,
     ):
         self.delay_calls.append(
             (tuple(no_ctrl), tuple(with_ctrl), pedal_bound, press_origin)
         )
+        active = {}
+        if (
+            pedal_bound
+            and expected_pedal_generation is not None
+            and self._pedal_generation != expected_pedal_generation
+        ):
+            return {}
         if not cancel_fn():
             for key in (*no_ctrl, *with_ctrl):
                 self.press_key(key)
+                active[key] = 0.0
+        return active
 
     def _consume_restart_request(self):
         requested, self.restart_requested = self.restart_requested, False
@@ -52,6 +72,7 @@ class FakePlaybackHost:
 
     def press_key(self, key):
         self.pressed.append(key)
+        self.press_pedal_generations.append(self._pedal_generation)
         if self.request_restart_on_first_press and len(self.pressed) == 1:
             self.restart_requested = True
 
@@ -66,6 +87,29 @@ class FakePlaybackHost:
 
     def _gui_update(self):
         self.gui_updates += 1
+
+
+def test_pedal_group_dispatch_rejects_a_stale_pedal_cycle():
+    from astrakeys_app.playback_service import _dispatch_pedal_key_group
+    from astrakeys_core.playback import ScheduledPlaybackEvent
+
+    host = FakePlaybackHost()
+    host.hold_star = True
+    host._pedal_generation = 3
+    event_group = [
+        ScheduledPlaybackEvent(
+            deadline_seconds=0.0,
+            key="q",
+            action="press",
+            source_time_seconds=0.0,
+        )
+    ]
+
+    assert _dispatch_pedal_key_group(host, event_group, expected_generation=2) is False
+    assert host.pressed == []
+
+    assert _dispatch_pedal_key_group(host, event_group, expected_generation=3) is True
+    assert host.pressed == ["q"]
 
 
 def test_timed_playback_service_dispatches_events_and_resets_transport_state():
@@ -141,6 +185,40 @@ def test_timed_playback_f2_request_restarts_the_selected_event_sequence():
 
 
 
+def test_timed_pedal_mode_ignores_note_off_and_later_overlapping_onsets_wait_for_next_pedal_cycle(
+    monkeypatch,
+):
+    from astrakeys_app import playback_service
+
+    host = FakePlaybackHost()
+    host.auto_play_no_pedal = False
+    host.hold_star = True
+    host.playback_events = [
+        {"time": 0.0, "key": "q", "action": "press"},
+        # The second onset precedes the first note-off. It must still be a
+        # separate pedal-driven note, not overlap under the same pedal press.
+        {"time": 0.1, "key": "w", "action": "press"},
+        {"time": 100.0, "key": "q", "action": "release"},
+        {"time": 100.1, "key": "w", "action": "release"},
+    ]
+    pedal_states = iter((False, True, False))
+    sleep_calls = []
+
+    def advance_pedal(_seconds):
+        sleep_calls.append(True)
+        host.hold_star = next(pedal_states)
+        host._pedal_generation += 1
+
+    monkeypatch.setattr(playback_service.time, "sleep", advance_pedal)
+
+    TimedPlaybackService.run(host)
+
+    assert host.pressed == ["q", "w"]
+    assert host.released == ["q", "w"]
+    assert host.press_pedal_generations[0] != host.press_pedal_generations[1]
+    assert len(sleep_calls) == 3
+
+
 def test_timed_pedal_mode_keeps_randomized_note_starts_without_using_recorded_times(
     monkeypatch,
 ):
@@ -172,3 +250,107 @@ def test_timed_pedal_mode_keeps_randomized_note_starts_without_using_recorded_ti
     assert isinstance(press_origin, float)
     assert host.pressed == ["q", "w"]
     assert host.released == ["q", "w"]
+
+
+def test_timed_pedal_mode_groups_simultaneous_notes_but_keeps_later_notes_separate(
+    monkeypatch,
+):
+    from astrakeys_app import playback_service
+
+    host = FakePlaybackHost()
+    host.auto_play_no_pedal = False
+    host.hold_star = True
+    host.mode = 2
+    host.playback_events = [
+        {"time": 1.0, "key": "q", "action": "press"},
+        {"time": 1.0, "key": "e", "action": "press"},
+        {"time": 1.0, "key": "w", "action": "press", "ctrl": True},
+        {"time": 1.05, "key": "r", "action": "press"},
+        {"time": 1.2, "key": "qewr", "action": "release"},
+    ]
+
+    pedal_states = iter((False, True, False))
+
+    def advance_pedal(_seconds):
+        host.hold_star = next(pedal_states)
+        host._pedal_generation += 1
+
+    monkeypatch.setattr(playback_service.time, "sleep", advance_pedal)
+
+    TimedPlaybackService.run(host)
+
+    assert len(host.delay_calls) == 2
+    first_notes, first_ctrl, first_pedal_bound, first_origin = host.delay_calls[0]
+    second_notes, second_ctrl, second_pedal_bound, second_origin = host.delay_calls[1]
+    assert first_notes == ("q", "e")
+    assert first_ctrl == ("w",)
+    assert first_pedal_bound is True
+    assert isinstance(first_origin, float)
+    assert second_notes == ("r",)
+    assert second_ctrl == ()
+    assert second_pedal_bound is True
+    assert isinstance(second_origin, float)
+    assert second_origin >= first_origin
+    assert host.pressed == ["q", "e", "w", "r"]
+    assert host.released == ["q", "e", "w", "r"]
+
+
+def test_timed_no_pedal_mode_dispatches_simultaneous_keys_as_chord_groups():
+    host = FakePlaybackHost()
+    host.playback_events = [
+        {"time": 0.0, "key": "q", "action": "press"},
+        {"time": 0.0, "key": "e", "action": "press"},
+        {"time": 0.0, "key": "w", "action": "press", "ctrl": True},
+        {"time": 0.02, "key": "qew", "action": "release"},
+    ]
+    groups = []
+
+    def press_chord(keys):
+        groups.append(tuple(keys))
+        for key in keys:
+            host.press_key(key)
+
+    host._press_chord = press_chord
+
+    TimedPlaybackService.run(host)
+
+    assert groups == [("q", "e"), ("w",)]
+    assert host.pressed == ["q", "e", "w"]
+    assert host.released == ["q", "e", "w"]
+
+
+def test_converted_midi_notes_reach_autoplayer_as_the_original_chord_groups():
+    converted = convert_notes(
+        [
+            (0.0, 0.004, 60, 100),
+            (0.0, 0.006, 64, 95),
+            (0.002, 0.008, 67, 90),
+        ],
+        ConversionOptions(timing_mode="pedal_grid"),
+    )
+    sanitized = sanitize_note_text(converted.text)
+
+    assert sanitized.startswith(TIMED_MARKER)
+    host = FakePlaybackHost()
+    host.playback_events = parse_timed_note_text(
+        sanitized[len(TIMED_MARKER):]
+    )
+    assert host.playback_events is not None
+
+    dispatched_chords = []
+
+    def press_chord(keys):
+        dispatched_chords.append(tuple(keys))
+        for key in keys:
+            host.press_key(key)
+
+    host._press_chord = press_chord
+
+    TimedPlaybackService.run(host)
+
+    # MIDI pitches 60 and 64 started together; pitch 67 is intentionally later.
+    assert dispatched_chords == [("t", "u"), ("o",)]
+    assert host.pressed == ["t", "u", "o"]
+    assert host.released == ["t", "u", "o"]
+    assert host.release_all_calls == 1
+    assert host.is_playback is False

@@ -74,6 +74,15 @@
 <!-- ASTRAKEYS:CHANGELOG:START -->
 <p><strong>Current version: <code>v1.6.0</code></strong> · <a href="CHANGELOG.md">Full changelog</a></p>
 
+### 🚧 Unreleased
+
+- Preserve converted MIDI note-on/note-off positions with a 1-microsecond notation grid; continue reading legacy 0.1-millisecond `g` playlists.
+- Group simultaneous converted note events into chord dispatches so all notes in one chord share one delay origin instead of creating independent delay cycles for each note.
+- Preserve source order when simultaneous notes require different modifiers, and release same-time key groups together.
+- In pedal-driven Timed Notes, discard MIDI note-off events and note durations; keep each same-time note-on group held as a chord until pedal-up, then wait for the next pedal-down.
+- Guard regular and randomized pedal note dispatch against stale pedal generations so a fast pedal transition cannot start a note in the wrong cycle.
+- Add regression coverage for microsecond high-PPQN MIDI round-trips, legacy notation compatibility, Ctrl ordering, pedal-driven chord grouping and pedal-cycle transitions.
+
 ### v1.6.0
 
 - Publish Windows Full and Lite as separate downloads, each with a SHA-256 checksum and build manifest.
@@ -391,9 +400,9 @@ graph LR
 
 1. Открой MIDI/KAR, аудио- или видеофайл.
 2. При необходимости настрой диапазон клавиш и фильтры velocity/длительности.
-3. **Педальная сетка включена всегда.** Каждое нажатие и отпускание сохраняется отдельным событием с разрешением 0,1 мс. События не подгоняются к одному BPM, поэтому сохраняются смены темпа, свинг и ноты между долями.
+3. **Точный тайминг включён всегда.** Каждое нажатие и отпускание сохраняется отдельным событием с разрешением 1 мкс. События не подгоняются к одному BPM, поэтому сохраняются смены темпа, свинг и ноты между долями.
 4. Для MIDI по умолчанию учитывается sustain-педаль CC64: ноты продолжаются до отпускания педали.
-5. Нажми **Конвертировать**. Результат можно скопировать, сохранить в TXT или сразу добавить в плейлист AstraKeys. Формат `g` автоматически расшифровывается проигрывателем в абсолютные времена событий, а режим игры с педалью отдельно ждёт нажатия/отпускания педали.
+5. Нажми **Конвертировать**. Результат можно скопировать, сохранить в TXT или сразу добавить в плейлист AstraKeys. Новый формат `us` автоматически расшифровывается проигрывателем в абсолютные времена событий; старый формат `g` (0,1 мс на шаг) также поддерживается для совместимости с сохранёнными песнями. Режим игры с педалью отдельно ждёт нажатия/отпускания педали.
 
 Настройки конвертера хранятся отдельно в `%APPDATA%\\AstraKeys\\converter_settings.json`. MIDI/KAR-конвертация доступна в обычном EXE и не требует нейросетевых моделей.
 

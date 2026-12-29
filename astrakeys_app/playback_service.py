@@ -22,6 +22,113 @@ from astrakeys_platform.precision_wait import PrecisionWaiter
 logger = logging.getLogger("AstraKeys.playback")
 
 
+def _same_event_group(first, candidate, *, pedal_mode: bool) -> bool:
+    """Only combine same-action events that share one original note timestamp."""
+    if first.action != candidate.action:
+        return False
+
+    if pedal_mode:
+        first_time = first.source_time_seconds
+        candidate_time = candidate.source_time_seconds
+    else:
+        first_time = first.deadline_seconds
+        candidate_time = candidate.deadline_seconds
+
+    # Pedal mode intentionally ignores malformed / absent source timestamps;
+    # without a trustworthy timestamp those events must remain independent.
+    return (
+        first_time is not None
+        and candidate_time is not None
+        and abs(first_time - candidate_time) <= 1e-12
+    )
+
+
+def _dispatch_key_group(host, no_ctrl, with_ctrl) -> None:
+    """Send a simultaneous note group while holding modifiers only as needed."""
+    def dispatch(keys) -> None:
+        if not keys:
+            return
+        press_chord = getattr(host, "_press_chord", None)
+        if callable(press_chord):
+            press_chord(keys)
+        else:
+            for key in keys:
+                host.press_key(key)
+
+    dispatch(no_ctrl)
+    if not with_ctrl:
+        return
+
+    keyboard = getattr(host, "keyboard", None)
+    backend = getattr(host, "keyboard_backend", None)
+    ctrl_key = getattr(getattr(backend, "key", None), "ctrl_l", None)
+    if keyboard is not None and ctrl_key is not None:
+        try:
+            keyboard.press(ctrl_key)
+            host._ctrl_active = True
+        except Exception as exc:  # noqa: BLE001 - keyboard hooks vary by platform
+            host._ctrl_active = False
+            logger.error("Playback Ctrl press error: %s", exc)
+    else:
+        host._ctrl_active = True
+
+    try:
+        dispatch(with_ctrl)
+    finally:
+        release_ctrl = getattr(host, "_release_ctrl", None)
+        if callable(release_ctrl):
+            release_ctrl()
+
+
+def _dispatch_ordered_key_group(host, events) -> None:
+    """Batch adjacent notes with the same modifier without changing event order."""
+    current_ctrl = None
+    current_keys = []
+
+    def flush() -> None:
+        if current_ctrl is None or not current_keys:
+            return
+        _dispatch_key_group(
+            host,
+            [] if current_ctrl else current_keys,
+            current_keys if current_ctrl else [],
+        )
+
+    for event in events:
+        event_ctrl = bool(event.ctrl)
+        for key in event.key:
+            if current_ctrl is not None and event_ctrl != current_ctrl:
+                flush()
+                current_keys.clear()
+            current_ctrl = event_ctrl
+            if key not in current_keys:
+                current_keys.append(key)
+    flush()
+
+
+def _dispatch_pedal_key_group(host, events, expected_generation) -> bool:
+    """Atomically validate the current pedal cycle and dispatch one note group."""
+    pedal_lock = getattr(host, "_pedal_state_lock", None)
+
+    def dispatch_if_current() -> bool:
+        if not bool(getattr(host, "hold_star", False)):
+            return False
+        current_generation = getattr(host, "_pedal_generation", None)
+        if (
+            expected_generation is not None
+            and current_generation != expected_generation
+        ):
+            return False
+        _dispatch_ordered_key_group(host, events)
+        return True
+
+    if pedal_lock is None:
+        return dispatch_if_current()
+
+    with pedal_lock:
+        return dispatch_if_current()
+
+
 class TimedPlaybackHost(Protocol):
     """Minimal runtime contract required by the timed playback executor."""
 
@@ -142,9 +249,9 @@ class TimedPlaybackService:
                         ),
                         frozen=bool(getattr(host, "freeze_note", False)),
                     )
-                    # Pedal mode deliberately ignores the recording's timeline:
-                    # press events wait only for pedal-down, releases only for
-                    # pedal-up. Pause/freeze still suspend the stream.
+                    # Pedal mode ignores MIDI note durations: note-on waits
+                    # for pedal-down; the active chord is released on pedal-up.
+                    # Pause/freeze still suspend advancement to the next chord.
                     if paused_or_frozen or must_wait:
                         wait_started = time.perf_counter()
                         time.sleep(0.01)
@@ -185,59 +292,127 @@ class TimedPlaybackService:
                 if host.playback_stop:
                     break
 
-                chord_str = scheduled.key
+                # A MIDI chord is represented by several note events with the
+                # same timestamp. Dispatch them as one group so random delays
+                # share a single origin and normal playback batches the keys.
+                group_end = event_index + 1
+                while (
+                    group_end < len(scheduled_events)
+                    and _same_event_group(
+                        scheduled, scheduled_events[group_end], pedal_mode=pedal_mode
+                    )
+                ):
+                    group_end += 1
+                event_group = scheduled_events[event_index:group_end]
+
+                active_pedal_keys = []
+                pedal_generation = (
+                    getattr(host, "_pedal_generation", None) if pedal_mode else None
+                )
                 if action == "press":
-                    ctrl_event = scheduled.ctrl
+                    active_pedal_keys = list(dict.fromkeys(
+                        key for event in event_group for key in event.key
+                    ))
+                    no_ctrl = list(dict.fromkeys(
+                        key
+                        for event in event_group if not event.ctrl
+                        for key in event.key
+                    ))
+                    with_ctrl = list(dict.fromkeys(
+                        key
+                        for event in event_group if event.ctrl
+                        for key in event.key
+                    ))
                     delayed_pedal_press = (
                         pedal_mode
                         and getattr(host, "mode", 0) == 2
                         and callable(getattr(host, "_press_chord_with_delays", None))
                     )
                     if delayed_pedal_press:
-                        # The recorded event clock is ignored while the pedal
-                        # is authoritative. When randomization is enabled,
-                        # keep only its per-note start offsets inside this chord.
-                        press_with_delays = host._press_chord_with_delays
-                        press_with_delays(
-                            [] if ctrl_event else list(chord_str),
-                            list(chord_str) if ctrl_event else [],
+                        # Random staggering changes only note-on offsets inside
+                        # this chord. The pedal remains the sole key-up authority.
+                        press_origin = time.perf_counter()
+
+                        press_result = host._press_chord_with_delays(
+                            no_ctrl,
+                            with_ctrl,
                             pedal_bound=True,
-                            press_origin=time.perf_counter(),
+                            press_origin=press_origin,
+                            expected_pedal_generation=pedal_generation,
                             cancel_fn=lambda: (
                                 host.playback_stop
                                 or bool(getattr(host, "restart", False))
                                 or not bool(getattr(host, "hold_star", False))
                             ),
                         )
+                        # The host returns only keys that actually started; a
+                        # cancelled random chord may have been only partly sent.
+                        if isinstance(press_result, Mapping):
+                            active_pedal_keys = list(dict.fromkeys(press_result))
+                    else:
+                        if pedal_mode:
+                            # Validate and dispatch under the same pedal lock;
+                            # if the edge changed, retry this event on the next
+                            # active pedal cycle instead of sending a stale note.
+                            if not _dispatch_pedal_key_group(
+                                host, event_group, pedal_generation
+                            ):
+                                continue
+                        else:
+                            _dispatch_ordered_key_group(host, event_group)
+                elif action == "release":
+                    # Note-off events are meaningful only in no-pedal mode.
+                    release_keys = list(dict.fromkeys(
+                        key for event in event_group for key in event.key
+                    ))
+                    for key in release_keys:
+                        host.release_key(key)
+
+                if pedal_mode and action == "press":
+                    # Match ordinary pedal-driven playback: hold this note/chord
+                    # until pedal-up, then advance to the next note-on group.
+                    # MIDI note-off events and their durations never enter this
+                    # state machine.
+                    if callable(consume_restart) and consume_restart():
+                        host.release_all()
+                        host.playback_elapsed = 0.0
+                        start = time.perf_counter()
+                        event_index = 0
+                        continue
+
+                    restarted = False
+                    while not host.playback_stop:
                         if callable(consume_restart) and consume_restart():
                             host.release_all()
                             host.playback_elapsed = 0.0
                             start = time.perf_counter()
                             event_index = 0
-                            continue
-                    else:
-                        if ctrl_event:
-                            if host.keyboard:
-                                try:
-                                    host.keyboard.press(host.keyboard_backend.key.ctrl_l)
-                                    host._ctrl_active = True
-                                except Exception as exc:  # noqa: BLE001 - platform hooks vary
-                                    host._ctrl_active = False
-                                    logger.error("Playback Ctrl press error: %s", exc)
-                            else:
-                                host._ctrl_active = True
+                            restarted = True
+                            break
 
-                        try:
-                            for key in chord_str:
-                                host.press_key(key)
-                        finally:
-                            if ctrl_event:
-                                host._release_ctrl()
-                elif action == "release":
-                    for key in chord_str:
+                        current_generation = getattr(
+                            host, "_pedal_generation", None
+                        )
+                        # A generation change means the pedal was released.
+                        # If it was pressed again quickly, that new down-edge
+                        # may start the next note after this chord is released.
+                        if (
+                            not bool(getattr(host, "hold_star", False))
+                            or (
+                                pedal_generation is not None
+                                and current_generation != pedal_generation
+                            )
+                        ):
+                            break
+                        time.sleep(0.01)
+
+                    if restarted:
+                        continue
+
+                    for key in active_pedal_keys:
                         host.release_key(key)
 
-                event_index += 1
+                event_index = group_end
 
         except Exception:
             logger.exception("Timed playback worker failed while sending a key event")

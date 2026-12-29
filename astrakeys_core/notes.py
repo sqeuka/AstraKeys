@@ -185,15 +185,16 @@ def preprocess_song_text(text):
 # ═══════════════════════════════════════════════════════════════════
 
 TIMED_MARKER = '\x03TIMED\x03'
-# One grid cell is 0.1 ms. Integer cells avoid cumulative float drift while
-# retaining the event precision used by the timed playback parser.
+# Legacy "g" cells are 0.1 ms. Keep their meaning stable for saved songs.
+# New converter output uses integer microseconds for finer timing resolution.
 TIMED_GRID_STEP_MS = 0.1
+TIMED_MICROSECOND_STEP_MS = 0.001
 MAX_TIMED_EVENT_MS = 24 * 60 * 60 * 1000
 
 TIMED_NOTE_RE = re.compile(
     r'(\[[^\]]+\]|[^\s{]+)'
     r'\s*\{\s*'
-    r'(\d+(?:\.\d+)?)\s*(ms|g)\s+'
+    r'(\d+(?:\.\d+)?)\s*(ms|us|g)\s+'
     r'(press|release)'
     r'\s*\}',
     re.IGNORECASE,
@@ -201,7 +202,7 @@ TIMED_NOTE_RE = re.compile(
 
 MIXED_TOKEN_RE = re.compile(
     r'(\[[^\]]+\]|[^\s{}]+)'
-    r'(?:\s*\{\s*(\d+(?:\.\d+)?)\s*(ms|g)\s+(press|release)\s*\})?',
+    r'(?:\s*\{\s*(\d+(?:\.\d+)?)\s*(ms|us|g)\s+(press|release)\s*\})?',
     re.IGNORECASE,
 )
 
@@ -257,9 +258,13 @@ def parse_timed_note_text(text, default_gap_ms=150, hold_ms=120):
         parsed_time = None
         if time_value is not None:
             try:
-                parsed_time = float(time_value) * (
-                    TIMED_GRID_STEP_MS if time_unit.lower() == "g" else 1.0
+                unit = time_unit.lower()
+                multiplier = (
+                    TIMED_GRID_STEP_MS if unit == "g"
+                    else TIMED_MICROSECOND_STEP_MS if unit == "us"
+                    else 1.0
                 )
+                parsed_time = float(time_value) * multiplier
             except (TypeError, ValueError, OverflowError):
                 continue
             if (
@@ -340,7 +345,7 @@ def parse_timed_note_text(text, default_gap_ms=150, hold_ms=120):
         keys = tok['keys']
         action = tok['action']
         ctrl_flag = bool(tok.get('ctrl'))
-        t_sec = round(t / 1000.0, 4)
+        t_sec = round(t / 1000.0, 6)
 
         if action == 'release':
             events.append({'time': t_sec, 'key': keys,

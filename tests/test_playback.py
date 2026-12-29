@@ -231,10 +231,27 @@ def test_pedal_schedule_preserves_order_and_ignores_recorded_time_fields():
     scheduled = build_pedal_playback_schedule(events, start_index=1)
 
     assert [(event.key, event.action, event.ctrl) for event in scheduled] == [
-        ("q", "release", False),
         ("w", "press", True),
     ]
     assert all(event.deadline_seconds == 0.0 for event in scheduled)
+
+
+def test_pedal_schedule_discards_note_offs_and_keeps_simultaneous_note_ons_together():
+    events = [
+        {"time": 0.0, "key": "q", "action": "press"},
+        {"time": 0.0, "key": "q", "action": "release"},
+        {"time": 0.0, "key": "w", "action": "press"},
+        {"time": 500.0, "key": "w", "action": "release"},
+        {"time": 500.1, "key": "e", "action": "press"},
+    ]
+
+    scheduled = build_pedal_playback_schedule(events)
+
+    assert [(event.key, event.action, event.source_time_seconds) for event in scheduled] == [
+        ("q", "press", 0.0),
+        ("w", "press", 0.0),
+        ("e", "press", 500.1),
+    ]
 
 
 def test_tempo_controls_are_visible_only_without_pedal():
@@ -276,7 +293,9 @@ def test_timed_events_wait_for_pedal_down_and_up_in_pedal_mode():
     assert not should_wait_for_timed_event(
         "press", auto_play_no_pedal=False, pedal_down=True
     )
-    assert should_wait_for_timed_event(
+    # MIDI note-off never gates the next pedal-driven note; pedal-up owns
+    # the release of the currently held chord.
+    assert not should_wait_for_timed_event(
         "release", auto_play_no_pedal=False, pedal_down=True
     )
     assert not should_wait_for_timed_event(
