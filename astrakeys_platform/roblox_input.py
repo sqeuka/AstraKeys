@@ -62,7 +62,7 @@ class RobloxBackgroundKeyboardController:
         "/": 0xBF,
         "`": 0xC0,
         "[": 0xDB,
-        "\\\\": 0xDC,
+        "\\": 0xDC,
         "]": 0xDD,
         "'": 0xDE,
     }
