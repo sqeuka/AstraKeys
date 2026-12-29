@@ -86,6 +86,9 @@ class BuilderHost(QtWidgets.QWidget):
     def _open_custom_theme(self):
         self.calls.append(("_open_custom_theme",))
 
+    def _apply_theme(self, theme_key):
+        self.calls.append(("_apply_theme", (theme_key,), {}))
+
     def set_main_section(self, section):
         self.calls.append(("section", section))
         indices = {"autoplayer": 0, "trainer": 1, "editor": 2, "converter": 3}
