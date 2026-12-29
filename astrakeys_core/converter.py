@@ -408,9 +408,10 @@ def render_timed_tokens(
     """Render note-on/note-off events on an optional integer time grid.
 
     Without grid_step_ms this keeps the legacy millisecond notation.
-    With a grid step, each event is written as an integer cell index (g),
-    so playback can reconstruct the event timeline without quantizing it to
-    a guessed BPM. A minimum one-cell hold prevents zero-length key presses.
+    The current 1-microsecond grid is written as integer "us" cells; the old
+    0.1-millisecond "g" cells remain supported for previously saved songs.
+    Playback reconstructs event times directly without guessing a BPM.
+    A minimum one-cell hold prevents zero-length key presses.
     """
     if not notes:
         return [], 0
