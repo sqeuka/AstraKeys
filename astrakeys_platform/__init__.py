@@ -40,12 +40,12 @@ __all__ = [
     "PynputKeyboardBackend",
     "RecordingFileStore",
     "RecordingIndexStore",
+    "RobloxBackgroundKeyboardController",
+    "RobloxInputTargetError",
     "UnavailableWindowBackend",
     "WindowState",
     "WindowsKeyStateBackend",
     "WindowsWindowBackend",
-    "RobloxBackgroundKeyboardController",
-    "RobloxInputTargetError",
     "create_window_backend",
     "inspect_keyboard_permissions"
 ]
