@@ -106,6 +106,29 @@ def _dispatch_ordered_key_group(host, events) -> None:
     flush()
 
 
+def _dispatch_pedal_key_group(host, events, expected_generation) -> bool:
+    """Atomically validate the current pedal cycle and dispatch one note group."""
+    pedal_lock = getattr(host, "_pedal_state_lock", None)
+
+    def dispatch_if_current() -> bool:
+        if not bool(getattr(host, "hold_star", False)):
+            return False
+        current_generation = getattr(host, "_pedal_generation", None)
+        if (
+            expected_generation is not None
+            and current_generation != expected_generation
+        ):
+            return False
+        _dispatch_ordered_key_group(host, events)
+        return True
+
+    if pedal_lock is None:
+        return dispatch_if_current()
+
+    with pedal_lock:
+        return dispatch_if_current()
+
+
 class TimedPlaybackHost(Protocol):
     """Minimal runtime contract required by the timed playback executor."""
 
@@ -315,6 +338,7 @@ class TimedPlaybackService:
                             with_ctrl,
                             pedal_bound=True,
                             press_origin=press_origin,
+                            expected_pedal_generation=pedal_generation,
                             cancel_fn=lambda: (
                                 host.playback_stop
                                 or bool(getattr(host, "restart", False))
@@ -326,7 +350,16 @@ class TimedPlaybackService:
                         if isinstance(press_result, Mapping):
                             active_pedal_keys = list(dict.fromkeys(press_result))
                     else:
-                        _dispatch_ordered_key_group(host, event_group)
+                        if pedal_mode:
+                            # Validate and dispatch under the same pedal lock;
+                            # if the edge changed, retry this event on the next
+                            # active pedal cycle instead of sending a stale note.
+                            if not _dispatch_pedal_key_group(
+                                host, event_group, pedal_generation
+                            ):
+                                continue
+                        else:
+                            _dispatch_ordered_key_group(host, event_group)
                 elif action == "release":
                     # Note-off events are meaningful only in no-pedal mode.
                     release_keys = list(dict.fromkeys(
