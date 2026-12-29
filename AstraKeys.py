@@ -950,7 +950,11 @@ class RobloxPianoBot(QtCore.QObject):
                 # owns the held chord. Stopping while the pedal is physically
                 # down still advances the generation, but must not leave a
                 # stale force-release flag for the next song.
-                if self.mode != 2 and (self.playing or self.is_playback):
+                if (
+                    not self.auto_play_no_pedal
+                    and self.mode != 2
+                    and (self.playing or self.is_playback)
+                ):
                     self._force_release_all = True
                     force_release = True
         if force_release:
