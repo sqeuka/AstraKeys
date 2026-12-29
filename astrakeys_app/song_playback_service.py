@@ -234,11 +234,15 @@ class SongPlaybackService:
                     continue
 
                 chord_auto_play_no_pedal = bool(host.auto_play_no_pedal)
-                pedal_was_down = bool(host.hold_star)
+                # The selected mode is authoritative. A physically held pedal
+                # does not turn automatic playback back into pedal mode.
+                pedal_was_down = (
+                    bool(host.hold_star) if not chord_auto_play_no_pedal else False
+                )
                 pedal_generation = host._pedal_generation
                 no_pedal_deadline = None
                 no_pedal_tap_seconds = None
-                if host.auto_play_no_pedal and not pedal_was_down:
+                if chord_auto_play_no_pedal:
                     beat_interval, no_pedal_tap_seconds = no_pedal_timing(
                         host.bpm, host.speed
                     )
@@ -266,6 +270,19 @@ class SongPlaybackService:
                     # it under the newly selected mode instead of skipping it.
                     if (
                         bool(host.auto_play_no_pedal) != chord_auto_play_no_pedal
+                    ):
+                        host._release_ctrl()
+                        host._force_release_all = False
+                        continue
+                    # A pedal-up racing the key dispatch means the current
+                    # note has not started yet. Keep its index and wait for
+                    # the next pedal-down instead of silently skipping it.
+                    if (
+                        not chord_auto_play_no_pedal
+                        and not host.hold_star
+                        and host.playing
+                        and not host.restart
+                        and not should_stop()
                     ):
                         host._release_ctrl()
                         host._force_release_all = False
@@ -298,19 +315,30 @@ class SongPlaybackService:
                     return (
                         should_stop()
                         or (not host.playing) or host.restart
-                        or host.freeze_note or host.hold_star
+                        or host.freeze_note
                         or host._force_release_all
-                        or host._pedal_generation != generation
+                        or (
+                            not chord_auto_play_no_pedal
+                            and (
+                                host.hold_star
+                                or host._pedal_generation != generation
+                            )
+                        )
                         or bool(host.auto_play_no_pedal) != chord_auto_play_no_pedal
                     )
-                if host.hold_star and not (
-                    pedal_was_down and host._pedal_generation != pedal_generation
+                if (
+                    not chord_auto_play_no_pedal
+                    and host.hold_star
+                    and not (
+                        pedal_was_down
+                        and host._pedal_generation != pedal_generation
+                    )
                 ):
                     pedal_was_down = True
                     host._wait_pedal_release(
                         timeout=10.0, cancel_fn=wait_cancelled
                     )
-                elif host.auto_play_no_pedal and not pedal_was_down:
+                elif chord_auto_play_no_pedal:
                     if no_pedal_deadline is None:
                         beat_interval, no_pedal_tap_seconds = no_pedal_timing(
                             host.bpm, host.speed
