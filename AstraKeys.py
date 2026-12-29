@@ -673,6 +673,7 @@ class RobloxPianoBot(QtCore.QObject):
         self.audio_enabled = False
         self.audio_volume = 0.7
         self.auto_play_no_pedal = True
+        self._pedal_mode_generation = 0
         self.pedal_keys = set(DEFAULT_PEDAL_KEYS)
         self.pedal_store = PedalStore(PEDAL_FILE, DEFAULT_PEDAL_KEYS)
 
@@ -861,6 +862,17 @@ class RobloxPianoBot(QtCore.QObject):
         except Exception as e:
             logger.error(f"Save app settings error: {e}")
 
+    def set_play_with_pedal(self, enabled):
+        """Set pedal mode from the UI while keeping one source of truth."""
+        auto_play_no_pedal = not bool(enabled)
+        if auto_play_no_pedal == self.auto_play_no_pedal:
+            return False
+        self.auto_play_no_pedal = auto_play_no_pedal
+        self._pedal_mode_generation += 1
+        self.save_app_settings()
+        self._gui_update()
+        return True
+
     def load_pedal_settings(self):
         self.pedal_keys = self.pedal_store.load()
 
@@ -934,8 +946,11 @@ class RobloxPianoBot(QtCore.QObject):
                 while len(self._pedal_release_times) > 64:
                     oldest_generation = next(iter(self._pedal_release_times))
                     self._pedal_release_times.pop(oldest_generation, None)
-                # Immediate key-up is correct only in the no-delay mode.
-                if self.mode != 2:
+                # Immediate key-up is needed only while a playback engine
+                # owns the held chord. Stopping while the pedal is physically
+                # down still advances the generation, but must not leave a
+                # stale force-release flag for the next song.
+                if self.mode != 2 and (self.playing or self.is_playback):
                     self._force_release_all = True
                     force_release = True
         if force_release:
@@ -1357,11 +1372,16 @@ class RobloxPianoBot(QtCore.QObject):
             self._record_event(chord, "release", ctrl=ctrl)
             self.release_chord(chord)
 
-    def _wait_pedal_release(self, timeout=10.0):
-        """Wait for pedal-up; retain its exact edge timestamp for note release."""
+    def _wait_pedal_release(self, timeout=10.0, cancel_fn=None):
+        """Wait for pedal-up, but return immediately when playback mode changes."""
         started = time.perf_counter()
-        while (self.hold_star and self.playing
-                and not self.restart and not self.freeze_note):
+        while (
+            self.hold_star
+            and self.playing
+            and not self.restart
+            and not self.freeze_note
+            and not (callable(cancel_fn) and cancel_fn())
+        ):
             if time.perf_counter() - started > timeout:
                 logger.warning(f"hold_star timeout ({timeout}s) — force release")
                 self._set_pedal_state(False)
@@ -1472,7 +1492,10 @@ class RobloxPianoBot(QtCore.QObject):
         logger.info("pedal watchdog started")
         while stop_event is None or not stop_event.is_set():
             try:
-                if not self.playing:
+                # Timed Notes use is_playback instead of playing. The
+                # physical-state watchdog must cover both engines or a missed
+                # key-up can leave the pedal latched for the entire recording.
+                if not self.playing and not self.is_playback:
                     time.sleep(0.05)
                     continue
 
@@ -1825,9 +1848,12 @@ class RobloxPianoBot(QtCore.QObject):
         self._log_play_end()
         self.playing = False
         self.freeze_note = False
-        self.hold_star = False
         self.stop_playback()
+        # Route the synthetic pedal-up through the same locked edge handler as
+        # physical input so generation-based waiters cannot retain stale state.
+        self._set_pedal_state(False)
         self.release_all()
+        self._force_release_all = False
 
     def request_restart(self):
         self._transport_state.request_restart()
