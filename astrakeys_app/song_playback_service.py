@@ -353,37 +353,19 @@ class SongPlaybackService:
                     )
                     host._wait_until(tap_deadline, wait_cancelled)
 
-                    if host.hold_star:
-                        pedal_was_down = True
-                        host._wait_pedal_release(
-                            timeout=10.0, cancel_fn=wait_cancelled
+                    # In no-pedal mode the physical pedal is deliberately
+                    # ignored. It must not turn a BPM-timed song back into
+                    # pedal-controlled playback after the user disabled it.
+                    if current_chord:
+                        host._release_active_chord(
+                            current_chord, ctrl=host._current_chord_ctrl
                         )
-                    elif (
-                        host._pedal_generation != pedal_generation
-                        and host._pedal_released_at is not None
-                    ):
-                        pedal_was_down = True
-                    else:
-                        if current_chord:
-                            host._release_active_chord(
-                                current_chord, ctrl=host._current_chord_ctrl
-                            )
-                            current_chord = None
-                            current_note_delays = {}
+                        current_chord = None
+                        current_note_delays = {}
 
-                        # Wait the remainder of the beat only after releasing
-                        # the note, so the tempo controls rhythm rather than hold.
-                        host._wait_until(no_pedal_deadline, wait_cancelled)
-                        if host.hold_star:
-                            pedal_was_down = True
-                            host._wait_pedal_release(
-                                timeout=10.0, cancel_fn=wait_cancelled
-                            )
-                        elif (
-                            host._pedal_generation != pedal_generation
-                            and host._pedal_released_at is not None
-                        ):
-                            pedal_was_down = True
+                    # Wait the remainder of the beat only after releasing the
+                    # note, so tempo controls rhythm rather than key hold.
+                    host._wait_until(no_pedal_deadline, wait_cancelled)
 
                 if host._force_release_all:
                     host._force_release_all = False
