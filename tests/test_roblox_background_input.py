@@ -16,18 +16,19 @@ class FakeWindowBackend:
     def __init__(self):
         self.handle = 101
         self.minimized = False
+        self.title = "Roblox"
         self.messages = []
 
     def find_roblox_window(self):
         return self.handle
 
     def get_window_state(self, handle):
-        if handle != self.handle:
+        if handle not in {101, 202}:
             return None
         return SimpleNamespace(
-            title="Roblox",
+            title=self.title if handle == 101 else "Roblox",
             visible=True,
-            minimized=self.minimized,
+            minimized=self.minimized if handle == 101 else False,
             bounds=(0, 0, 800, 600),
         )
 
@@ -185,3 +186,17 @@ def test_controller_never_claims_availability_without_native_window_backend():
 
     assert controller.available is False
     assert controller.target_status == "unavailable"
+
+
+
+def test_recycled_window_handle_is_never_used_for_key_release_to_another_app():
+    controller, windows = make_controller()
+
+    controller.press("a")
+    windows.title = "Microsoft Word"
+    controller.release("a")
+
+    assert len(windows.messages) == 1
+    assert windows.messages[0][0:3] == (
+        101, controller.WM_KEYDOWN, ord("A")
+    )
