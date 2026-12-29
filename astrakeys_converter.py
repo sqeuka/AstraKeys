@@ -212,7 +212,7 @@ class ConverterDialog(QtWidgets.QDialog):
             "Она отдельно сохраняет нажатия и отпускания и не подгоняет "
             "исходные события под один BPM."
         )
-        settings_layout.addRow("Педальная сетка:", self.timing_label)
+        settings_layout.addRow("Точность тайминга:", self.timing_label)
 
         # These controls only affect the legacy BPM-quantized mode. Keep the
         # values in settings for backwards compatibility, but do not expose
