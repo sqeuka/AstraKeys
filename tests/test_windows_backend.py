@@ -14,6 +14,7 @@ class FakeWin32Gui:
             6: {"title": "Desktop", "visible": True, "minimized": False, "bounds": (0, 0, 100, 100), "class": "Progman"},
         }
         self.activated = []
+        self.posted = []
         self.foreground_result = True
 
     def EnumWindows(self, callback, extra):
@@ -44,6 +45,9 @@ class FakeWin32Gui:
     def SetForegroundWindow(self, handle):
         self.activated.append(("focus", handle))
         return self.foreground_result
+
+    def PostMessage(self, handle, message, wparam, lparam):
+        self.posted.append((handle, message, wparam, lparam))
 
 
 class FakeUser32:
@@ -309,3 +313,36 @@ def test_window_backend_reports_dwm_hresult_failure(monkeypatch):
     ) is False
     assert [item[1] for item in api.attributes] == [35, 36]
 
+
+
+
+def test_window_backend_posts_message_to_explicit_handle_without_activation():
+    gui = FakeWin32Gui()
+    backend = WindowsWindowBackend(
+        win32gui=gui,
+        win32con=SimpleNamespace(SW_RESTORE=9),
+        platform_name="Windows",
+    )
+
+    assert backend.post_message(1, 0x0100, 0x41, 1) is True
+    assert gui.posted == [(1, 0x0100, 0x41, 1)]
+    assert gui.activated == []
+
+
+def test_window_backend_rejects_invalid_handle_and_postmessage_errors():
+    gui = FakeWin32Gui()
+    backend = WindowsWindowBackend(
+        win32gui=gui,
+        win32con=SimpleNamespace(SW_RESTORE=9),
+        platform_name="Windows",
+    )
+
+    assert backend.post_message(999, 0x0100, 0x41, 1) is False
+    assert gui.posted == []
+
+    def fail_post(*_args):
+        raise OSError("window unavailable")
+
+    gui.PostMessage = fail_post
+    assert backend.post_message(1, 0x0100, 0x41, 1) is False
+    assert gui.activated == []
