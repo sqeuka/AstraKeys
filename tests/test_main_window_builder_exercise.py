@@ -227,9 +227,13 @@ def test_player_surface_hides_note_entry_until_requested_and_groups_extra_action
     assert [action.text() for action in host.more_controls_menu.actions()] == [
         "player.freeze_label",
         "player.next_song_tooltip",
+        "player.next_mode_tooltip",
         "player.record_tooltip",
         "player.playback_tooltip",
     ]
+
+    host.more_controls_menu.actions()[2].trigger()
+    assert host.calls[-1][0] == "next_mode"
 
     host.note_input_toggle_btn.click()
     assert not host.note_input_panel.isHidden()
