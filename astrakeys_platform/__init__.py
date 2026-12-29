@@ -42,6 +42,8 @@ __all__ = [
     "WindowState",
     "WindowsKeyStateBackend",
     "WindowsWindowBackend",
+    "RobloxBackgroundKeyboardController",
+    "RobloxInputTargetError",
     "create_window_backend",
     "inspect_keyboard_permissions"
 ]
