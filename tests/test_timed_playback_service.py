@@ -183,6 +183,7 @@ def test_timed_pedal_mode_groups_simultaneous_notes_but_keeps_later_notes_separa
     host.auto_play_no_pedal = False
     host.hold_star = True
     host.mode = 2
+    host._pedal_pressed_at = 123.456
     host.playback_events = [
         {"time": 1.0, "key": "q", "action": "press"},
         {"time": 1.0, "key": "e", "action": "press"},
@@ -204,11 +205,11 @@ def test_timed_pedal_mode_groups_simultaneous_notes_but_keeps_later_notes_separa
     assert first_notes == ("q", "e")
     assert first_ctrl == ("w",)
     assert first_pedal_bound is True
-    assert isinstance(first_origin, float)
+    assert first_origin == 123.456
     assert second_notes == ("r",)
     assert second_ctrl == ()
     assert second_pedal_bound is True
-    assert isinstance(second_origin, float)
+    assert second_origin == 123.456
     assert host.pressed == ["q", "e", "w", "r"]
     assert host.released == ["q", "e", "w", "r"]
 
