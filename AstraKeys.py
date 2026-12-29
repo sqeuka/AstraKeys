@@ -3065,12 +3065,14 @@ class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
         # only shows controls that are meaningful in the current state.
         self.rec_btn.hide()
         self.playback_btn.hide()
-        if BUILD_FLAVOR == "lite" or not self.bot.is_playback:
-            self.stop_btn.hide()
-            self.pause_btn.hide()
-        else:
+        if self.bot.playing or self.bot.is_playback:
             self.stop_btn.show()
+        else:
+            self.stop_btn.hide()
+        if self.bot.is_playback:
             self.pause_btn.show()
+        else:
+            self.pause_btn.hide()
         self._update_song_display()
         if self.overlay_window and self.overlay_window.isVisible():
             self.overlay_window.update_metadata(self.bot.song_name, self.bot.progress,
