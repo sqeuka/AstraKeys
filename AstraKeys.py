@@ -1496,13 +1496,11 @@ class RobloxPianoBot(QtCore.QObject):
         logger.info("pedal watchdog started")
         while stop_event is None or not stop_event.is_set():
             try:
-                # Timed Notes use is_playback instead of playing. The
-                # physical-state watchdog must cover both engines or a missed
-                # key-up can leave the pedal latched for the entire recording.
-                if not self.playing and not self.is_playback:
-                    time.sleep(0.05)
-                    continue
-
+                # Timed Notes use is_playback instead of playing. Keep
+                # the physical state synchronized while either engine runs,
+                # and poll less frequently (but do not stop polling) at idle so
+                # a missed key-up cannot leave a stale pedal latch for next run.
+                active_playback = bool(self.playing or self.is_playback)
                 any_down = monitor.any_pressed(self.pedal_keys)
                 if not any_down and self.hold_star:
                     logger.info("pedal watchdog: physical release detected")
@@ -1510,7 +1508,7 @@ class RobloxPianoBot(QtCore.QObject):
                 elif any_down and not self.hold_star:
                     self._set_pedal_state(True)
 
-                time.sleep(0.01)
+                time.sleep(0.01 if active_playback else 0.05)
             except Exception as exc:
                 logger.error("pedal watchdog loop error: %s", exc)
                 if stop_event is not None and stop_event.is_set():
