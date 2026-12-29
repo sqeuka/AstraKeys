@@ -33,6 +33,7 @@ class BuilderHost(QtWidgets.QWidget):
             is_playback=False,
             next_song=lambda: self.calls.append("next_song"),
             stop_playback=lambda: self.calls.append("stop_playback"),
+            stop_transport=lambda: self.calls.append("stop_transport"),
             toggle_playback_pause=lambda: self.calls.append("pause"),
         )
 
