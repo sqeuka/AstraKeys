@@ -255,13 +255,13 @@ class SongPlaybackService:
                     no_ctrl,
                     with_ctrl,
                     pedal_bound=pedal_was_down,
-                    cancel_fn=lambda: (
+                    cancel_fn=lambda auto_mode=chord_auto_play_no_pedal: (
                         should_stop()
                         or not host.playing
                         or host.restart
                         or host.freeze_note
                         or host._force_release_all
-                        or bool(host.auto_play_no_pedal) != chord_auto_play_no_pedal
+                        or bool(host.auto_play_no_pedal) != auto_mode
                     ),
                 )
                 if not current_note_delays:
@@ -311,20 +311,23 @@ class SongPlaybackService:
 
                 host._release_ctrl()
                 # Pedal-triggered note timing is independent of the no-pedal BPM timer.
-                def wait_cancelled(generation: int = pedal_generation) -> bool:
+                def wait_cancelled(
+                    generation: int = pedal_generation,
+                    auto_mode: bool = chord_auto_play_no_pedal,
+                ) -> bool:
                     return (
                         should_stop()
                         or (not host.playing) or host.restart
                         or host.freeze_note
                         or host._force_release_all
                         or (
-                            not chord_auto_play_no_pedal
+                            not auto_mode
                             and (
                                 host.hold_star
                                 or host._pedal_generation != generation
                             )
                         )
-                        or bool(host.auto_play_no_pedal) != chord_auto_play_no_pedal
+                        or bool(host.auto_play_no_pedal) != auto_mode
                     )
                 if (
                     not chord_auto_play_no_pedal
