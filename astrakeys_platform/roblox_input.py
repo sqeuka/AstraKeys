@@ -138,9 +138,7 @@ class RobloxBackgroundKeyboardController:
         if isinstance(name, str) and name:
             return name.lower()
         rendered = str(key).strip().lower()
-        if rendered.startswith("key."):
-            rendered = rendered[4:]
-        return rendered
+        return rendered.removeprefix("key.")
 
     @classmethod
     def _virtual_key(cls, key: Any) -> int:
