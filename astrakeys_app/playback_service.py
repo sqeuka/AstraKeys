@@ -178,24 +178,31 @@ class TimedPlaybackService:
             except Exception:
                 logger.exception("Could not refresh the UI after timed playback")
 
-        pedal_mode = not bool(getattr(host, "auto_play_no_pedal", True))
-        try:
-            if pedal_mode:
-                scheduled_events = build_pedal_playback_schedule(
-                    host.playback_events,
-                    start_index=getattr(host, "playback_start_index", 0),
-                )
-            else:
-                scheduled_events = build_timed_playback_schedule(
+        def requested_pedal_mode() -> bool:
+            return not bool(getattr(host, "auto_play_no_pedal", True))
+
+        def build_schedule(pedal_mode: bool, start_index: int):
+            try:
+                if pedal_mode:
+                    return build_pedal_playback_schedule(
+                        host.playback_events,
+                        start_index=start_index,
+                    )
+                return build_timed_playback_schedule(
                     host.playback_events,
                     speed=getattr(host, "speed", 1.0),
-                    start_index=getattr(host, "playback_start_index", 0),
+                    start_index=start_index,
                     limit_seconds=getattr(host, "playback_limit", 0),
                 )
-        except (TypeError, ValueError, OverflowError) as exc:
-            logger.warning("Invalid playback event schedule: %s", exc)
-            scheduled_events = []
+            except (TypeError, ValueError, OverflowError) as exc:
+                logger.warning("Invalid playback event schedule: %s", exc)
+                return []
 
+        pedal_mode = requested_pedal_mode()
+        next_source_index = max(
+            0, int(getattr(host, "playback_start_index", 0) or 0)
+        )
+        scheduled_events = build_schedule(pedal_mode, next_source_index)
         if not scheduled_events:
             finish_playback()
             return
@@ -205,33 +212,77 @@ class TimedPlaybackService:
         start = time.perf_counter()
         host.playback_elapsed = 0
         waiter = PrecisionWaiter()
+        event_index = 0
+
+        def apply_requested_mode(next_index: int) -> bool:
+            """Rebuild from the first not-yet-consumed source event on a mode edge."""
+            nonlocal pedal_mode, scheduled_events, event_index, next_source_index, start
+            desired_mode = requested_pedal_mode()
+            if desired_mode == pedal_mode:
+                return False
+
+            # Never carry a held chord or a partially delayed chord across
+            # playback modes. This also guarantees a stale note-off cannot
+            # release a note belonging to the newly built schedule.
+            try:
+                host.release_all()
+            except Exception:
+                logger.exception("Could not release keys during playback-mode change")
+
+            pedal_mode = desired_mode
+            next_source_index = max(0, int(next_index))
+            scheduled_events = build_schedule(pedal_mode, next_source_index)
+            event_index = 0
+            host.playback_elapsed = 0.0
+            start = time.perf_counter()
+            return True
 
         try:
-            event_index = 0
             while event_index < len(scheduled_events) and not host.playback_stop:
+                if apply_requested_mode(next_source_index):
+                    if not scheduled_events:
+                        break
+                    continue
+
                 consume_restart = getattr(host, "_consume_restart_request", None)
                 if callable(consume_restart) and consume_restart():
                     host.release_all()
                     host.playback_elapsed = 0.0
                     start = time.perf_counter()
                     event_index = 0
+                    next_source_index = max(
+                        0, int(getattr(host, "playback_start_index", 0) or 0)
+                    )
                     continue
 
                 scheduled = scheduled_events[event_index]
                 action = scheduled.action
+                current_source_index = (
+                    scheduled.source_index
+                    if scheduled.source_index >= 0
+                    else next_source_index
+                )
                 target = (
                     start + scheduled.deadline_seconds + host.playback_elapsed
                     if not pedal_mode
                     else None
                 )
                 restarted = False
+                mode_changed = False
 
                 while not host.playback_stop:
+                    if requested_pedal_mode() != pedal_mode:
+                        mode_changed = True
+                        break
+
                     if callable(consume_restart) and consume_restart():
                         host.release_all()
                         host.playback_elapsed = 0.0
                         start = time.perf_counter()
                         event_index = 0
+                        next_source_index = max(
+                            0, int(getattr(host, "playback_start_index", 0) or 0)
+                        )
                         restarted = True
                         break
 
@@ -249,9 +300,8 @@ class TimedPlaybackService:
                         ),
                         frozen=bool(getattr(host, "freeze_note", False)),
                     )
-                    # Pedal mode ignores MIDI note durations: note-on waits
-                    # for pedal-down; the active chord is released on pedal-up.
-                    # Pause/freeze still suspend advancement to the next chord.
+                    # Pedal mode waits for pedal-down. A live mode change breaks
+                    # the wait immediately and rebuilds from this same event.
                     if paused_or_frozen or must_wait:
                         wait_started = time.perf_counter()
                         time.sleep(0.01)
@@ -259,6 +309,9 @@ class TimedPlaybackService:
                         if target is not None:
                             host.playback_elapsed += waited
                             target += waited
+                        if requested_pedal_mode() != pedal_mode:
+                            mode_changed = True
+                            break
                         continue
 
                     if target is None:
@@ -271,8 +324,12 @@ class TimedPlaybackService:
                             or bool(getattr(host, "playback_paused", False))
                             or bool(getattr(host, "freeze_note", False))
                             or bool(getattr(host, "restart", False))
+                            or requested_pedal_mode() != pedal_mode
                         ),
                     )
+                    if requested_pedal_mode() != pedal_mode:
+                        mode_changed = True
+                        break
                     if waited_for_deadline:
                         interrupted = bool(
                             host.playback_stop
@@ -291,6 +348,11 @@ class TimedPlaybackService:
                     continue
                 if host.playback_stop:
                     break
+                if mode_changed:
+                    if apply_requested_mode(current_source_index):
+                        if not scheduled_events:
+                            break
+                        continue
 
                 # A MIDI chord is represented by several note events with the
                 # same timestamp. Dispatch them as one group so random delays
@@ -299,11 +361,23 @@ class TimedPlaybackService:
                 while (
                     group_end < len(scheduled_events)
                     and _same_event_group(
-                        scheduled, scheduled_events[group_end], pedal_mode=pedal_mode
+                        scheduled,
+                        scheduled_events[group_end],
+                        pedal_mode=pedal_mode,
                     )
                 ):
                     group_end += 1
                 event_group = scheduled_events[event_index:group_end]
+                group_source_indexes = [
+                    event.source_index
+                    for event in event_group
+                    if event.source_index >= 0
+                ]
+                group_next_source_index = (
+                    max(group_source_indexes) + 1
+                    if group_source_indexes
+                    else current_source_index + len(event_group)
+                )
 
                 active_pedal_keys = []
                 pedal_generation = (
@@ -343,12 +417,23 @@ class TimedPlaybackService:
                                 host.playback_stop
                                 or bool(getattr(host, "restart", False))
                                 or not bool(getattr(host, "hold_star", False))
+                                or requested_pedal_mode() != pedal_mode
                             ),
                         )
                         # The host returns only keys that actually started; a
                         # cancelled random chord may have been only partly sent.
                         if isinstance(press_result, Mapping):
                             active_pedal_keys = list(dict.fromkeys(press_result))
+                        if requested_pedal_mode() != pedal_mode:
+                            resume_index = (
+                                group_next_source_index
+                                if active_pedal_keys
+                                else current_source_index
+                            )
+                            if apply_requested_mode(resume_index):
+                                if not scheduled_events:
+                                    break
+                                continue
                     else:
                         if pedal_mode:
                             # Validate and dispatch under the same pedal lock;
@@ -368,6 +453,11 @@ class TimedPlaybackService:
                     for key in release_keys:
                         host.release_key(key)
 
+                # From this point the event group is consumed. If the pedal
+                # mode changes while its chord is held, resume after the whole
+                # group (not at a note-off already made irrelevant by pedal mode).
+                next_source_index = group_next_source_index
+
                 if pedal_mode and action == "press":
                     # Match ordinary pedal-driven playback: hold this note/chord
                     # until pedal-up, then advance to the next note-on group.
@@ -378,15 +468,25 @@ class TimedPlaybackService:
                         host.playback_elapsed = 0.0
                         start = time.perf_counter()
                         event_index = 0
+                        next_source_index = max(
+                            0, int(getattr(host, "playback_start_index", 0) or 0)
+                        )
                         continue
 
                     restarted = False
+                    mode_changed = False
                     while not host.playback_stop:
+                        if requested_pedal_mode() != pedal_mode:
+                            mode_changed = True
+                            break
                         if callable(consume_restart) and consume_restart():
                             host.release_all()
                             host.playback_elapsed = 0.0
                             start = time.perf_counter()
                             event_index = 0
+                            next_source_index = max(
+                                0, int(getattr(host, "playback_start_index", 0) or 0)
+                            )
                             restarted = True
                             break
 
@@ -408,6 +508,11 @@ class TimedPlaybackService:
 
                     if restarted:
                         continue
+                    if mode_changed:
+                        if apply_requested_mode(next_source_index):
+                            if not scheduled_events:
+                                break
+                            continue
 
                     for key in active_pedal_keys:
                         host.release_key(key)
