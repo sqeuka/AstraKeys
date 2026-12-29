@@ -656,6 +656,26 @@ def build_qss(t):
         font-family: 'Consolas', 'Courier New', monospace;
         background: transparent;
     }}
+    QLabel#target_status {{
+        color: {t['text_muted']};
+        background: {t['bg_alt']};
+        border: 1px solid {t['border']};
+        border-radius: 8px;
+        padding: 6px 9px;
+        font-size: 8pt;
+        font-weight: 650;
+    }}
+    QLabel#target_status[targetState="ready"] {{
+        color: {t['success']};
+        border-color: {t['success']};
+        background: {t['accent_soft']};
+    }}
+    QLabel#target_status[targetState="missing"],
+    QLabel#target_status[targetState="minimized"],
+    QLabel#target_status[targetState="unavailable"] {{
+        color: {t['danger']};
+        border-color: {t['danger']};
+    }}
     QTextEdit#song_display {{
         background: {t['input']};
         border: 1px solid {t['border']};
