@@ -478,6 +478,27 @@ def build_main_window(
     right.setSpacing(8)
     self._lbl("player.section", right, obj_name="section_label")
 
+    self.roblox_only_checkbox = self._tr_chk(
+        "player.roblox_only_mode", right
+    )
+    self.roblox_only_checkbox.setToolTip(
+        translate("player.roblox_only_tooltip")
+    )
+    self.roblox_only_checkbox.setChecked(
+        bool(getattr(self.bot, "roblox_only_output", False))
+    )
+    self._i18n_widgets.setdefault(
+        "player.roblox_only_tooltip", []
+    ).append(("tooltip", self.roblox_only_checkbox))
+    set_output_mode = getattr(self.bot, "set_roblox_only_output", None)
+    if callable(set_output_mode):
+        self.roblox_only_checkbox.toggled.connect(set_output_mode)
+    else:
+        self.roblox_only_checkbox.setEnabled(False)
+    self.roblox_only_checkbox.setVisible(
+        getattr(self.bot, "roblox_keyboard", None) is not None
+    )
+
     self.target_status_label = QtWidgets.QLabel(
         translate("player.target_checking")
     )
