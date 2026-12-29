@@ -3050,6 +3050,9 @@ class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
                 if self.bot.freeze_note else tr("player.freeze_label")
             )
         )
+        self.freeze_action.setChecked(bool(self.bot.freeze_note))
+        if hasattr(self, "record_action"):
+            self.record_action.setChecked(bool(self.bot.is_recording))
         self.playback_btn.setText("🎵 " + tr("player.btn_playback"))
         self.stop_btn.setText("■ " + tr("player.btn_stop_playback"))
         self.freeze_btn.setToolTip(tr("player.freeze_tooltip"))
@@ -3058,15 +3061,16 @@ class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
         self.freeze_btn.blockSignals(False)
         if bool(self.bot.is_recording) != self._last_recording:
             self._set_record_indicator(self.bot.is_recording)
-        if BUILD_FLAVOR == "lite":
-            self.rec_btn.hide()
-            self.playback_btn.hide()
+        # Recording and history remain in the More menu; playback transport
+        # only shows controls that are meaningful in the current state.
+        self.rec_btn.hide()
+        self.playback_btn.hide()
+        if BUILD_FLAVOR == "lite" or not self.bot.is_playback:
             self.stop_btn.hide()
             self.pause_btn.hide()
-        elif self.bot.is_playback:
-            self.playback_btn.hide(); self.stop_btn.show(); self.pause_btn.show()
         else:
-            self.playback_btn.show(); self.stop_btn.hide(); self.pause_btn.hide()
+            self.stop_btn.show()
+            self.pause_btn.show()
         self._update_song_display()
         if self.overlay_window and self.overlay_window.isVisible():
             self.overlay_window.update_metadata(self.bot.song_name, self.bot.progress,
