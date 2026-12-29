@@ -663,6 +663,12 @@ def build_main_window(
     self._i18n_widgets.setdefault("player.next_song_tooltip", []).append(
         ("text", self.more_controls_menu.actions()[-1])
     )
+    self.more_controls_menu.addAction(
+        translate("player.next_mode_tooltip")
+    ).triggered.connect(lambda _checked=False: self.next_mode_btn.click())
+    self._i18n_widgets.setdefault("player.next_mode_tooltip", []).append(
+        ("text", self.more_controls_menu.actions()[-1])
+    )
     if build_flavor != "lite":
         self.record_action = self.more_controls_menu.addAction(
             translate("player.record_tooltip")
