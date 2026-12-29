@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import subprocess
 import sys
+from threading import Lock
 
 from astrakeys_app.playback_service import TimedPlaybackService
 from astrakeys_core.converter import ConversionOptions, convert_notes
@@ -31,6 +32,7 @@ class FakePlaybackHost:
         self.auto_play_no_pedal = True
         self.hold_star = False
         self._pedal_generation = 0
+        self._pedal_state_lock = Lock()
         self.freeze_note = False
         self.pressed = []
         self.press_pedal_generations = []
@@ -45,12 +47,19 @@ class FakePlaybackHost:
         self.delay_calls = []
 
     def _press_chord_with_delays(
-        self, no_ctrl, with_ctrl, *, pedal_bound, press_origin, cancel_fn
+        self, no_ctrl, with_ctrl, *, pedal_bound, press_origin, cancel_fn,
+        expected_pedal_generation=None,
     ):
         self.delay_calls.append(
             (tuple(no_ctrl), tuple(with_ctrl), pedal_bound, press_origin)
         )
         active = {}
+        if (
+            pedal_bound
+            and expected_pedal_generation is not None
+            and self._pedal_generation != expected_pedal_generation
+        ):
+            return {}
         if not cancel_fn():
             for key in (*no_ctrl, *with_ctrl):
                 self.press_key(key)
@@ -78,6 +87,29 @@ class FakePlaybackHost:
 
     def _gui_update(self):
         self.gui_updates += 1
+
+
+def test_pedal_group_dispatch_rejects_a_stale_pedal_cycle():
+    from astrakeys_app.playback_service import _dispatch_pedal_key_group
+    from astrakeys_app.playback_service import ScheduledPlaybackEvent
+
+    host = FakePlaybackHost()
+    host.hold_star = True
+    host._pedal_generation = 3
+    event_group = [
+        ScheduledPlaybackEvent(
+            deadline_seconds=0.0,
+            key="q",
+            action="press",
+            source_time_seconds=0.0,
+        )
+    ]
+
+    assert _dispatch_pedal_key_group(host, event_group, expected_generation=2) is False
+    assert host.pressed == []
+
+    assert _dispatch_pedal_key_group(host, event_group, expected_generation=3) is True
+    assert host.pressed == ["q"]
 
 
 def test_timed_playback_service_dispatches_events_and_resets_transport_state():
