@@ -46,6 +46,7 @@ class FakePlaybackHost:
         self.max_note_delay = 0
         self.delay_calls = []
         self.active_keys = set()
+        self.force_released = []
         self.switch_to_pedal_after_first_press = False
         self.switch_to_auto_after_first_press = False
 
@@ -90,6 +91,7 @@ class FakePlaybackHost:
 
     def release_all(self):
         self.release_all_calls += 1
+        self.force_released.extend(sorted(self.active_keys))
         self.active_keys.clear()
 
     def _release_ctrl(self):
@@ -392,7 +394,7 @@ def test_timed_playback_switches_from_pedal_to_no_pedal_without_staying_latched(
 
     assert host.auto_play_no_pedal is True
     assert host.pressed == ["q", "w"]
-    assert host.released.count("q") == 1
+    assert host.force_released.count("q") == 1
     assert host.released.count("w") == 1
     assert host.active_keys == set()
     assert host.release_all_calls >= 2
