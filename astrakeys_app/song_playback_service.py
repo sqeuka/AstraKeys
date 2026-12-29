@@ -75,7 +75,11 @@ class SongPlaybackHost(Protocol):
         pedal_bound: bool,
         cancel_fn: Callable[[], bool] | None = None,
     ) -> dict[str, Any]: ...
-    def _wait_pedal_release(self, timeout: float = 10.0) -> None: ...
+    def _wait_pedal_release(
+        self,
+        timeout: float = 10.0,
+        cancel_fn: Callable[[], bool] | None = None,
+    ) -> None: ...
     def _wait_until(
         self, deadline: float, cancelled: Callable[[], bool]
     ) -> None: ...
@@ -324,8 +328,8 @@ class SongPlaybackService:
                     if host.hold_star:
                         pedal_was_down = True
                         host._wait_pedal_release(
-                        timeout=10.0, cancel_fn=wait_cancelled
-                    )
+                            timeout=10.0, cancel_fn=wait_cancelled
+                        )
                     elif (
                         host._pedal_generation != pedal_generation
                         and host._pedal_released_at is not None
@@ -345,8 +349,8 @@ class SongPlaybackService:
                         if host.hold_star:
                             pedal_was_down = True
                             host._wait_pedal_release(
-                        timeout=10.0, cancel_fn=wait_cancelled
-                    )
+                                timeout=10.0, cancel_fn=wait_cancelled
+                            )
                         elif (
                             host._pedal_generation != pedal_generation
                             and host._pedal_released_at is not None
