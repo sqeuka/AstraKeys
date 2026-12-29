@@ -117,8 +117,9 @@ def test_pedal_watchdog_releases_latched_pedal_during_timed_notes(monkeypatch):
     assert pedal_edges == [False]
 
 
-def test_pedal_watchdog_stays_asleep_when_both_playback_engines_are_idle(monkeypatch):
+def test_pedal_watchdog_clears_a_missed_pedal_release_while_idle(monkeypatch):
     polled = []
+    pedal_edges = []
     stop_event = Event()
 
     class FakeKeyStateBackend:
@@ -133,15 +134,130 @@ def test_pedal_watchdog_stays_asleep_when_both_playback_engines_are_idle(monkeyp
         key_state_backend=FakeKeyStateBackend(),
         playing=False,
         is_playback=False,
-        hold_star=False,
+        hold_star=True,
         pedal_keys={"-"},
-        _set_pedal_state=lambda _state: None,
+        _set_pedal_state=pedal_edges.append,
     )
 
-    def stop_after_idle_wait(_seconds):
+    def stop_after_idle_poll(_seconds):
         stop_event.set()
 
-    monkeypatch.setattr("AstraKeys.time.sleep", stop_after_idle_wait)
+    monkeypatch.setattr("AstraKeys.time.sleep", stop_after_idle_poll)
     RobloxPianoBot._pedal_watchdog(host, stop_event)
 
-    assert polled == []
+    assert polled == [{"-"}]
+    assert pedal_edges == [False]
+
+
+def test_pedal_watchdog_detects_pedal_down_while_idle(monkeypatch):
+    polled = []
+    pedal_edges = []
+    stop_event = Event()
+
+    class FakeKeyStateBackend:
+        available = True
+
+        @staticmethod
+        def any_pressed(keys):
+            polled.append(set(keys))
+            return True
+
+    host = SimpleNamespace(
+        key_state_backend=FakeKeyStateBackend(),
+        playing=False,
+        is_playback=False,
+        hold_star=False,
+        pedal_keys={"-"},
+        _set_pedal_state=pedal_edges.append,
+    )
+
+    def stop_after_idle_poll(_seconds):
+        stop_event.set()
+
+    monkeypatch.setattr("AstraKeys.time.sleep", stop_after_idle_poll)
+    RobloxPianoBot._pedal_watchdog(host, stop_event)
+
+    assert polled == [{"-"}]
+    assert pedal_edges == [True]
+
+
+def test_stop_transport_routes_pedal_up_through_the_shared_edge_handler():
+    calls = []
+    host = SimpleNamespace(
+        playing=True,
+        freeze_note=True,
+        _force_release_all=True,
+        _log_play_end=lambda: calls.append("log"),
+        stop_playback=lambda: calls.append("stop"),
+        _set_pedal_state=lambda pressed: calls.append(("pedal", pressed)),
+        release_all=lambda: calls.append("release_all"),
+    )
+
+    RobloxPianoBot.stop_transport(host)
+
+    assert host.playing is False
+    assert host.freeze_note is False
+    assert host._force_release_all is False
+    assert calls == [
+        "log",
+        "stop",
+        ("pedal", False),
+        "release_all",
+    ]
+
+
+
+def test_pedal_release_does_not_override_selected_no_pedal_automatic_mode():
+    from threading import RLock
+
+    forced = []
+    host = SimpleNamespace(
+        hold_star=True,
+        _pedal_generation=3,
+        _pedal_state_lock=RLock(),
+        _pedal_pressed_at=1.0,
+        _pedal_pressed_generation=3,
+        _pedal_released_at=None,
+        _pedal_release_times={},
+        auto_play_no_pedal=True,
+        mode=1,
+        playing=True,
+        is_playback=False,
+        _force_release_all=False,
+        _force_release_everything=lambda: forced.append(True),
+    )
+
+    RobloxPianoBot._set_pedal_state(host, False)
+
+    assert host.hold_star is False
+    assert host._pedal_generation == 4
+    assert host._force_release_all is False
+    assert forced == []
+
+
+def test_pedal_release_still_releases_notes_in_selected_pedal_mode():
+    from threading import RLock
+
+    forced = []
+    host = SimpleNamespace(
+        hold_star=True,
+        _pedal_generation=3,
+        _pedal_state_lock=RLock(),
+        _pedal_pressed_at=1.0,
+        _pedal_pressed_generation=3,
+        _pedal_released_at=None,
+        _pedal_release_times={},
+        auto_play_no_pedal=False,
+        mode=1,
+        playing=True,
+        is_playback=False,
+        _force_release_all=False,
+        _force_release_everything=lambda: forced.append(True),
+    )
+
+    RobloxPianoBot._set_pedal_state(host, False)
+
+    assert host.hold_star is False
+    assert host._pedal_generation == 4
+    assert host._force_release_all is True
+    assert forced == [True]
