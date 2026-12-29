@@ -478,6 +478,21 @@ def build_main_window(
     right.setSpacing(8)
     self._lbl("player.section", right, obj_name="section_label")
 
+    self.target_status_label = QtWidgets.QLabel(
+        translate("player.target_checking")
+    )
+    self.target_status_label.setObjectName("target_status")
+    self.target_status_label.setWordWrap(True)
+    self.target_status_label.setToolTip(translate("player.target_tooltip"))
+    self.target_status_label.setMinimumHeight(30)
+    self._i18n_widgets.setdefault("player.target_checking", []).append(
+        ("text", self.target_status_label)
+    )
+    self._i18n_widgets.setdefault("player.target_tooltip", []).append(
+        ("tooltip", self.target_status_label)
+    )
+    right.addWidget(self.target_status_label)
+
     self.note_input_toggle_btn = QtWidgets.QToolButton()
     self.note_input_toggle_btn.setText(translate("player.add_notes_toggle"))
     self.note_input_toggle_btn.setCheckable(True)
