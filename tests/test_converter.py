@@ -606,6 +606,36 @@ def test_pedal_grid_round_trip_preserves_microsecond_note_offsets():
     assert actual[("t", "release")] == pytest.approx(0.250023, abs=1e-9)
     assert actual[("u", "release")] == pytest.approx(0.200007, abs=1e-9)
 
+
+def test_midi_file_conversion_preserves_sub_tenth_millisecond_events(tmp_path: Path):
+    midi = mido.MidiFile(ticks_per_beat=9600)
+    track = mido.MidiTrack()
+    midi.tracks.append(track)
+    track.extend([
+        mido.Message("note_on", note=60, velocity=100, time=0),
+        mido.Message("note_off", note=60, velocity=0, time=1),
+        mido.Message("note_on", note=64, velocity=90, time=1),
+        mido.Message("note_off", note=64, velocity=0, time=1),
+    ])
+    path = tmp_path / "micro-timing.mid"
+    midi.save(path)
+
+    result = convert_midi_file(
+        path, ConversionOptions(timing_mode="pedal_grid")
+    )
+    events = parse_timed_note_text(result.text)
+    assert events is not None
+
+    actual = {
+        (event["key"], event["action"]): event["time"]
+        for event in events
+    }
+    assert actual[("t", "press")] == pytest.approx(0.0, abs=1e-9)
+    assert actual[("t", "release")] == pytest.approx(0.000052, abs=1e-9)
+    assert actual[("u", "press")] == pytest.approx(0.000104, abs=1e-9)
+    assert actual[("u", "release")] == pytest.approx(0.000156, abs=1e-9)
+
+
 def test_pedal_grid_is_the_default_and_legacy_modes_remain_available():
     result = convert_notes(
         [(0.0, 0.125, 60, 100)],
