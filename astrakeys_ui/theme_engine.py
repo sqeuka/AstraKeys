@@ -97,8 +97,23 @@ THEMES = {
         "#d0d0d0", "#ffffff", "#a8a8a8", "#0a0a0a", "#282828"),
 }
 
-BUILTIN_THEME_KEYS = tuple(THEMES)
-_BUILTIN_THEME_KEYS = frozenset(BUILTIN_THEME_KEYS)
+THEMES["graphite"] = _mk_theme(
+    "graphite", "theme.graphite", True,
+    "#11110f", "#191815", "#211f1a", "#2b2821", "#201e19",
+    "#f3ede2", "#b2a58f", "#786f60",
+    "#c49a63", "#dbb783", "#a77a45", "#17130e", "#40382d",
+)
+THEMES["light"] = _mk_theme(
+    "light", "theme.light", False,
+    "#f6f5f0", "#efeee7", "#ffffff", "#f1f3f1", "#ffffff",
+    "#263238", "#71808a", "#9aa8ad",
+    "#668f99", "#80aab0", "#4e7882", "#ffffff", "#dce5e3",
+)
+
+# Only these three palettes are presented in the simplified theme selector.
+# Older saved palettes remain readable for backwards-compatible preferences.
+BUILTIN_THEME_KEYS = ("gold", "graphite", "light")
+_BUILTIN_THEME_KEYS = frozenset(THEMES)
 
 _current_theme_key = "gold"
 
