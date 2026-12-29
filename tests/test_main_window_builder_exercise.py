@@ -218,6 +218,7 @@ def test_player_surface_hides_note_entry_until_requested_and_groups_extra_action
     _build(host, flavor="full")
 
     assert host.note_input_panel.isHidden()
+    assert host.roblox_only_checkbox.isHidden()
     assert host.play_btn.text() == "▶ player.btn_play"
     assert host.play_btn.minimumWidth() >= 180
     assert host.target_status_label.objectName() == "target_status"
@@ -282,3 +283,21 @@ def test_trainer_exposes_one_primary_action_and_groups_secondary_tools():
 
     host.trainer_more_menu.actions()[0].trigger()
     assert host.calls[-1][0] == "load_and_play"
+
+
+
+def test_roblox_only_output_toggle_is_visible_when_target_backend_exists():
+    _app()
+    host = BuilderHost()
+    target_backend = SimpleNamespace(available=True)
+    states = []
+    host.bot.roblox_keyboard = target_backend
+    host.bot.roblox_only_output = False
+    host.bot.set_roblox_only_output = states.append
+
+    _build(host, flavor="full")
+
+    assert not host.roblox_only_checkbox.isHidden()
+    assert host.roblox_only_checkbox.isChecked() is False
+    host.roblox_only_checkbox.click()
+    assert states == [True]
