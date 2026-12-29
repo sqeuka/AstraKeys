@@ -4,6 +4,12 @@ import subprocess
 import sys
 
 from astrakeys_app.playback_service import TimedPlaybackService
+from astrakeys_core.converter import ConversionOptions, convert_notes
+from astrakeys_core.notes import (
+    TIMED_MARKER,
+    parse_timed_note_text,
+    sanitize_note_text,
+)
 
 
 class FakePlaybackHost:
@@ -236,3 +242,40 @@ def test_timed_no_pedal_mode_dispatches_simultaneous_keys_as_chord_groups():
     assert groups == [("q", "e"), ("w",)]
     assert host.pressed == ["q", "e", "w"]
     assert host.released == ["q", "e", "w"]
+
+
+def test_converted_midi_notes_reach_autoplayer_as_the_original_chord_groups():
+    converted = convert_notes(
+        [
+            (0.0, 0.004, 60, 100),
+            (0.0, 0.006, 64, 95),
+            (0.002, 0.008, 67, 90),
+        ],
+        ConversionOptions(timing_mode="pedal_grid"),
+    )
+    sanitized = sanitize_note_text(converted.text)
+
+    assert sanitized.startswith(TIMED_MARKER)
+    host = FakePlaybackHost()
+    host.playback_events = parse_timed_note_text(
+        sanitized[len(TIMED_MARKER):]
+    )
+    assert host.playback_events is not None
+
+    dispatched_chords = []
+
+    def press_chord(keys):
+        dispatched_chords.append(tuple(keys))
+        for key in keys:
+            host.press_key(key)
+
+    host._press_chord = press_chord
+
+    TimedPlaybackService.run(host)
+
+    # MIDI pitches 60 and 64 started together; pitch 67 is intentionally later.
+    assert dispatched_chords == [("t", "u"), ("o",)]
+    assert host.pressed == ["t", "u", "o"]
+    assert host.released == ["t", "u", "o"]
+    assert host.release_all_calls == 1
+    assert host.is_playback is False
