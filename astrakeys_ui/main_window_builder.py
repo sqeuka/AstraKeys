@@ -579,7 +579,7 @@ def build_main_window(
     self._i18n_widgets.setdefault(
         "player.stop_playback_tooltip", []
     ).append(("tooltip", self.stop_btn))
-    self.stop_btn.clicked.connect(self.bot.stop_playback)
+    self.stop_btn.clicked.connect(self.bot.stop_transport)
     self.stop_btn.hide()
     transport.addWidget(self.stop_btn)
 
