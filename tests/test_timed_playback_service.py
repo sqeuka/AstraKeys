@@ -30,8 +30,10 @@ class FakePlaybackHost:
         self._preview_active = True
         self.auto_play_no_pedal = True
         self.hold_star = False
+        self._pedal_generation = 0
         self.freeze_note = False
         self.pressed = []
+        self.press_pedal_generations = []
         self.released = []
         self.release_all_calls = 0
         self.gui_updates = 0
@@ -48,9 +50,12 @@ class FakePlaybackHost:
         self.delay_calls.append(
             (tuple(no_ctrl), tuple(with_ctrl), pedal_bound, press_origin)
         )
+        active = {}
         if not cancel_fn():
             for key in (*no_ctrl, *with_ctrl):
                 self.press_key(key)
+                active[key] = 0.0
+        return active
 
     def _consume_restart_request(self):
         requested, self.restart_requested = self.restart_requested, False
@@ -58,6 +63,7 @@ class FakePlaybackHost:
 
     def press_key(self, key):
         self.pressed.append(key)
+        self.press_pedal_generations.append(self._pedal_generation)
         if self.request_restart_on_first_press and len(self.pressed) == 1:
             self.restart_requested = True
 
@@ -147,6 +153,40 @@ def test_timed_playback_f2_request_restarts_the_selected_event_sequence():
 
 
 
+def test_timed_pedal_mode_ignores_note_off_and_later_overlapping_onsets_wait_for_next_pedal_cycle(
+    monkeypatch,
+):
+    from astrakeys_app import playback_service
+
+    host = FakePlaybackHost()
+    host.auto_play_no_pedal = False
+    host.hold_star = True
+    host.playback_events = [
+        {"time": 0.0, "key": "q", "action": "press"},
+        # The second onset precedes the first note-off. It must still be a
+        # separate pedal-driven note, not overlap under the same pedal press.
+        {"time": 0.1, "key": "w", "action": "press"},
+        {"time": 100.0, "key": "q", "action": "release"},
+        {"time": 100.1, "key": "w", "action": "release"},
+    ]
+    pedal_states = iter((False, True, False))
+    sleep_calls = []
+
+    def advance_pedal(_seconds):
+        sleep_calls.append(True)
+        host.hold_star = next(pedal_states)
+        host._pedal_generation += 1
+
+    monkeypatch.setattr(playback_service.time, "sleep", advance_pedal)
+
+    TimedPlaybackService.run(host)
+
+    assert host.pressed == ["q", "w"]
+    assert host.released == ["q", "w"]
+    assert host.press_pedal_generations[0] != host.press_pedal_generations[1]
+    assert len(sleep_calls) == 3
+
+
 def test_timed_pedal_mode_keeps_randomized_note_starts_without_using_recorded_times(
     monkeypatch,
 ):
@@ -197,10 +237,13 @@ def test_timed_pedal_mode_groups_simultaneous_notes_but_keeps_later_notes_separa
         {"time": 1.2, "key": "qewr", "action": "release"},
     ]
 
-    def pedal_up(_seconds):
-        host.hold_star = False
+    pedal_states = iter((False, True, False))
 
-    monkeypatch.setattr(playback_service.time, "sleep", pedal_up)
+    def advance_pedal(_seconds):
+        host.hold_star = next(pedal_states)
+        host._pedal_generation += 1
+
+    monkeypatch.setattr(playback_service.time, "sleep", advance_pedal)
 
     TimedPlaybackService.run(host)
 
