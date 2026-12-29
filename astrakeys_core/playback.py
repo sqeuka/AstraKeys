@@ -192,6 +192,9 @@ class ScheduledPlaybackEvent:
     key: str
     action: str
     ctrl: bool = False
+    # Retained only as a grouping hint in pedal mode; it is never used as a
+    # playback deadline there, because the physical pedal owns the timeline.
+    source_time_seconds: float | None = None
 
 
 def build_pedal_playback_schedule(
@@ -226,12 +229,23 @@ def build_pedal_playback_schedule(
         if not isinstance(key, str) or not key.strip():
             raise ValueError("Playback event key must be a non-empty string.")
 
+        try:
+            source_time = float(event.get("time"))
+        except (TypeError, ValueError, OverflowError):
+            source_time = None
+        if (
+            source_time is not None
+            and (not math.isfinite(source_time) or source_time < 0)
+        ):
+            source_time = None
+
         scheduled.append(
             ScheduledPlaybackEvent(
                 deadline_seconds=0.0,
                 key=key,
                 action=action,
                 ctrl=bool(event.get("ctrl", False)),
+                source_time_seconds=source_time,
             )
         )
     return scheduled
