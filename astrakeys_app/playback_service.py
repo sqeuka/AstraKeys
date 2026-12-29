@@ -81,6 +81,32 @@ def _dispatch_key_group(host, no_ctrl, with_ctrl) -> None:
             release_ctrl()
 
 
+def _dispatch_ordered_key_group(host, events) -> None:
+    """Batch adjacent notes with the same modifier without changing event order."""
+    current_ctrl = None
+    current_keys = []
+
+    def flush() -> None:
+        if current_ctrl is None or not current_keys:
+            return
+        _dispatch_key_group(
+            host,
+            [] if current_ctrl else current_keys,
+            current_keys if current_ctrl else [],
+        )
+
+    for event in events:
+        event_ctrl = bool(event.ctrl)
+        for key in event.key:
+            if current_ctrl is not None and event_ctrl != current_ctrl:
+                flush()
+                current_keys.clear()
+            current_ctrl = event_ctrl
+            if key not in current_keys:
+                current_keys.append(key)
+    flush()
+
+
 class TimedPlaybackHost(Protocol):
     """Minimal runtime contract required by the timed playback executor."""
 
@@ -304,7 +330,7 @@ class TimedPlaybackService:
                             event_index = 0
                             continue
                     else:
-                        _dispatch_key_group(host, no_ctrl, with_ctrl)
+                        _dispatch_ordered_key_group(host, event_group)
                 elif action == "release":
                     release_keys = list(dict.fromkeys(
                         key for event in event_group for key in event.key
