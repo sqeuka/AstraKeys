@@ -348,11 +348,14 @@ class TimedPlaybackService:
                     continue
                 if host.playback_stop:
                     break
+                if (
+                    mode_changed
+                    and apply_requested_mode(current_source_index)
+                    and not scheduled_events
+                ):
+                    break
                 if mode_changed:
-                    if apply_requested_mode(current_source_index):
-                        if not scheduled_events:
-                            break
-                        continue
+                    continue
 
                 # A MIDI chord is represented by several note events with the
                 # same timestamp. Dispatch them as one group so random delays
@@ -508,11 +511,14 @@ class TimedPlaybackService:
 
                     if restarted:
                         continue
+                    if (
+                        mode_changed
+                        and apply_requested_mode(next_source_index)
+                        and not scheduled_events
+                    ):
+                        break
                     if mode_changed:
-                        if apply_requested_mode(next_source_index):
-                            if not scheduled_events:
-                                break
-                            continue
+                        continue
 
                     for key in active_pedal_keys:
                         host.release_key(key)
