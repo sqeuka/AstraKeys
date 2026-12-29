@@ -229,6 +229,7 @@ class SongPlaybackService:
                     host._frozen_loop(chord, no_ctrl, with_ctrl)
                     continue
 
+                chord_auto_play_no_pedal = bool(host.auto_play_no_pedal)
                 pedal_was_down = bool(host.hold_star)
                 pedal_generation = host._pedal_generation
                 no_pedal_deadline = None
@@ -252,9 +253,19 @@ class SongPlaybackService:
                         or host.restart
                         or host.freeze_note
                         or host._force_release_all
+                        or bool(host.auto_play_no_pedal) != chord_auto_play_no_pedal
                     ),
                 )
                 if not current_note_delays:
+                    # If the pedal mode changed while a randomized chord was
+                    # waiting to start, keep the same note position and retry
+                    # it under the newly selected mode instead of skipping it.
+                    if (
+                        bool(host.auto_play_no_pedal) != chord_auto_play_no_pedal
+                    ):
+                        host._release_ctrl()
+                        host._force_release_all = False
+                        continue
                     if host.freeze_note and host.playing and not host.restart:
                         host._frozen_loop(chord, no_ctrl, with_ctrl)
                         continue
@@ -286,12 +297,15 @@ class SongPlaybackService:
                         or host.freeze_note or host.hold_star
                         or host._force_release_all
                         or host._pedal_generation != generation
+                        or bool(host.auto_play_no_pedal) != chord_auto_play_no_pedal
                     )
                 if host.hold_star and not (
                     pedal_was_down and host._pedal_generation != pedal_generation
                 ):
                     pedal_was_down = True
-                    host._wait_pedal_release(timeout=10.0)
+                    host._wait_pedal_release(
+                        timeout=10.0, cancel_fn=wait_cancelled
+                    )
                 elif host.auto_play_no_pedal and not pedal_was_down:
                     if no_pedal_deadline is None:
                         beat_interval, no_pedal_tap_seconds = no_pedal_timing(
@@ -309,7 +323,9 @@ class SongPlaybackService:
 
                     if host.hold_star:
                         pedal_was_down = True
-                        host._wait_pedal_release(timeout=10.0)
+                        host._wait_pedal_release(
+                        timeout=10.0, cancel_fn=wait_cancelled
+                    )
                     elif (
                         host._pedal_generation != pedal_generation
                         and host._pedal_released_at is not None
@@ -328,7 +344,9 @@ class SongPlaybackService:
                         host._wait_until(no_pedal_deadline, wait_cancelled)
                         if host.hold_star:
                             pedal_was_down = True
-                            host._wait_pedal_release(timeout=10.0)
+                            host._wait_pedal_release(
+                        timeout=10.0, cancel_fn=wait_cancelled
+                    )
                         elif (
                             host._pedal_generation != pedal_generation
                             and host._pedal_released_at is not None
