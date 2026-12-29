@@ -2788,7 +2788,7 @@ class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
             self._refresh_bpm_label(self.bot.bpm)
             self.speed_slider.blockSignals(True); self.speed_slider.setValue(int(self.bot.speed * 100)); self.speed_slider.blockSignals(False)
             self.speed_lbl.setText(f"{self.bot.speed:.2f}×")
-            self._update_pedal_bpm_visibility()
+            self._sync_pedal_mode_ui()
             self._update_mode_ui()
         except Exception:
             pass
@@ -2838,10 +2838,24 @@ class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
         self._debounce_save_settings()
 
     def _on_play_with_pedal_toggled(self, checked):
-        self.bot.auto_play_no_pedal = not bool(checked)
-        self._update_pedal_bpm_visibility()
-        self.bot.save_app_settings()
+        setter = getattr(self.bot, "set_play_with_pedal", None)
+        if callable(setter):
+            setter(bool(checked))
+        else:
+            self.bot.auto_play_no_pedal = not bool(checked)
+            self.bot.save_app_settings()
+        self._sync_pedal_mode_ui()
         self.refresh()
+
+    def _sync_pedal_mode_ui(self):
+        checkbox = getattr(self, "play_with_pedal_check", None)
+        if checkbox is not None:
+            checkbox.blockSignals(True)
+            checkbox.setChecked(
+                not bool(getattr(self.bot, "auto_play_no_pedal", True))
+            )
+            checkbox.blockSignals(False)
+        self._update_pedal_bpm_visibility()
 
     def _update_pedal_bpm_visibility(self):
         widget = getattr(self, "bpm_controls_widget", None)
@@ -2872,8 +2886,14 @@ class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
         self.bot.audio_enabled = e; self.bot.save_app_settings()
 
     def _on_auto_play_toggled(self, checked):
-        self.bot.auto_play_no_pedal = bool(checked)
-        self.bot.save_app_settings()
+        """Backward-compatible handler for the legacy inverse checkbox."""
+        setter = getattr(self.bot, "set_play_with_pedal", None)
+        if callable(setter):
+            setter(not bool(checked))
+        else:
+            self.bot.auto_play_no_pedal = bool(checked)
+            self.bot.save_app_settings()
+        self._sync_pedal_mode_ui()
         self.refresh()
 
     def _on_auto_update_toggled(self, checked):
@@ -3028,6 +3048,7 @@ class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
         label.style().polish(label)
 
     def refresh(self):
+        self._sync_pedal_mode_ui()
         song_is_timed = bool(self.bot.song) and self.bot.song.startswith(TIMED_MARKER)
         if self.bot.is_recording: st = tr('status.recording')
         elif self.bot.is_playback and self.bot._preview_active: st = tr('status.preview')
