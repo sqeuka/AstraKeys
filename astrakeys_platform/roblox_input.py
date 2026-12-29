@@ -112,7 +112,12 @@ class RobloxBackgroundKeyboardController:
             if handle is None:
                 return "missing"
             state = self.window_backend.get_window_state(handle)
-            if state is None or not state.visible:
+            if (
+                state is None
+                or not state.visible
+                or "roblox" not in state.title.casefold()
+                or "studio" in state.title.casefold()
+            ):
                 return "missing"
             if state.minimized:
                 return "minimized"
@@ -158,6 +163,19 @@ class RobloxBackgroundKeyboardController:
             return ("char", name)
         return ("special", name)
 
+    def _is_roblox_handle(self, handle: int) -> bool:
+        """Guard against a destroyed HWND being recycled for another app."""
+        try:
+            state = self.window_backend.get_window_state(int(handle))
+            return bool(
+                state is not None
+                and "roblox" in state.title.casefold()
+                and "studio" not in state.title.casefold()
+            )
+        except Exception as exc:  # noqa: BLE001 - handle may be destroyed between checks
+            logger.debug("Could not verify Roblox HWND %s: %s", handle, exc)
+            return False
+
     def _resolve_target(self) -> int:
         if not self.available:
             raise RobloxInputTargetError(
@@ -169,7 +187,12 @@ class RobloxBackgroundKeyboardController:
                 "Roblox Player was not found. Open the game before starting playback."
             )
         state = self.window_backend.get_window_state(handle)
-        if state is None or not state.visible:
+        if (
+            state is None
+            or not state.visible
+            or "roblox" not in state.title.casefold()
+            or "studio" in state.title.casefold()
+        ):
             raise RobloxInputTargetError(
                 "The Roblox Player window is no longer available."
             )
@@ -243,7 +266,10 @@ class RobloxBackgroundKeyboardController:
             return
         handle, virtual_key, _extended = held
         try:
-            if self.window_backend.is_window(handle):
+            if (
+                self.window_backend.is_window(handle)
+                and self._is_roblox_handle(handle)
+            ):
                 self._post(handle, self.WM_KEYUP, virtual_key, key_up=True)
         except Exception as exc:  # noqa: BLE001 - releases must stay best-effort
             logger.debug("Could not release targeted Roblox key %s: %s", key, exc)
@@ -255,7 +281,10 @@ class RobloxBackgroundKeyboardController:
             self._held.clear()
         for handle, virtual_key, _extended in held:
             try:
-                if self.window_backend.is_window(handle):
+                if (
+                    self.window_backend.is_window(handle)
+                    and self._is_roblox_handle(handle)
+                ):
                     self._post(handle, self.WM_KEYUP, virtual_key, key_up=True)
             except Exception as exc:  # noqa: BLE001 - window may have disappeared
                 logger.debug("Could not release Roblox key %s: %s", virtual_key, exc)
