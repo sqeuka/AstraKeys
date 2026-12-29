@@ -433,7 +433,7 @@ def test_timed_playback_switches_from_no_pedal_to_pedal_and_waits_for_next_press
 
     assert host.auto_play_no_pedal is False
     assert host.pressed == ["q", "w"]
-    assert host.released.count("q") == 1
+    assert host.force_released.count("q") == 1
     assert host.released.count("w") == 1
     assert host.press_pedal_generations[0] == 0
     assert host.press_pedal_generations[1] > 0
