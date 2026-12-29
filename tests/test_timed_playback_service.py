@@ -91,7 +91,7 @@ class FakePlaybackHost:
 
 def test_pedal_group_dispatch_rejects_a_stale_pedal_cycle():
     from astrakeys_app.playback_service import _dispatch_pedal_key_group
-    from astrakeys_app.playback_service import ScheduledPlaybackEvent
+    from astrakeys_core.playback import ScheduledPlaybackEvent
 
     host = FakePlaybackHost()
     host.hold_star = True
