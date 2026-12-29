@@ -461,13 +461,16 @@ def test_timed_schedule_uses_the_native_result_without_changing_event_metadata(
 
     captured = {}
 
-    def fake_native(events, *, speed, limit_seconds):
+    def fake_native(
+        events, *, speed, limit_seconds, include_event_indices=False
+    ):
         captured["events"] = list(events)
         captured["speed"] = speed
         captured["limit_seconds"] = limit_seconds
+        captured["include_event_indices"] = include_event_indices
         return [
-            (0.0, "w", "press", True),
-            (0.25, "q", "release", False),
+            (1, 0.0, "w", "press", True),
+            (0, 0.25, "q", "release", False),
         ]
 
     monkeypatch.setattr(playback, "_native_schedule_timed_events", fake_native)
@@ -487,12 +490,19 @@ def test_timed_schedule_uses_the_native_result_without_changing_event_metadata(
         ],
         "speed": 2.0,
         "limit_seconds": 3.0,
+        "include_event_indices": True,
     }
     assert [
-        (event.deadline_seconds, event.key, event.action, event.ctrl)
+        (
+            event.deadline_seconds,
+            event.key,
+            event.action,
+            event.ctrl,
+            event.source_index,
+        )
         for event in scheduled
     ] == [
-        (0.0, "w", "press", True),
-        (0.25, "q", "release", False),
+        (0.0, "w", "press", True, 1),
+        (0.25, "q", "release", False, 0),
     ]
 
