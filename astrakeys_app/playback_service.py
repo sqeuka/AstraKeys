@@ -282,7 +282,14 @@ class TimedPlaybackService:
                     group_end += 1
                 event_group = scheduled_events[event_index:group_end]
 
+                active_pedal_keys = []
+                pedal_generation = (
+                    getattr(host, "_pedal_generation", None) if pedal_mode else None
+                )
                 if action == "press":
+                    active_pedal_keys = list(dict.fromkeys(
+                        key for event in event_group for key in event.key
+                    ))
                     no_ctrl = list(dict.fromkeys(
                         key
                         for event in event_group if not event.ctrl
@@ -299,12 +306,11 @@ class TimedPlaybackService:
                         and callable(getattr(host, "_press_chord_with_delays", None))
                     )
                     if delayed_pedal_press:
-                        # One delay schedule per timestamp group: all notes
-                        # in the chord share the dispatch-time origin. Pedal state
-                        # gates execution and cancels pending starts on pedal-up.
+                        # Random staggering changes only note-on offsets inside
+                        # this chord. The pedal remains the sole key-up authority.
                         press_origin = time.perf_counter()
 
-                        host._press_chord_with_delays(
+                        press_result = host._press_chord_with_delays(
                             no_ctrl,
                             with_ctrl,
                             pedal_bound=True,
@@ -315,19 +321,62 @@ class TimedPlaybackService:
                                 or not bool(getattr(host, "hold_star", False))
                             ),
                         )
+                        # The host returns only keys that actually started; a
+                        # cancelled random chord may have been only partly sent.
+                        if isinstance(press_result, Mapping):
+                            active_pedal_keys = list(dict.fromkeys(press_result))
+                    else:
+                        _dispatch_ordered_key_group(host, event_group)
+                elif action == "release":
+                    # Note-off events are meaningful only in no-pedal mode.
+                    release_keys = list(dict.fromkeys(
+                        key for event in event_group for key in event.key
+                    ))
+                    for key in release_keys:
+                        host.release_key(key)
+
+                if pedal_mode and action == "press":
+                    # Match ordinary pedal-driven playback: hold this note/chord
+                    # until pedal-up, then advance to the next note-on group.
+                    # MIDI note-off events and their durations never enter this
+                    # state machine.
+                    if callable(consume_restart) and consume_restart():
+                        host.release_all()
+                        host.playback_elapsed = 0.0
+                        start = time.perf_counter()
+                        event_index = 0
+                        continue
+
+                    restarted = False
+                    while not host.playback_stop:
                         if callable(consume_restart) and consume_restart():
                             host.release_all()
                             host.playback_elapsed = 0.0
                             start = time.perf_counter()
                             event_index = 0
-                            continue
-                    else:
-                        _dispatch_ordered_key_group(host, event_group)
-                elif action == "release":
-                    release_keys = list(dict.fromkeys(
-                        key for event in event_group for key in event.key
-                    ))
-                    for key in release_keys:
+                            restarted = True
+                            break
+
+                        current_generation = getattr(
+                            host, "_pedal_generation", None
+                        )
+                        # A generation change means the pedal was released.
+                        # If it was pressed again quickly, that new down-edge
+                        # may start the next note after this chord is released.
+                        if (
+                            not bool(getattr(host, "hold_star", False))
+                            or (
+                                pedal_generation is not None
+                                and current_generation != pedal_generation
+                            )
+                        ):
+                            break
+                        time.sleep(0.01)
+
+                    if restarted:
+                        continue
+
+                    for key in active_pedal_keys:
                         host.release_key(key)
 
                 event_index = group_end
