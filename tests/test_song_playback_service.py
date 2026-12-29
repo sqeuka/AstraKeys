@@ -55,3 +55,60 @@ def test_song_playback_service_exits_when_shutdown_is_requested(monkeypatch):
 
     assert stop_event.is_set()
     assert calls == ["release_ctrl", "release_all"]
+
+
+
+def test_targeted_output_failure_stops_song_loop_and_releases_notes(monkeypatch):
+    from types import SimpleNamespace
+
+    from astrakeys_app.song_playback_service import SongPlaybackService
+    from astrakeys_platform.roblox_input import RobloxInputTargetError
+
+    calls = []
+    host = SimpleNamespace(
+        song="a",
+        is_playback=False,
+        restart=False,
+        note_index=0,
+        frozen_note_index=0,
+        progress=0,
+        current_transpose=0,
+        initial_transpose=0,
+        playing=True,
+        skip_notes=0,
+        _ctrl_pending=False,
+        freeze_note=False,
+        hold_star=False,
+        _pedal_generation=0,
+        _pedal_pressed_generation=0,
+        _pedal_released_at=None,
+        auto_play_no_pedal=True,
+        bpm=120,
+        speed=1.0,
+        _current_chord_ctrl=False,
+        mode=1,
+        _force_release_all=False,
+        keyboard=SimpleNamespace(requires_target_window=True),
+        _consume_restart_request=lambda: False,
+        _consume_skip_request=lambda: 0,
+        _update_overlay_notes=lambda: None,
+        _release_ctrl=lambda: calls.append("release_ctrl"),
+        release_all=lambda: calls.append("release_all"),
+        _record_event=lambda *_args, **_kwargs: None,
+        _press_chord_groups=lambda *_args, **_kwargs: (_ for _ in ()).throw(
+            RobloxInputTargetError("Roblox Player was closed")
+        ),
+        _log_play_end=lambda: calls.append("log_end"),
+        _gui_update=lambda: calls.append("gui_update"),
+    )
+    monkeypatch.setattr(
+        "astrakeys_app.song_playback_service.time.sleep",
+        lambda _seconds: None,
+    )
+
+    SongPlaybackService.run(host)
+
+    assert host.playing is False
+    assert "release_all" in calls
+    assert "log_end" in calls
+    assert "gui_update" in calls
