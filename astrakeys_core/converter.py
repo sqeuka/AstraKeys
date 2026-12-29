@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from types import SimpleNamespace
 
-from .notes import TIMED_GRID_STEP_MS, TIMED_MICROSECOND_STEP_MS
+from .notes import TIMED_MICROSECOND_STEP_MS
 from .smf import parse_midi_file
 
 logger = logging.getLogger(__name__)
