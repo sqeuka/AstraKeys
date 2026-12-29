@@ -1,0 +1,262 @@
+"""Window-targeted keyboard output for Roblox on Windows.
+
+This backend deliberately never falls back to global keyboard injection. It
+posts key messages to the Roblox Player window handle only. Roblox may ignore
+background WM_KEY* messages depending on client/input path, so this backend is
+experimental and must be validated in the actual game.
+"""
+from __future__ import annotations
+
+import logging
+import os
+import platform
+from threading import RLock
+from typing import Any
+
+logger = logging.getLogger("AstraKeys.roblox_input")
+
+
+class RobloxInputTargetError(RuntimeError):
+    """Raised when a Roblox window is not available for targeted input."""
+
+
+class RobloxBackgroundKeyboardController:
+    """Post key-down/up messages only to the discovered Roblox Player window."""
+
+    requires_target_window = True
+    supports_background_target = True
+
+    WM_KEYDOWN = 0x0100
+    WM_KEYUP = 0x0101
+
+    _SPECIAL_VK = {
+        "shift": 0x10,
+        "shift_l": 0x10,
+        "shift_r": 0x10,
+        "ctrl": 0x11,
+        "ctrl_l": 0x11,
+        "ctrl_r": 0x11,
+        "control": 0x11,
+        "control_l": 0x11,
+        "control_r": 0x11,
+        "alt": 0x12,
+        "alt_l": 0x12,
+        "alt_r": 0x12,
+        "up": 0x26,
+        "down": 0x28,
+        "left": 0x25,
+        "right": 0x27,
+        "space": 0x20,
+        "enter": 0x0D,
+        "tab": 0x09,
+        "esc": 0x1B,
+        "escape": 0x1B,
+        "backspace": 0x08,
+    }
+    _OEM_VK = {
+        ";": 0xBA,
+        "=": 0xBB,
+        ",": 0xBC,
+        "-": 0xBD,
+        ".": 0xBE,
+        "/": 0xBF,
+        "`": 0xC0,
+        "[": 0xDB,
+        "\\\\": 0xDC,
+        "]": 0xDD,
+        "'": 0xDE,
+    }
+    _EXTENDED_VK = {
+        0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x28,
+        0x2D, 0x2E, 0x5B, 0x5C, 0x5D, 0x6F, 0xA3, 0xA5,
+    }
+
+    def __init__(
+        self,
+        window_backend: Any,
+        *,
+        user32: Any | None = None,
+        platform_name: str | None = None,
+    ) -> None:
+        self.window_backend = window_backend
+        self.platform_name = platform_name or platform.system()
+        self._user32 = user32
+        self._lock = RLock()
+        self._held: dict[tuple[str, str], tuple[int, int, bool]] = {}
+        self.import_error: Exception | None = None
+
+        if self.platform_name != "Windows" and os.name != "nt":
+            return
+        if self._user32 is None:
+            try:
+                import ctypes
+                self._user32 = ctypes.windll.user32
+            except Exception as exc:  # noqa: BLE001 - optional native API
+                self.import_error = exc
+
+    @property
+    def available(self) -> bool:
+        return bool(
+            self.platform_name == "Windows"
+            and self._user32 is not None
+            and getattr(self.window_backend, "available", False)
+        )
+
+    @property
+    def target_status(self) -> str:
+        """Return ready, missing, minimized, or unavailable for the UI."""
+        if not self.available:
+            return "unavailable"
+        try:
+            handle = self.window_backend.find_roblox_window()
+            if handle is None:
+                return "missing"
+            state = self.window_backend.get_window_state(handle)
+            if state is None or not state.visible:
+                return "missing"
+            if state.minimized:
+                return "minimized"
+            return "ready"
+        except Exception as exc:  # noqa: BLE001 - windows can close during enumeration
+            logger.debug("Could not inspect Roblox input target: %s", exc)
+            return "missing"
+
+    @property
+    def target_available(self) -> bool:
+        return self.target_status == "ready"
+
+    @staticmethod
+    def _key_name(key: Any) -> str:
+        if isinstance(key, str):
+            return key.strip().lower()
+        name = getattr(key, "name", None)
+        if isinstance(name, str) and name:
+            return name.lower()
+        rendered = str(key).strip().lower()
+        if rendered.startswith("key."):
+            rendered = rendered[4:]
+        return rendered
+
+    @classmethod
+    def _virtual_key(cls, key: Any) -> int:
+        name = cls._key_name(key)
+        if name in cls._SPECIAL_VK:
+            return cls._SPECIAL_VK[name]
+        if len(name) == 1:
+            if "a" <= name <= "z":
+                return ord(name.upper())
+            if "0" <= name <= "9":
+                return ord(name)
+            if name in cls._OEM_VK:
+                return cls._OEM_VK[name]
+        raise ValueError(f"Unsupported Roblox keyboard key: {key!r}")
+
+    @classmethod
+    def _identity(cls, key: Any) -> tuple[str, str]:
+        name = cls._key_name(key)
+        if len(name) == 1:
+            return ("char", name)
+        return ("special", name)
+
+    def _resolve_target(self) -> int:
+        if not self.available:
+            raise RobloxInputTargetError(
+                "Roblox-only background input is unavailable on this system."
+            )
+        handle = self.window_backend.find_roblox_window()
+        if handle is None:
+            raise RobloxInputTargetError(
+                "Roblox Player was not found. Open the game before starting playback."
+            )
+        state = self.window_backend.get_window_state(handle)
+        if state is None or not state.visible:
+            raise RobloxInputTargetError(
+                "The Roblox Player window is no longer available."
+            )
+        if state.minimized:
+            raise RobloxInputTargetError(
+                "Restore the Roblox Player window; minimized games may not receive input."
+            )
+        return int(handle)
+
+    def _scan_code(self, virtual_key: int) -> int:
+        mapper = getattr(self._user32, "MapVirtualKeyW", None)
+        if not callable(mapper):
+            return 0
+        try:
+            return int(mapper(int(virtual_key), 0)) & 0xFF
+        except Exception as exc:  # noqa: BLE001 - scan code is an optional hint
+            logger.debug("Could not map virtual key %s to a scan code: %s", virtual_key, exc)
+            return 0
+
+    def _lparam(self, virtual_key: int, *, key_up: bool) -> int:
+        scan = self._scan_code(virtual_key)
+        extended = virtual_key in self._EXTENDED_VK
+        value = 1 | (scan << 16)
+        if extended:
+            value |= 1 << 24
+        if key_up:
+            value |= (1 << 30) | (1 << 31)
+        return value
+
+    def _post(self, handle: int, message: int, virtual_key: int, *, key_up: bool) -> None:
+        poster = getattr(self.window_backend, "post_message", None)
+        if not callable(poster):
+            raise RobloxInputTargetError(
+                "The Windows window backend cannot post targeted keyboard messages."
+            )
+        try:
+            result = poster(
+                int(handle),
+                int(message),
+                int(virtual_key),
+                self._lparam(virtual_key, key_up=key_up),
+            )
+        except Exception as exc:  # noqa: BLE001 - native window may reject the message
+            raise RobloxInputTargetError(
+                f"Could not send a key message to Roblox: {exc}"
+            ) from exc
+        if result is False:
+            raise RobloxInputTargetError("Windows rejected a Roblox key message.")
+
+    def press(self, key: Any) -> None:
+        """Send key-down to Roblox only; never use the foreground window."""
+        identity = self._identity(key)
+        virtual_key = self._virtual_key(key)
+        with self._lock:
+            if identity in self._held:
+                return
+            handle = self._resolve_target()
+            self._post(handle, self.WM_KEYDOWN, virtual_key, key_up=False)
+            self._held[identity] = (
+                handle,
+                virtual_key,
+                virtual_key in self._EXTENDED_VK,
+            )
+
+    def release(self, key: Any) -> None:
+        """Send key-up to the exact window that received the matching key-down."""
+        identity = self._identity(key)
+        with self._lock:
+            held = self._held.pop(identity, None)
+        if held is None:
+            return
+        handle, virtual_key, _extended = held
+        try:
+            if self.window_backend.is_window(handle):
+                self._post(handle, self.WM_KEYUP, virtual_key, key_up=True)
+        except Exception as exc:  # noqa: BLE001 - releases must stay best-effort
+            logger.debug("Could not release targeted Roblox key %s: %s", key, exc)
+
+    def release_all(self) -> None:
+        """Best-effort release of all keys held by this controller."""
+        with self._lock:
+            held = list(self._held.values())
+            self._held.clear()
+        for handle, virtual_key, _extended in held:
+            try:
+                if self.window_backend.is_window(handle):
+                    self._post(handle, self.WM_KEYUP, virtual_key, key_up=True)
+            except Exception as exc:  # noqa: BLE001 - window may have disappeared
+                logger.debug("Could not release Roblox key %s: %s", virtual_key, exc)
+
