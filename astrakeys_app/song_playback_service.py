@@ -366,6 +366,38 @@ class SongPlaybackService:
 
             except Exception as e:  # noqa: BLE001 - recover playback loop and release active keys
                 logger.error(f"Main loop error: {e}")
+                # A target-only output failure must stop playback rather than
+                # retrying forever against a closed/minimized Roblox window.
+                # This also prevents a later foreground app from receiving notes.
+                targeted_keyboard = getattr(host, "keyboard", None)
+                if getattr(targeted_keyboard, "requires_target_window", False):
+                    host.playing = False
+                    if current_chord:
+                        try:
+                            host._release_active_chord(
+                                current_chord, ctrl=host._current_chord_ctrl
+                            )
+                        except Exception:
+                            logger.exception(
+                                "Could not release active Roblox chord after target loss"
+                            )
+                        current_chord = None
+                        current_note_delays = {}
+                    try:
+                        host._release_ctrl()
+                    except Exception:
+                        logger.exception("Could not release modifiers after Roblox target loss")
+                    try:
+                        host.release_all()
+                    except Exception:
+                        logger.exception("Could not release notes after Roblox target loss")
+                    try:
+                        host._log_play_end()
+                        host._gui_update()
+                    except Exception:
+                        logger.exception("Could not refresh state after Roblox target loss")
+                    break
+
                 # Гарантированно отпускаем всё, чтобы не залип ни Ctrl, ни нота
                 if current_chord:
                     try:
