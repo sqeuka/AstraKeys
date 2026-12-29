@@ -128,6 +128,7 @@ from astrakeys_platform.midi import MidiOutputService
 from astrakeys_platform.recordings import RecordingIndexStore
 from astrakeys_platform.recording_files import RecordingFileStore
 from astrakeys_platform.windows import WindowsKeyStateBackend, WindowsWindowBackend
+from astrakeys_platform.roblox_input import RobloxBackgroundKeyboardController
 from astrakeys_platform.windowing import create_window_backend
 from astrakeys_ui.hotkey_settings import HotkeySettingsDialog as _HotkeySettingsDialog
 from astrakeys_ui.play_history import PlayHistoryDialog as _PlayHistoryDialog
@@ -579,7 +580,13 @@ class RobloxPianoBot(QtCore.QObject):
         self.transport_controller = TransportController(self)
         self.settings_store = get_settings_store(SETTINGS_FILE)
         self.keyboard_backend = keyboard_backend or PynputKeyboardBackend()
-        self.keyboard = self.keyboard_backend.controller
+        # On Windows, playback messages are addressed to the Roblox Player
+        # HWND only. Never fall back to global SendInput/pynput: that could
+        # type the notes into Word or another foreground application.
+        if platform.system() == "Windows":
+            self.keyboard = RobloxBackgroundKeyboardController(WINDOWS_BACKEND)
+        else:
+            self.keyboard = self.keyboard_backend.controller
         # The GUI installs a queued Qt-signal callback while the trainer page is active.
         self.note_input_callback = None
         permission_probe = getattr(self.keyboard_backend, "permission_status", None)
@@ -1749,6 +1756,22 @@ class RobloxPianoBot(QtCore.QObject):
             SongPlaybackService.run(self, stop_event=stop_event)
 
     def toggle_play(self):
+        starting_playback = (
+            not self.is_playback
+            and (self.song.startswith(TIMED_MARKER) or not self.playing)
+        )
+        if (
+            starting_playback
+            and getattr(self.keyboard, "requires_target_window", False)
+            and not self.keyboard.target_available
+        ):
+            logger.warning(
+                "Playback start blocked: Roblox Player is missing, minimized, "
+                "or the isolated input backend is unavailable."
+            )
+            self._gui_update()
+            return
+
         if self.song.startswith(TIMED_MARKER):
             if self.is_playback:
                 # F1 is a pause/resume control for timed notes, not a restart.
@@ -1771,7 +1794,11 @@ class RobloxPianoBot(QtCore.QObject):
                 self.note_index = 0
                 self.progress = 0
         self.playing = not self.playing
-        if self.playing and not self.is_playback:
+        if (
+            self.playing
+            and not self.is_playback
+            and not getattr(self.keyboard, "supports_background_target", False)
+        ):
             activate_roblox_window()
 
     def toggle_play_smart(self):
