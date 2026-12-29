@@ -269,30 +269,30 @@ class RobloxBackgroundKeyboardController:
         identity = self._identity(key)
         with self._lock:
             held = self._held.pop(identity, None)
-        if held is None:
-            return
-        handle, virtual_key, _extended = held
-        try:
-            if (
-                self.window_backend.is_window(handle)
-                and self._is_roblox_handle(handle)
-            ):
-                self._post(handle, self.WM_KEYUP, virtual_key, key_up=True)
-        except Exception as exc:  # noqa: BLE001 - releases must stay best-effort
-            logger.debug("Could not release targeted Roblox key %s: %s", key, exc)
-
-    def release_all(self) -> None:
-        """Best-effort release of all keys held by this controller."""
-        with self._lock:
-            held = list(self._held.values())
-            self._held.clear()
-        for handle, virtual_key, _extended in held:
+            if held is None:
+                return
+            handle, virtual_key, _extended = held
             try:
                 if (
                     self.window_backend.is_window(handle)
                     and self._is_roblox_handle(handle)
                 ):
                     self._post(handle, self.WM_KEYUP, virtual_key, key_up=True)
-            except Exception as exc:  # noqa: BLE001 - window may have disappeared
-                logger.debug("Could not release Roblox key %s: %s", virtual_key, exc)
+            except Exception as exc:  # noqa: BLE001 - releases must stay best-effort
+                logger.debug("Could not release targeted Roblox key %s: %s", key, exc)
+
+    def release_all(self) -> None:
+        """Best-effort release of all keys held by this controller."""
+        with self._lock:
+            held = list(self._held.values())
+            self._held.clear()
+            for handle, virtual_key, _extended in held:
+                try:
+                    if (
+                        self.window_backend.is_window(handle)
+                        and self._is_roblox_handle(handle)
+                    ):
+                        self._post(handle, self.WM_KEYUP, virtual_key, key_up=True)
+                except Exception as exc:  # noqa: BLE001 - window may have disappeared
+                    logger.debug("Could not release Roblox key %s: %s", virtual_key, exc)
 
