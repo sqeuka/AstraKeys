@@ -172,3 +172,66 @@ def test_timed_pedal_mode_keeps_randomized_note_starts_without_using_recorded_ti
     assert isinstance(press_origin, float)
     assert host.pressed == ["q", "w"]
     assert host.released == ["q", "w"]
+
+
+def test_timed_pedal_mode_groups_simultaneous_notes_but_keeps_later_notes_separate(
+    monkeypatch,
+):
+    from astrakeys_app import playback_service
+
+    host = FakePlaybackHost()
+    host.auto_play_no_pedal = False
+    host.hold_star = True
+    host.mode = 2
+    host.playback_events = [
+        {"time": 1.0, "key": "q", "action": "press"},
+        {"time": 1.0, "key": "e", "action": "press"},
+        {"time": 1.0, "key": "w", "action": "press", "ctrl": True},
+        {"time": 1.05, "key": "r", "action": "press"},
+        {"time": 1.2, "key": "qewr", "action": "release"},
+    ]
+
+    def pedal_up(_seconds):
+        host.hold_star = False
+
+    monkeypatch.setattr(playback_service.time, "sleep", pedal_up)
+
+    TimedPlaybackService.run(host)
+
+    assert len(host.delay_calls) == 2
+    first_notes, first_ctrl, first_pedal_bound, first_origin = host.delay_calls[0]
+    second_notes, second_ctrl, second_pedal_bound, second_origin = host.delay_calls[1]
+    assert first_notes == ("q", "e")
+    assert first_ctrl == ("w",)
+    assert first_pedal_bound is True
+    assert isinstance(first_origin, float)
+    assert second_notes == ("r",)
+    assert second_ctrl == ()
+    assert second_pedal_bound is True
+    assert isinstance(second_origin, float)
+    assert host.pressed == ["q", "e", "w", "r"]
+    assert host.released == ["q", "e", "w", "r"]
+
+
+def test_timed_no_pedal_mode_dispatches_simultaneous_keys_as_chord_groups():
+    host = FakePlaybackHost()
+    host.playback_events = [
+        {"time": 0.0, "key": "q", "action": "press"},
+        {"time": 0.0, "key": "e", "action": "press"},
+        {"time": 0.0, "key": "w", "action": "press", "ctrl": True},
+        {"time": 0.02, "key": "qew", "action": "release"},
+    ]
+    groups = []
+
+    def press_chord(keys):
+        groups.append(tuple(keys))
+        for key in keys:
+            host.press_key(key)
+
+    host._press_chord = press_chord
+
+    TimedPlaybackService.run(host)
+
+    assert groups == [("q", "e"), ("w",)]
+    assert host.pressed == ["q", "e", "w"]
+    assert host.released == ["q", "e", "w"]
