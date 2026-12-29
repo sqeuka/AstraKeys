@@ -74,6 +74,13 @@
 <!-- ASTRAKEYS:CHANGELOG:START -->
 <p><strong>Current version: <code>v1.6.0</code></strong> · <a href="CHANGELOG.md">Full changelog</a></p>
 
+### 🚧 Unreleased
+
+- Preserve converted MIDI note-on/note-off positions with a 1-microsecond notation grid; continue reading legacy 0.1-millisecond `g` playlists.
+- Group simultaneous converted note events into chord dispatches so all notes in one chord share one delay origin instead of creating independent delay cycles for each note.
+- Preserve source order when simultaneous notes require different modifiers, and release same-time key groups together.
+- Add regression coverage for microsecond high-PPQN MIDI round-trips, legacy notation compatibility, Ctrl ordering, and pedal-driven chord grouping.
+
 ### v1.6.0
 
 - Publish Windows Full and Lite as separate downloads, each with a SHA-256 checksum and build manifest.
