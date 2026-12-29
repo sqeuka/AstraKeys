@@ -300,17 +300,10 @@ class TimedPlaybackService:
                         and callable(getattr(host, "_press_chord_with_delays", None))
                     )
                     if delayed_pedal_press:
-                        # One delay schedule per timestamp group: all notes in
-                        # the chord are measured from the same pedal-down edge.
-                        press_origin = getattr(host, "_pedal_pressed_at", None)
-                        try:
-                            press_origin = float(press_origin)
-                            if not math.isfinite(press_origin):
-                                press_origin = None
-                        except (TypeError, ValueError, OverflowError):
-                            press_origin = None
-                        if press_origin is None:
-                            press_origin = time.perf_counter()
+                        # One delay schedule per timestamp group: all notes
+                        # in the chord share the dispatch-time origin. Pedal state
+                        # gates execution and cancels pending starts on pedal-up.
+                        press_origin = time.perf_counter()
 
                         host._press_chord_with_delays(
                             no_ctrl,
