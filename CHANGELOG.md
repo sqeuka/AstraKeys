@@ -10,8 +10,6 @@
 - Add regression coverage for microsecond high-PPQN MIDI round-trips, legacy notation compatibility, Ctrl ordering, pedal-driven chord grouping and pedal-cycle transitions.
 
 - Publish Windows Full and Lite as separate downloads, each with a SHA-256 checksum and build manifest.
-
-- Publish Windows Full and Lite as separate downloads, each with a SHA-256 checksum and build manifest.
 ## 1.5.9
 
 
