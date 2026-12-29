@@ -252,3 +252,33 @@ def test_playlist_management_menu_runs_existing_actions_without_icon_grid():
     ]
     host.playlist_actions_menu.actions()[0].trigger()
     assert host.calls[-1][0] == "remove_song"
+
+
+
+def test_trainer_exposes_one_primary_action_and_groups_secondary_tools():
+    _app()
+    host = BuilderHost()
+
+    _build(host, flavor="full")
+
+    assert host.trainer_record_btn.property("role") == "primary"
+    assert host.trainer_record_btn.minimumWidth() >= 180
+    assert host.trainer_more_btn.menu() is host.trainer_more_menu
+    assert [action.text() for action in host.trainer_more_menu.actions()] == [
+        "playlist.manage_recordings",
+        "playlist.history",
+        "playlist.overlay",
+        "playlist.hotkeys",
+    ]
+    assert all(
+        button.isHidden()
+        for button in (
+            host.manage_btn,
+            host.history_btn,
+            host.overlay_btn,
+            host.hotkeys_btn,
+        )
+    )
+
+    host.trainer_more_menu.actions()[0].trigger()
+    assert host.calls[-1][0] == "load_and_play"
