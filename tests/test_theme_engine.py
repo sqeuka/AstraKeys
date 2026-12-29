@@ -32,13 +32,10 @@ def test_builtin_palettes_have_a_complete_stylesheet_contract():
     }
 
     assert set(THEMES) >= {
-        "gold", "sand", "blue", "purple", "green", "pink", "red",
-        "cyan", "orange", "mono",
+        "gold", "graphite", "light", "sand", "blue", "purple", "green",
+        "pink", "red", "cyan", "orange", "mono",
     }
-    assert BUILTIN_THEME_KEYS == (
-        "gold", "sand", "blue", "purple", "green", "pink", "red",
-        "cyan", "orange", "mono",
-    )
+    assert BUILTIN_THEME_KEYS == ("gold", "graphite", "light")
     for theme in THEMES.values():
         assert required.issubset(theme)
         stylesheet = build_qss(theme)
