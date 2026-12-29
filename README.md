@@ -79,6 +79,7 @@
 - Simplify the player screen: collapse note entry by default, group playlist management and secondary playback actions into menus, and make Play/Stop controls explicit.
 - Reduce the visible theme selector to three curated palettes: Original, Graphite and Light.
 - Add an experimental Windows Roblox-only output backend that posts key messages to the Roblox window handle and never falls back to global keyboard injection; background input still requires validation against the installed Roblox client.
+- Stop text-song playback and release held notes immediately when the targeted Roblox window disappears, instead of retrying against the wrong foreground app.
 
 ### v1.6.0
 
