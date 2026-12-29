@@ -580,15 +580,16 @@ class RobloxPianoBot(QtCore.QObject):
         self.transport_controller = TransportController(self)
         self.settings_store = get_settings_store(SETTINGS_FILE)
         self.keyboard_backend = keyboard_backend or PynputKeyboardBackend()
-        # On Windows, playback messages are addressed to the Roblox Player
-        # HWND only. Never fall back to global SendInput/pynput: that could
-        # type the notes into Word or another foreground application.
-        if platform.system() == "Windows" and keyboard_backend is None:
-            self.keyboard = RobloxBackgroundKeyboardController(WINDOWS_BACKEND)
-        else:
-            # Preserve explicitly injected output devices used by tests,
-            # integrations and non-standard controller setups.
-            self.keyboard = self.keyboard_backend.controller
+        # Background Roblox output is opt-in because PostMessage is not a
+        # reliable substitute for physical keyboard input in every game client.
+        self.roblox_keyboard = (
+            RobloxBackgroundKeyboardController(WINDOWS_BACKEND)
+            if platform.system() == "Windows" and keyboard_backend is None
+            else None
+        )
+        self.roblox_only_output = False
+        # Keep the existing foreground keyboard path as the safe default.
+        self.keyboard = self.keyboard_backend.controller
         # The GUI installs a queued Qt-signal callback while the trainer page is active.
         self.note_input_callback = None
         permission_probe = getattr(self.keyboard_backend, "permission_status", None)
@@ -1894,6 +1895,23 @@ class RobloxPianoBot(QtCore.QObject):
             except RuntimeError:
                 # The owning Qt window may already be closing.
                 self.note_input_callback = None
+
+    def set_roblox_only_output(self, enabled: bool) -> bool:
+        """Opt into HWND-targeted Roblox output without a global fallback."""
+        enabled = bool(enabled)
+        if enabled and self.roblox_keyboard is None:
+            return False
+        if enabled == self.roblox_only_output:
+            return True
+
+        # Release against the old controller before changing the output route.
+        self.release_all()
+        self.keyboard = (
+            self.roblox_keyboard if enabled else self.keyboard_backend.controller
+        )
+        self.roblox_only_output = enabled
+        self._gui_update()
+        return True
 
     def listen_keys(self):
         router = KeyboardInputRouter(
