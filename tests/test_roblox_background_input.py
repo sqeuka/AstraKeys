@@ -200,3 +200,14 @@ def test_recycled_window_handle_is_never_used_for_key_release_to_another_app():
     assert windows.messages[0][0:3] == (
         101, controller.WM_KEYDOWN, ord("A")
     )
+
+
+
+def test_key_down_is_blocked_when_window_title_is_not_roblox():
+    controller, windows = make_controller()
+    windows.title = "Microsoft Word"
+
+    with pytest.raises(RobloxInputTargetError, match="Roblox Player"):
+        controller.press("a")
+
+    assert windows.messages == []
