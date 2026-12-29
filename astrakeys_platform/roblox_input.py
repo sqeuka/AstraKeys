@@ -228,6 +228,13 @@ class RobloxBackgroundKeyboardController:
             raise RobloxInputTargetError(
                 "The Windows window backend cannot post targeted keyboard messages."
             )
+        if (
+            not self.window_backend.is_window(handle)
+            or not self._is_roblox_handle(handle)
+        ):
+            raise RobloxInputTargetError(
+                "The Roblox Player window disappeared before the key event was sent."
+            )
         try:
             result = poster(
                 int(handle),
