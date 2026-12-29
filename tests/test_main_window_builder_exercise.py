@@ -140,7 +140,7 @@ def test_build_main_window_constructs_all_sections_and_major_controls():
         == QtWidgets.QToolButton.ToolButtonPopupMode.InstantPopup
     )
     assert [action.text() for action in host.theme_btn.menu().actions()] == [
-        "titlebar.theme_tooltip", "titlebar.custom_theme"
+        "theme.gold", "theme.graphite", "theme.light"
     ]
     assert host.playlist_tabs.count() == 2
     assert host.shared_search_type.count() == 3
@@ -202,7 +202,50 @@ def test_home_cards_are_the_only_section_navigation():
     assert host.root_view_stack.currentWidget() is host.home_page
     assert host.findChild(QtWidgets.QLabel, "app_title").isHidden()
 
-    host.theme_menu_actions["cycle"].trigger()
-    assert host.calls[-1][0] == "_cycle_theme"
-    host.theme_menu_actions["custom"].trigger()
-    assert host.calls[-1][0] == "_open_custom_theme"
+    host.theme_menu_actions["graphite"].trigger()
+    assert host.calls[-1] == ("_apply_theme", ("graphite",), {})
+    host.theme_menu_actions["light"].trigger()
+    assert host.calls[-1] == ("_apply_theme", ("light",), {})
+
+
+def test_player_surface_hides_note_entry_until_requested_and_groups_extra_actions():
+    _app()
+    host = BuilderHost()
+
+    _build(host, flavor="full")
+
+    assert host.note_input_panel.isHidden()
+    assert host.play_btn.text() == "▶ player.btn_play"
+    assert host.play_btn.minimumWidth() >= 180
+    assert host.target_status_label.objectName() == "target_status"
+    assert host.playlist_manage_btn.menu() is host.playlist_actions_menu
+    assert host.more_controls_btn.menu() is host.more_controls_menu
+    assert [action.text() for action in host.more_controls_menu.actions()] == [
+        "player.freeze_label",
+        "player.next_song_tooltip",
+        "player.record_tooltip",
+        "player.playback_tooltip",
+    ]
+
+    host.note_input_toggle_btn.click()
+    assert not host.note_input_panel.isHidden()
+    host.note_input_toggle_btn.click()
+    assert host.note_input_panel.isHidden()
+
+
+def test_playlist_management_menu_runs_existing_actions_without_icon_grid():
+    _app()
+    host = BuilderHost()
+
+    _build(host, flavor="lite")
+
+    action_names = [action.text() for action in host.playlist_actions_menu.actions()]
+    assert action_names == [
+        "playlist.action_remove",
+        "playlist.action_rename",
+        "playlist.action_save",
+        "playlist.action_load",
+        "playlist.action_bulk",
+    ]
+    host.playlist_actions_menu.actions()[0].trigger()
+    assert host.calls[-1][0] == "remove_song"
