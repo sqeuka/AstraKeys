@@ -6,6 +6,10 @@
 - Reduce the visible theme selector to three curated palettes: Original, Graphite and Light.
 - Add an opt-in experimental Windows Roblox-only output backend that posts key messages to the Roblox window handle and never falls back to global keyboard injection; background input still requires validation against the installed Roblox client.
 - Stop text-song playback and release held notes immediately when the targeted Roblox window disappears, instead of retrying against the wrong foreground app.
+- Make pedal/automatic mode changes take effect during active text songs and Timed Notes; release the current chord safely and rebuild the remaining schedule from the next unplayed event.
+- Treat the selected mode as authoritative: a physically held pedal no longer overrides automatic BPM playback, and a pedal-up race cannot silently skip a note.
+- Keep the pedal state synchronized with physical input during both playback and idle, route Stop through the same pedal-edge handler, and synchronize the checkbox and BPM controls from one state.
+- Add regression tests for switching in both directions, randomized note starts, held-key cleanup, pedal watchdog recovery and Stop-state reset.
 
 ## 1.6.0
 
