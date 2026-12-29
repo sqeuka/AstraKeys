@@ -8,7 +8,6 @@ press/release callbacks through a small host protocol.
 from __future__ import annotations
 
 import logging
-import math
 import time
 from collections.abc import Mapping, Sequence
 from typing import Any, Protocol
