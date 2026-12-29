@@ -97,11 +97,14 @@ def schedule_timed_events(
     *,
     speed: float,
     limit_seconds: float,
-) -> list[tuple[float, str, str, bool]] | None:
+    include_event_indices: bool = False,
+) -> list[tuple[float, str, str, bool]] | list[tuple[int, float, str, str, bool]] | None:
     """Schedule validated Python events using Rust, or return None for fallback.
 
     Input tuples are (absolute_time_seconds, key, action, ctrl). Output tuples
-    are (deadline_seconds, key, action, ctrl) in stable event order.
+    are (deadline_seconds, key, action, ctrl) in stable event order. When
+    include_event_indices is true, the input event index is prepended so callers
+    can safely rebuild schedules after a live transport-mode change.
     """
     library = _NATIVE_LIBRARY
     if library is None:
@@ -148,14 +151,16 @@ def schedule_timed_events(
             if key_index >= len(keys) or action_name is None:
                 logger.debug("Rust playback scheduler returned an invalid event; using Python fallback")
                 return None
-            scheduled.append(
-                (
-                    float(event.deadline_seconds),
-                    keys[key_index],
-                    action_name,
-                    bool(event.ctrl),
-                )
+            scheduled_event = (
+                float(event.deadline_seconds),
+                keys[key_index],
+                action_name,
+                bool(event.ctrl),
             )
+            if include_event_indices:
+                scheduled.append((key_index, *scheduled_event))
+            else:
+                scheduled.append(scheduled_event)
         return scheduled
     except (OverflowError, TypeError, ValueError, OSError):
         logger.debug("Rust playback scheduling failed; using Python fallback", exc_info=True)
