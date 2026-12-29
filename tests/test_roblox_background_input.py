@@ -107,7 +107,7 @@ def test_modifier_and_navigation_keys_use_expected_virtual_keys():
         (".", 0xBE),
         ("/", 0xBF),
         ("[", 0xDB),
-        "\\": 0xDC,
+        ("\\", 0xDC),
         ("]", 0xDD),
         ("'", 0xDE),
     ],
