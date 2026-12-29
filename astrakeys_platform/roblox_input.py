@@ -11,7 +11,7 @@ import logging
 import os
 import platform
 from threading import RLock
-from typing import Any
+from typing import Any, ClassVar
 
 logger = logging.getLogger("AstraKeys.roblox_input")
 
@@ -29,7 +29,7 @@ class RobloxBackgroundKeyboardController:
     WM_KEYDOWN = 0x0100
     WM_KEYUP = 0x0101
 
-    _SPECIAL_VK = {
+    _SPECIAL_VK: ClassVar[dict[str, int]] = {
         "shift": 0x10,
         "shift_l": 0x10,
         "shift_r": 0x10,
@@ -53,7 +53,7 @@ class RobloxBackgroundKeyboardController:
         "escape": 0x1B,
         "backspace": 0x08,
     }
-    _OEM_VK = {
+    _OEM_VK: ClassVar[dict[str, int]] = {
         ";": 0xBA,
         "=": 0xBB,
         ",": 0xBC,
@@ -66,7 +66,7 @@ class RobloxBackgroundKeyboardController:
         "]": 0xDD,
         "'": 0xDE,
     }
-    _EXTENDED_VK = {
+    _EXTENDED_VK: ClassVar[set[int]] = {
         0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x28,
         0x2D, 0x2E, 0x5B, 0x5C, 0x5D, 0x6F, 0xA3, 0xA5,
     }
@@ -235,7 +235,7 @@ class RobloxBackgroundKeyboardController:
                 int(virtual_key),
                 self._lparam(virtual_key, key_up=key_up),
             )
-        except Exception as exc:  # noqa: BLE001 - native window may reject the message
+        except Exception as exc:  # native window may reject the message
             raise RobloxInputTargetError(
                 f"Could not send a key message to Roblox: {exc}"
             ) from exc
