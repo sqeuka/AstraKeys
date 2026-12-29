@@ -8,6 +8,7 @@ press/release callbacks through a small host protocol.
 from __future__ import annotations
 
 import logging
+import math
 import time
 from collections.abc import Mapping, Sequence
 from typing import Any, Protocol
@@ -20,6 +21,64 @@ from astrakeys_core.playback import (
 from astrakeys_platform.precision_wait import PrecisionWaiter
 
 logger = logging.getLogger("AstraKeys.playback")
+
+
+def _same_event_group(first, candidate, *, pedal_mode: bool) -> bool:
+    """Only combine same-action events that share one original note timestamp."""
+    if first.action != candidate.action:
+        return False
+
+    if pedal_mode:
+        first_time = first.source_time_seconds
+        candidate_time = candidate.source_time_seconds
+    else:
+        first_time = first.deadline_seconds
+        candidate_time = candidate.deadline_seconds
+
+    # Pedal mode intentionally ignores malformed / absent source timestamps;
+    # without a trustworthy timestamp those events must remain independent.
+    return (
+        first_time is not None
+        and candidate_time is not None
+        and abs(first_time - candidate_time) <= 1e-12
+    )
+
+
+def _dispatch_key_group(host, no_ctrl, with_ctrl) -> None:
+    """Send a simultaneous note group while holding modifiers only as needed."""
+    def dispatch(keys) -> None:
+        if not keys:
+            return
+        press_chord = getattr(host, "_press_chord", None)
+        if callable(press_chord):
+            press_chord(keys)
+        else:
+            for key in keys:
+                host.press_key(key)
+
+    dispatch(no_ctrl)
+    if not with_ctrl:
+        return
+
+    keyboard = getattr(host, "keyboard", None)
+    backend = getattr(host, "keyboard_backend", None)
+    ctrl_key = getattr(getattr(backend, "key", None), "ctrl_l", None)
+    if keyboard is not None and ctrl_key is not None:
+        try:
+            keyboard.press(ctrl_key)
+            host._ctrl_active = True
+        except Exception as exc:  # noqa: BLE001 - keyboard hooks vary by platform
+            host._ctrl_active = False
+            logger.error("Playback Ctrl press error: %s", exc)
+    else:
+        host._ctrl_active = True
+
+    try:
+        dispatch(with_ctrl)
+    finally:
+        release_ctrl = getattr(host, "_release_ctrl", None)
+        if callable(release_ctrl):
+            release_ctrl()
 
 
 class TimedPlaybackHost(Protocol):
@@ -185,24 +244,53 @@ class TimedPlaybackService:
                 if host.playback_stop:
                     break
 
-                chord_str = scheduled.key
+                # A MIDI chord is represented by several note events with the
+                # same timestamp. Dispatch them as one group so random delays
+                # share a single origin and normal playback batches the keys.
+                group_end = event_index + 1
+                while (
+                    group_end < len(scheduled_events)
+                    and _same_event_group(
+                        scheduled, scheduled_events[group_end], pedal_mode=pedal_mode
+                    )
+                ):
+                    group_end += 1
+                event_group = scheduled_events[event_index:group_end]
+
                 if action == "press":
-                    ctrl_event = scheduled.ctrl
+                    no_ctrl = list(dict.fromkeys(
+                        key
+                        for event in event_group if not event.ctrl
+                        for key in event.key
+                    ))
+                    with_ctrl = list(dict.fromkeys(
+                        key
+                        for event in event_group if event.ctrl
+                        for key in event.key
+                    ))
                     delayed_pedal_press = (
                         pedal_mode
                         and getattr(host, "mode", 0) == 2
                         and callable(getattr(host, "_press_chord_with_delays", None))
                     )
                     if delayed_pedal_press:
-                        # The recorded event clock is ignored while the pedal
-                        # is authoritative. When randomization is enabled,
-                        # keep only its per-note start offsets inside this chord.
-                        press_with_delays = host._press_chord_with_delays
-                        press_with_delays(
-                            [] if ctrl_event else list(chord_str),
-                            list(chord_str) if ctrl_event else [],
+                        # One delay schedule per timestamp group: all notes in
+                        # the chord are measured from the same pedal-down edge.
+                        press_origin = getattr(host, "_pedal_pressed_at", None)
+                        try:
+                            press_origin = float(press_origin)
+                            if not math.isfinite(press_origin):
+                                press_origin = None
+                        except (TypeError, ValueError, OverflowError):
+                            press_origin = None
+                        if press_origin is None:
+                            press_origin = time.perf_counter()
+
+                        host._press_chord_with_delays(
+                            no_ctrl,
+                            with_ctrl,
                             pedal_bound=True,
-                            press_origin=time.perf_counter(),
+                            press_origin=press_origin,
                             cancel_fn=lambda: (
                                 host.playback_stop
                                 or bool(getattr(host, "restart", False))
@@ -216,28 +304,15 @@ class TimedPlaybackService:
                             event_index = 0
                             continue
                     else:
-                        if ctrl_event:
-                            if host.keyboard:
-                                try:
-                                    host.keyboard.press(host.keyboard_backend.key.ctrl_l)
-                                    host._ctrl_active = True
-                                except Exception as exc:  # noqa: BLE001 - platform hooks vary
-                                    host._ctrl_active = False
-                                    logger.error("Playback Ctrl press error: %s", exc)
-                            else:
-                                host._ctrl_active = True
-
-                        try:
-                            for key in chord_str:
-                                host.press_key(key)
-                        finally:
-                            if ctrl_event:
-                                host._release_ctrl()
+                        _dispatch_key_group(host, no_ctrl, with_ctrl)
                 elif action == "release":
-                    for key in chord_str:
+                    release_keys = list(dict.fromkeys(
+                        key for event in event_group for key in event.key
+                    ))
+                    for key in release_keys:
                         host.release_key(key)
 
-                event_index += 1
+                event_index = group_end
 
         except Exception:
             logger.exception("Timed playback worker failed while sending a key event")
