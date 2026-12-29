@@ -195,6 +195,9 @@ class ScheduledPlaybackEvent:
     # Retained only as a grouping hint in pedal mode; it is never used as a
     # playback deadline there, because the physical pedal owns the timeline.
     source_time_seconds: float | None = None
+    # Original index in the recording; survives pedal filtering and live mode
+    # switches so the playback worker can rebuild from the next unplayed event.
+    source_index: int = -1
 
 
 def build_pedal_playback_schedule(
@@ -220,7 +223,9 @@ def build_pedal_playback_schedule(
         return []
 
     scheduled: list[ScheduledPlaybackEvent] = []
-    for event in source_events[first_index:]:
+    for source_index, event in enumerate(
+        source_events[first_index:], start=first_index
+    ):
         if not isinstance(event, Mapping):
             raise TypeError("Playback events must be mappings.")
 
@@ -254,6 +259,7 @@ def build_pedal_playback_schedule(
                 action="press",
                 ctrl=bool(event.get("ctrl", False)),
                 source_time_seconds=source_time,
+                source_index=source_index,
             )
         )
     return scheduled
@@ -326,17 +332,34 @@ def build_timed_playback_schedule(
         ],
         speed=playback_speed,
         limit_seconds=playback_limit,
+        include_event_indices=True,
     )
     if native_schedule is not None:
-        return [
-            ScheduledPlaybackEvent(
-                deadline_seconds=deadline,
-                key=key,
-                action=action,
-                ctrl=ctrl,
+        scheduled = []
+        for native_event in native_schedule:
+            if len(native_event) != 5:
+                # A third-party / older injected native scheduler may still
+                # return the legacy four-field tuple. Use the safe Python path.
+                scheduled = []
+                break
+            source_offset, deadline, key, action, ctrl = native_event
+            if not isinstance(source_offset, int) or not (
+                0 <= source_offset < len(prepared)
+            ):
+                scheduled = []
+                break
+            source_index = first_index + prepared[source_offset][1]
+            scheduled.append(
+                ScheduledPlaybackEvent(
+                    deadline_seconds=deadline,
+                    key=key,
+                    action=action,
+                    ctrl=ctrl,
+                    source_index=source_index,
+                )
             )
-            for deadline, key, action, ctrl in native_schedule
-        ]
+        if scheduled or not native_schedule:
+            return scheduled
 
     # Stable sorting protects playback from malformed ordering without changing
     # the original order of simultaneous press/release events.
@@ -353,8 +376,9 @@ def build_timed_playback_schedule(
             key=key,
             action=action,
             ctrl=ctrl,
+            source_index=first_index + order,
         )
-        for event_time, _order, key, action, ctrl in prepared
+        for event_time, order, key, action, ctrl in prepared
         if not playback_limit
         or (event_time - origin) / playback_speed <= playback_limit + 1e-9
     ]
