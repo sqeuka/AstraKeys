@@ -1075,7 +1075,7 @@ class RobloxPianoBot(QtCore.QObject):
 
     def _press_chord_with_delays(
         self, no_ctrl, with_ctrl, pedal_bound=None, press_origin=None,
-        cancel_fn=None,
+        cancel_fn=None, expected_pedal_generation=None,
     ):
         """Press notes with optional random starts; pedal-up owns all releases."""
         notes = [
@@ -1090,10 +1090,21 @@ class RobloxPianoBot(QtCore.QObject):
 
         if pedal_bound is None:
             pedal_bound = bool(self.hold_star)
-        if pedal_bound and not self.hold_star:
-            return {}
-
-        pedal_generation = self._pedal_generation if pedal_bound else None
+        if pedal_bound:
+            # Snapshot the pedal cycle atomically. A very quick pedal-up/down
+            # between the service's gate and this method must not authorize a
+            # delayed chord that belongs to the previous cycle.
+            with self._pedal_state_lock:
+                if not self.hold_star:
+                    return {}
+                if (
+                    expected_pedal_generation is not None
+                    and self._pedal_generation != expected_pedal_generation
+                ):
+                    return {}
+                pedal_generation = self._pedal_generation
+        else:
+            pedal_generation = None
         if press_origin is None:
             press_origin = (
                 self._pedal_pressed_at
@@ -1136,24 +1147,34 @@ class RobloxPianoBot(QtCore.QObject):
             if should_cancel() or not pedal_cycle_active():
                 break
 
-            if needs_ctrl:
-                if self.keyboard:
-                    try:
-                        self.keyboard.press(self.keyboard_backend.key.ctrl_l)
-                        self._ctrl_active = True
-                    except Exception as exc:
-                        logger.error(f"Ctrl press error: {exc}")
-                        self._ctrl_active = False
-                else:
-                    self._ctrl_active = True
-            else:
-                self._release_ctrl()
+            # Serialize the final pedal-generation check and the physical key
+            # press against the listener's pedal-up handler. This closes the
+            # last small race between checking the pedal and sending a key.
+            with self._pedal_state_lock:
+                if pedal_bound and (
+                    not self.hold_star
+                    or self._pedal_generation != pedal_generation
+                ):
+                    break
 
-            self.press_key(key)
-            active_delays[key] = offset
-            self._record_event([key], "press", ctrl=needs_ctrl)
-            if needs_ctrl:
-                self._release_ctrl()
+                if needs_ctrl:
+                    if self.keyboard:
+                        try:
+                            self.keyboard.press(self.keyboard_backend.key.ctrl_l)
+                            self._ctrl_active = True
+                        except Exception as exc:
+                            logger.error(f"Ctrl press error: {exc}")
+                            self._ctrl_active = False
+                    else:
+                        self._ctrl_active = True
+                else:
+                    self._release_ctrl()
+
+                self.press_key(key)
+                active_delays[key] = offset
+                self._record_event([key], "press", ctrl=needs_ctrl)
+                if needs_ctrl:
+                    self._release_ctrl()
 
         self._release_ctrl()
         return active_delays
