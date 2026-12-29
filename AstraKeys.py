@@ -1680,6 +1680,15 @@ class RobloxPianoBot(QtCore.QObject):
     def start_playback(self, limit_seconds=0, start_index=0):
         if self.is_playback or not self.playback_events:
             return
+        if (
+            getattr(self.keyboard, "requires_target_window", False)
+            and not self.keyboard.target_available
+        ):
+            logger.warning(
+                "Timed playback start blocked: Roblox Player target is unavailable."
+            )
+            self._gui_update()
+            return
         try:
             requested_start = int(start_index)
         except (TypeError, ValueError):
@@ -1693,7 +1702,10 @@ class RobloxPianoBot(QtCore.QObject):
         self.playback_elapsed = 0
         self.playback_limit = limit_seconds
         self.release_all()
-        if not self._preview_active:
+        if (
+            not self._preview_active
+            and not getattr(self.keyboard, "supports_background_target", False)
+        ):
             activate_roblox_window()
         self.playback_thread = self.application_runtime.start_task(
             "timed-playback",
@@ -2172,6 +2184,10 @@ class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
         self.timer = QtCore.QTimer()
         self.timer.timeout.connect(self.refresh)
         self.timer.start(150)
+        self.target_status_timer = QtCore.QTimer(self)
+        self.target_status_timer.timeout.connect(self.refresh_target_status)
+        self.target_status_timer.start(1200)
+        self.refresh_target_status()
 
         self.draft_timer = QtCore.QTimer()
         self.draft_timer.timeout.connect(self._autosave_draft)
@@ -2405,6 +2421,7 @@ class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
         )
         if hasattr(self, 'overlay_window') and self.overlay_window:
             self.overlay_window.refresh_tooltips()
+        self.refresh_target_status()
         self.refresh()
 
     def _autosave_draft(self):
@@ -2942,6 +2959,28 @@ class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
     def _rebuild_playlist_from_list(self):
         """Compatibility delegate to the dedicated playlist controller."""
         return self.playlist_controller._rebuild_playlist_from_list()
+    def refresh_target_status(self):
+        label = getattr(self, "target_status_label", None)
+        if label is None:
+            return
+        controller = getattr(self.bot, "keyboard", None)
+        if not getattr(controller, "requires_target_window", False):
+            label.hide()
+            return
+        status = getattr(controller, "target_status", "unavailable")
+        text_key = {
+            "ready": "player.target_ready",
+            "missing": "player.target_missing",
+            "minimized": "player.target_minimized",
+            "unavailable": "player.target_unavailable",
+        }.get(status, "player.target_unavailable")
+        label.setText(tr(text_key))
+        label.setProperty("targetState", status)
+        label.setToolTip(tr("player.target_tooltip"))
+        label.show()
+        label.style().unpolish(label)
+        label.style().polish(label)
+
     def refresh(self):
         song_is_timed = bool(self.bot.song) and self.bot.song.startswith(TIMED_MARKER)
         if self.bot.is_recording: st = tr('status.recording')
