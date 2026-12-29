@@ -123,6 +123,26 @@ class WindowsWindowBackend:
             logger.debug("Could not validate native window %s: %s", handle, exc)
             return False
 
+    def post_message(
+        self,
+        handle: int,
+        message: int,
+        wparam: int,
+        lparam: int,
+    ) -> bool:
+        """Post a native message to one explicit window without changing focus."""
+        if not self.available or not self.is_window(handle):
+            return False
+        try:
+            self._win32gui.PostMessage(
+                int(handle), int(message), int(wparam), int(lparam)
+            )
+            # PyWin32 commonly returns None on success and raises on failure.
+            return True
+        except Exception as exc:  # noqa: BLE001 - native window may reject the message
+            logger.debug("Could not post message to native window %s: %s", handle, exc)
+            return False
+
     def resolve_window(
         self,
         title: str,
