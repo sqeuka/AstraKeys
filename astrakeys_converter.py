@@ -133,7 +133,7 @@ class ConverterDialog(QtWidgets.QDialog):
 
         description = QtWidgets.QLabel(
             "Преобразуйте MIDI, аудио или видео в нотацию для AstraKeys. "
-            "Тайминг всегда сохраняется в педальной сетке с шагом 0,1 мс: "
+            "Тайминг сохраняется в точной микросекундной сетке с шагом 1 мкс: "
             "отдельно записываются нажатия и отпускания каждой клавиши."
         )
         description.setWordWrap(True)
@@ -206,9 +206,9 @@ class ConverterDialog(QtWidgets.QDialog):
         self.rests_check = QtWidgets.QCheckBox("Сохранять длинные паузы символом |")
         settings_layout.addRow("", self.rests_check)
 
-        self.timing_label = QtWidgets.QLabel("Всегда включена · 0,1 мс")
+        self.timing_label = QtWidgets.QLabel("Всегда включена · 1 мкс")
         self.timing_label.setToolTip(
-            "Все конвертации используют педальную сетку. "
+            "Все конвертации используют точную микросекундную сетку. "
             "Она отдельно сохраняет нажатия и отпускания и не подгоняет "
             "исходные события под один BPM."
         )
