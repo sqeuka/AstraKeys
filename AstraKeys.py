@@ -2852,11 +2852,11 @@ class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
     def _sync_pedal_mode_ui(self):
         checkbox = getattr(self, "play_with_pedal_check", None)
         if checkbox is not None:
-            checkbox.blockSignals(True)
+            previous_block_state = checkbox.blockSignals(True)
             checkbox.setChecked(
                 not bool(getattr(self.bot, "auto_play_no_pedal", True))
             )
-            checkbox.blockSignals(False)
+            checkbox.blockSignals(previous_block_state)
         self._update_pedal_bpm_visibility()
 
     def _update_pedal_bpm_visibility(self):
