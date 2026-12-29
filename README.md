@@ -74,6 +74,12 @@
 <!-- ASTRAKEYS:CHANGELOG:START -->
 <p><strong>Current version: <code>v1.6.0</code></strong> · <a href="CHANGELOG.md">Full changelog</a></p>
 
+### 🚧 Unreleased
+
+- Simplify the player screen: collapse note entry by default, group playlist management and secondary playback actions into menus, and make Play/Stop controls explicit.
+- Reduce the visible theme selector to three curated palettes: Original, Graphite and Light.
+- Add an experimental Windows Roblox-only output backend that posts key messages to the Roblox window handle and never falls back to global keyboard injection; background input still requires validation against the installed Roblox client.
+
 ### v1.6.0
 
 - Preserve converted MIDI note-on/note-off positions with a 1-microsecond notation grid; continue reading legacy 0.1-millisecond `g` playlists.
