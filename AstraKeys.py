@@ -583,9 +583,11 @@ class RobloxPianoBot(QtCore.QObject):
         # On Windows, playback messages are addressed to the Roblox Player
         # HWND only. Never fall back to global SendInput/pynput: that could
         # type the notes into Word or another foreground application.
-        if platform.system() == "Windows":
+        if platform.system() == "Windows" and keyboard_backend is None:
             self.keyboard = RobloxBackgroundKeyboardController(WINDOWS_BACKEND)
         else:
+            # Preserve explicitly injected output devices used by tests,
+            # integrations and non-standard controller setups.
             self.keyboard = self.keyboard_backend.controller
         # The GUI installs a queued Qt-signal callback while the trainer page is active.
         self.note_input_callback = None
