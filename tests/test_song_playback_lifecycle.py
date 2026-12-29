@@ -94,11 +94,13 @@ class FakeHost:
         self.calls.append(("press", tuple(no_ctrl), tuple(with_ctrl), pedal_bound))
         return self.press_result
 
-    def _wait_pedal_release(self, timeout=10.0):
+    def _wait_pedal_release(self, timeout=10.0, cancel_fn=None):
         self.calls.append(("wait_pedal", timeout))
         if self.stop_on_pedal_wait and self.stop_event is not None:
             self.stop_event.set()
-        self.hold_star = False
+        if cancel_fn is None or not cancel_fn():
+            self.hold_star = False
+            self._pedal_generation += 1
 
     def _wait_until(self, deadline, cancelled):
         self.calls.append(("wait_until", deadline, cancelled()))
