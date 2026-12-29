@@ -45,6 +45,9 @@ class FakePlaybackHost:
         self.min_note_delay = 0
         self.max_note_delay = 0
         self.delay_calls = []
+        self.active_keys = set()
+        self.switch_to_pedal_after_first_press = False
+        self.switch_to_auto_after_first_press = False
 
     def _press_chord_with_delays(
         self, no_ctrl, with_ctrl, *, pedal_bound, press_origin, cancel_fn,
@@ -73,14 +76,21 @@ class FakePlaybackHost:
     def press_key(self, key):
         self.pressed.append(key)
         self.press_pedal_generations.append(self._pedal_generation)
+        self.active_keys.add(key)
         if self.request_restart_on_first_press and len(self.pressed) == 1:
             self.restart_requested = True
+        if len(self.pressed) == 1 and self.switch_to_pedal_after_first_press:
+            self.auto_play_no_pedal = False
+        if len(self.pressed) == 1 and self.switch_to_auto_after_first_press:
+            self.auto_play_no_pedal = True
 
     def release_key(self, key):
         self.released.append(key)
+        self.active_keys.discard(key)
 
     def release_all(self):
         self.release_all_calls += 1
+        self.active_keys.clear()
 
     def _release_ctrl(self):
         return None
@@ -354,3 +364,77 @@ def test_converted_midi_notes_reach_autoplayer_as_the_original_chord_groups():
     assert host.released == ["t", "u", "o"]
     assert host.release_all_calls == 1
     assert host.is_playback is False
+
+
+
+def test_timed_playback_switches_from_pedal_to_no_pedal_without_staying_latched(
+    monkeypatch,
+):
+    from astrakeys_app import playback_service
+
+    host = FakePlaybackHost()
+    host.auto_play_no_pedal = False
+    host.hold_star = True
+    host.switch_to_auto_after_first_press = True
+    host.playback_events = [
+        {"time": 0.0, "key": "q", "action": "press"},
+        {"time": 0.05, "key": "q", "action": "release"},
+        {"time": 0.1, "key": "w", "action": "press"},
+        {"time": 0.15, "key": "w", "action": "release"},
+    ]
+    monkeypatch.setattr(
+        playback_service.time,
+        "sleep",
+        lambda _seconds: None,
+    )
+
+    TimedPlaybackService.run(host)
+
+    assert host.auto_play_no_pedal is True
+    assert host.pressed == ["q", "w"]
+    assert host.released.count("q") == 1
+    assert host.released.count("w") == 1
+    assert host.active_keys == set()
+    assert host.release_all_calls >= 2
+
+
+def test_timed_playback_switches_from_no_pedal_to_pedal_and_waits_for_next_press(
+    monkeypatch,
+):
+    from astrakeys_app import playback_service
+
+    host = FakePlaybackHost()
+    host.auto_play_no_pedal = True
+    host.hold_star = False
+    host.switch_to_pedal_after_first_press = True
+    host.playback_events = [
+        {"time": 0.0, "key": "q", "action": "press"},
+        {"time": 0.01, "key": "q", "action": "release"},
+        {"time": 0.02, "key": "w", "action": "press"},
+        {"time": 0.03, "key": "w", "action": "release"},
+    ]
+    pedal_edges = iter((True, False))
+    sleep_calls = []
+
+    def press_and_release_pedal(_seconds):
+        sleep_calls.append(True)
+        host.hold_star = next(pedal_edges)
+        host._pedal_generation += 1
+
+    monkeypatch.setattr(
+        playback_service.time,
+        "sleep",
+        press_and_release_pedal,
+    )
+
+    TimedPlaybackService.run(host)
+
+    assert host.auto_play_no_pedal is False
+    assert host.pressed == ["q", "w"]
+    assert host.released.count("q") == 1
+    assert host.released.count("w") == 1
+    assert host.press_pedal_generations[0] == 0
+    assert host.press_pedal_generations[1] > 0
+    assert len(sleep_calls) == 2
+    assert host.active_keys == set()
+    assert host.release_all_calls >= 2
