@@ -412,3 +412,81 @@ def test_select_song_keeps_old_song_when_timed_worker_does_not_stop():
     assert bot.playback_start_index == 4
     assert bot._song_generation == 7
     assert calls == ["stop", "gui"]
+
+
+
+def test_select_song_waits_for_active_key_dispatch_and_clears_stale_transport_state():
+    from threading import Event, Lock, RLock, Thread
+
+    class ObservedLock:
+        def __init__(self):
+            self.inner = Lock()
+            self.enter_attempted = Event()
+
+        def __enter__(self):
+            self.enter_attempted.set()
+            self.inner.acquire()
+            return self
+
+        def __exit__(self, _exc_type, _exc, _traceback):
+            self.inner.release()
+            return False
+
+    song_lock = ObservedLock()
+    song_lock.inner.acquire()
+    bot = SimpleNamespace(
+        playlist=[("One", "q"), ("Two", "w")],
+        song_index=0,
+        song_name="One",
+        song="q",
+        playing=True,
+        is_playback=False,
+        note_index=4,
+        frozen_note_index=3,
+        progress=60,
+        playback_start_index=2,
+        current_transpose=0,
+        initial_transpose=0,
+        freeze_note=True,
+        restart=True,
+        skip_notes=9,
+        _force_release_all=True,
+        _song_generation=6,
+        _song_state_lock=song_lock,
+        lock=RLock(),
+        _log_play_end=lambda: None,
+        _notify_song_changed=lambda: RobloxPianoBot._notify_song_changed(bot),
+        _reset_ctrl_state=lambda: None,
+        _apply_song_profile=lambda: None,
+        _gui_update=lambda: None,
+    )
+    result = []
+    worker = Thread(
+        target=lambda: result.append(RobloxPianoBot.select_song(bot, 1)),
+        daemon=True,
+    )
+
+    worker.start()
+    assert song_lock.enter_attempted.wait(timeout=1.0)
+
+    # The selection has reached the lock but cannot replace the old song
+    # while the old worker is inside its final key-dispatch section.
+    assert worker.is_alive()
+    assert (bot.song_index, bot.song_name, bot.song) == (0, "One", "q")
+    assert bot.restart is True
+    assert bot.skip_notes == 9
+
+    song_lock.inner.release()
+    worker.join(timeout=1.0)
+
+    assert not worker.is_alive()
+    assert result == [True]
+    assert (bot.song_index, bot.song_name, bot.song) == (1, "Two", "w")
+    assert (bot.note_index, bot.frozen_note_index, bot.progress) == (0, 0, 0)
+    assert bot.playback_start_index == 0
+    assert bot.playing is True
+    assert bot.freeze_note is False
+    assert bot.restart is False
+    assert bot.skip_notes == 0
+    assert bot._force_release_all is False
+    assert bot._song_generation == 7
