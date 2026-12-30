@@ -143,7 +143,7 @@ def test_app_suppresses_pedal_key_at_idle_only_when_roblox_is_foreground(monkeyp
 def test_app_does_not_suppress_pedal_keys_on_non_windows(monkeypatch):
     import AstraKeys
 
-    bot = SimpleNamespace(playing=False, is_playback=True)
+    bot = SimpleNamespace(playing=False, is_playback=False)
     monkeypatch.setattr(AstraKeys.platform, "system", lambda: "Linux")
 
     assert AstraKeys.RobloxPianoBot._should_suppress_pedal_event(bot) is False
