@@ -810,3 +810,32 @@ def test_bot_release_all_retries_controller_owned_keys_on_next_cleanup():
         ("release", "ctrl_l"),
     ]
     assert controller._held == {}
+
+
+def test_bot_note_release_failure_keeps_note_active_for_transport_cleanup():
+    from threading import RLock
+
+    import AstraKeys
+    from astrakeys_platform.keyboard import PlaybackOutputError
+
+    def fail_note_off(_note):
+        raise OSError("MIDI device rejected note-off")
+
+    host = SimpleNamespace(
+        _active_midi_notes={"q": 60},
+        active_keys={"q": True},
+        lock=RLock(),
+        audio_enabled=False,
+        audio_player=None,
+        midi_out_enabled=True,
+        midi_service=SimpleNamespace(available=True),
+        midi_port=object(),
+        keyboard=None,
+        _midi_note_off=fail_note_off,
+    )
+
+    with pytest.raises(PlaybackOutputError, match="MIDI note-off failed"):
+        AstraKeys.RobloxPianoBot._release_key_direct(host, "q")
+
+    assert host._active_midi_notes == {"q": 60}
+    assert host.active_keys == {"q": True}
