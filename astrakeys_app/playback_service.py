@@ -84,6 +84,7 @@ def _dispatch_ordered_key_group(host, events) -> None:
     """Batch adjacent notes with the same modifier without changing event order."""
     current_ctrl = None
     current_keys = []
+    seen_keys = set()
 
     def flush() -> None:
         if current_ctrl is None or not current_keys:
@@ -97,12 +98,14 @@ def _dispatch_ordered_key_group(host, events) -> None:
     for event in events:
         event_ctrl = bool(event.ctrl)
         for key in event.key:
+            if key in seen_keys:
+                continue
+            seen_keys.add(key)
             if current_ctrl is not None and event_ctrl != current_ctrl:
                 flush()
                 current_keys.clear()
             current_ctrl = event_ctrl
-            if key not in current_keys:
-                current_keys.append(key)
+            current_keys.append(key)
     flush()
 
 
@@ -400,54 +403,17 @@ class TimedPlaybackService:
                         for event in event_group if event.ctrl
                         for key in event.key
                     ))
-                    delayed_pedal_press = (
-                        pedal_mode
-                        and getattr(host, "mode", 0) == 2
-                        and callable(getattr(host, "_press_chord_with_delays", None))
-                    )
-                    if delayed_pedal_press:
-                        # Random staggering changes only note-on offsets inside
-                        # this chord. The pedal remains the sole key-up authority.
-                        press_origin = time.perf_counter()
-
-                        press_result = host._press_chord_with_delays(
-                            no_ctrl,
-                            with_ctrl,
-                            pedal_bound=True,
-                            press_origin=press_origin,
-                            expected_pedal_generation=pedal_generation,
-                            cancel_fn=lambda: (
-                                host.playback_stop
-                                or bool(getattr(host, "restart", False))
-                                or not bool(getattr(host, "hold_star", False))
-                                or requested_pedal_mode() != pedal_mode
-                            ),
-                        )
-                        # The host returns only keys that actually started; a
-                        # cancelled random chord may have been only partly sent.
-                        if isinstance(press_result, Mapping):
-                            active_pedal_keys = list(dict.fromkeys(press_result))
-                        if requested_pedal_mode() != pedal_mode:
-                            resume_index = (
-                                group_next_source_index
-                                if active_pedal_keys
-                                else current_source_index
-                            )
-                            if apply_requested_mode(resume_index):
-                                if not scheduled_events:
-                                    break
-                                continue
+                    if pedal_mode:
+                        # The physical pedal is the only timing authority in
+                        # this mode. Send the complete chord in one guarded
+                        # dispatch; per-key random offsets can split a chord
+                        # when the pedal is released before the stagger ends.
+                        if not _dispatch_pedal_key_group(
+                            host, event_group, pedal_generation
+                        ):
+                            continue
                     else:
-                        if pedal_mode:
-                            # Validate and dispatch under the same pedal lock;
-                            # if the edge changed, retry this event on the next
-                            # active pedal cycle instead of sending a stale note.
-                            if not _dispatch_pedal_key_group(
-                                host, event_group, pedal_generation
-                            ):
-                                continue
-                        else:
-                            _dispatch_ordered_key_group(host, event_group)
+                        _dispatch_ordered_key_group(host, event_group)
                 elif action == "release":
                     # Note-off events are meaningful only in no-pedal mode.
                     release_keys = list(dict.fromkeys(
