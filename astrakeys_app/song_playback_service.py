@@ -370,10 +370,7 @@ class SongPlaybackService:
                         or song_changed()
                         or (
                             not auto_mode
-                            and (
-                                host.hold_star
-                                or host._pedal_generation != generation
-                            )
+                            and host._pedal_generation != generation
                         )
                         or bool(host.auto_play_no_pedal) != auto_mode
                     )
