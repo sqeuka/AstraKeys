@@ -596,11 +596,17 @@ class RobloxPianoBot(QtCore.QObject):
             )
             else None
         )
-        self.roblox_only_output = False
-        # Keep the existing foreground keyboard path as the safe default.
-        self.keyboard = self.keyboard_backend.controller
-        # The GUI installs a queued Qt-signal callback while the trainer page is active.
+        # On Windows, default to the Roblox-bound controller so injected notes
+        # are never accidentally typed into whichever app happens to be focused.
+        self.roblox_only_output = self.roblox_keyboard is not None
+        self.keyboard = (
+            self.roblox_keyboard
+            if self.roblox_only_output
+            else self.keyboard_backend.controller
+        )
+        # GUI callbacks are installed after the Qt window is constructed.
         self.note_input_callback = None
+        self.hotkey_dispatch_callback = None
         permission_probe = getattr(self.keyboard_backend, "permission_status", None)
         self.keyboard_permission_report = (
             permission_probe()
@@ -931,6 +937,19 @@ class RobloxPianoBot(QtCore.QObject):
 
     def set_gui_update_callback(self, cb):
         self.gui_update_callback = cb
+
+    def set_hotkey_dispatch_callback(self, callback):
+        """Install the GUI-thread dispatcher used by the global keyboard hook."""
+        self.hotkey_dispatch_callback = callback
+
+    def _queue_hotkey_action(self, matched_action):
+        """Hand global hotkeys to the GUI thread instead of mutating Qt state here."""
+        callback = self.hotkey_dispatch_callback
+        if callable(callback):
+            callback(str(matched_action))
+        else:
+            # Keep source-mode and headless tests usable before a GUI exists.
+            self._handle_hotkey_action(matched_action)
 
     def _gui_update(self):
         if self.gui_update_callback:
@@ -1831,7 +1850,7 @@ class RobloxPianoBot(QtCore.QObject):
         return True
 
     def _prepare_roblox_keyboard_target(self):
-        """Activate Roblox and verify focus before starting keyboard output."""
+        """Activate Roblox and wait briefly for Windows to complete focus transfer."""
         controller = getattr(self, "keyboard", None)
         requires_target = bool(
             getattr(controller, "requires_target_window", False)
@@ -1854,16 +1873,27 @@ class RobloxPianoBot(QtCore.QObject):
         if target_handle is None:
             logger.warning("Roblox playback blocked: no Player window handle was found.")
             return False
-        # The standard foreground controller also needs Roblox activated; it
-        # sends through SendInput, so it follows the actual foreground window.
+
         activate_roblox_window()
-        foreground_handle = WINDOWS_BACKEND.get_foreground_window()
-        if foreground_handle != target_handle:
-            logger.warning(
-                "Roblox playback blocked: Windows did not activate the Player window."
-            )
-            return False
-        return True
+        # SetForegroundWindow can succeed asynchronously. Avoid rejecting a
+        # valid F1/start request just because GetForegroundWindow was queried
+        # a few milliseconds too early.
+        deadline = time.perf_counter() + 0.25
+        while True:
+            if WINDOWS_BACKEND.get_foreground_window() == target_handle:
+                bind_target = getattr(controller, "bind_target", None)
+                if callable(bind_target) and not bind_target(target_handle):
+                    logger.warning("Roblox playback blocked: target binding failed.")
+                    return False
+                return True
+            if time.perf_counter() >= deadline:
+                break
+            time.sleep(0.005)
+
+        logger.warning(
+            "Roblox playback blocked: Windows did not activate the Player window."
+        )
+        return False
 
     def start_playback(self, limit_seconds=0, start_index=0):
         if self.is_playback or not self.playback_events:
@@ -2120,7 +2150,7 @@ class RobloxPianoBot(QtCore.QObject):
             backend=self.keyboard_backend,
             get_hotkeys=lambda: self.hotkeys,
             get_pedal_keys=lambda: self.pedal_keys,
-            on_hotkey=self._handle_hotkey_action,
+            on_hotkey=self._queue_hotkey_action,
             on_pedal_state=self._set_pedal_state,
             on_note_event=self._handle_physical_note_event,
             should_suppress_pedal=self._should_suppress_pedal_event,
@@ -2235,6 +2265,7 @@ class SongNotesEditorDialog(_SongNotesEditorDialog):
 
 class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
     _update_requested = QtCore.pyqtSignal()
+    _hotkey_requested = QtCore.pyqtSignal(str)
     _training_note_event = QtCore.pyqtSignal(str, str, float, object)
 
 
@@ -2335,7 +2366,12 @@ class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
         )
 
         self._update_requested.connect(self.on_state_changed, QtCore.Qt.ConnectionType.QueuedConnection)
+        self._hotkey_requested.connect(
+            self._dispatch_queued_hotkey_action,
+            QtCore.Qt.ConnectionType.QueuedConnection,
+        )
         self.bot.set_gui_update_callback(self._update_requested.emit)
+        self.bot.set_hotkey_dispatch_callback(self._hotkey_requested.emit)
         self._bug_report_shortcut = QtGui.QShortcut(
             QtGui.QKeySequence("Ctrl+Shift+B"), self
         )
@@ -3347,6 +3383,10 @@ class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
         """Compatibility wrapper for the non-animated recording indicator."""
         self._set_record_indicator(False)
 
+    def _dispatch_queued_hotkey_action(self, action):
+        """Execute a global hotkey on the Qt GUI thread."""
+        self.bot._handle_hotkey_action(action)
+
     def on_state_changed(self):
         self.refresh()
 
@@ -3448,6 +3488,7 @@ class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
     def closeEvent(self, event):
         try:
             self.bot.note_input_callback = None
+            self.bot.set_hotkey_dispatch_callback(None)
             self.trainer_panel.deactivate()
             self.bot._log_play_end()
             if self.bot.is_recording:
