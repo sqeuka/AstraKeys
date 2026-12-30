@@ -1427,32 +1427,44 @@ class RobloxPianoBot(QtCore.QObject):
 
     def _release_key_direct(self, key):
         """Release one actual key after the mistake router has resolved it."""
-        midi_note = self._active_midi_notes.pop(key, key_to_midi(key))
+        midi_note = self._active_midi_notes.get(key, key_to_midi(key))
+        failures = []
+
         with self.lock:
+            # Release every enabled output path even if one backend fails. The
+            # note remains marked active until all required key-up events succeed.
             if self.audio_enabled and self.audio_player and midi_note is not None:
-                self.audio_player.note_off(midi_note)
-            if (self.midi_out_enabled and self.midi_service.available and self.midi_port
-                    and midi_note is not None):
+                try:
+                    self.audio_player.note_off(midi_note)
+                except Exception as exc:
+                    failures.append(("audio", exc))
+
+            if (
+                self.midi_out_enabled
+                and self.midi_service.available
+                and self.midi_port
+                and midi_note is not None
+            ):
                 try:
                     self._midi_note_off(midi_note)
-                    self.active_keys[key] = False
-                except Exception as e:
-                    logger.error(f"MIDI release error: {e}")
-                return
-            base_key, _ = get_keyboard_parts(key)
-            if base_key is None:
-                self.active_keys[key] = False
-                return
-            if not self.keyboard:
-                self.active_keys[key] = False
-                return
-            # A safe key-up is preferable to a potentially stuck note after
-            # an interrupted playback cycle.
-            try:
-                self.keyboard.release(base_key)
-            except Exception as e:
-                logger.error(f"Release error: {e}")
+                except Exception as exc:
+                    failures.append(("MIDI", exc))
+            else:
+                base_key, _ = get_keyboard_parts(key)
+                if base_key is not None and self.keyboard:
+                    try:
+                        self.keyboard.release(base_key)
+                    except Exception as exc:
+                        failures.append(("keyboard", exc))
+
+            if failures:
+                output_name, error = failures[0]
+                raise PlaybackOutputError(
+                    f"{output_name} note-off failed for {key!r}: {error}"
+                ) from error
+
             self.active_keys[key] = False
+            self._active_midi_notes.pop(key, None)
 
     def release_all(self):
         self._reset_ctrl_state()
