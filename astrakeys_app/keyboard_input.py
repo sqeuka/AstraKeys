@@ -13,9 +13,9 @@ from collections.abc import Callable, Iterable, Mapping
 from typing import Any
 
 from astrakeys_core.notes import (
+    _WINDOWS_VK_BASE_CHARS,
     KeyboardKeyState,
     SHIFT_SYMBOL_MAP,
-    _WINDOWS_VK_BASE_CHARS,
     is_valid_key,
     normalize_keyboard_char,
 )
@@ -234,7 +234,7 @@ class KeyboardInputRouter:
             flags = int(getattr(data, "flags", 0) or 0)
             if flags & 0x12:  # LLKHF_LOWER_IL_INJECTED | LLKHF_INJECTED
                 return False
-            virtual_key = int(getattr(data, "vkCode"))
+            virtual_key = int(data.vkCode)
             key_down = int(message) in {0x0100, 0x0104}  # WM_KEYDOWN / WM_SYSKEYDOWN
             key_up = int(message) in {0x0101, 0x0105}  # WM_KEYUP / WM_SYSKEYUP
             if not key_down and not key_up:
