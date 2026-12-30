@@ -426,6 +426,15 @@ class RobloxFocusedKeyboardController(RobloxBackgroundKeyboardController):
             try:
                 self._keyboard_controller.press(key)
             except Exception as exc:
+                # A low-level controller can fail after partially applying a
+                # key-down. Pair it with a best-effort key-up before surfacing
+                # the failure to the playback transport.
+                try:
+                    self._keyboard_controller.release(key)
+                except Exception as release_exc:  # noqa: BLE001 - cleanup is best effort
+                    logger.debug(
+                        "Could not undo a failed Roblox key press: %s", release_exc
+                    )
                 raise RobloxInputTargetError(
                     f"Could not send keyboard input to the focused Roblox Player: {exc}"
                 ) from exc
