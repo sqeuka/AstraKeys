@@ -1831,21 +1831,31 @@ class RobloxPianoBot(QtCore.QObject):
         return True
 
     def _prepare_roblox_keyboard_target(self):
-        """Activate Roblox and verify focus before starting exclusive output."""
+        """Activate Roblox and verify focus before starting keyboard output."""
         controller = getattr(self, "keyboard", None)
-        if not getattr(controller, "requires_target_window", False):
-            return True
+        requires_target = bool(
+            getattr(controller, "requires_target_window", False)
+        )
         if getattr(controller, "supports_background_target", False):
             return bool(getattr(controller, "target_available", False))
-        if not getattr(controller, "target_available", False):
+
+        if not requires_target and platform.system() != "Windows":
+            return True
+        if not requires_target and getattr(self, "_preview_active", False):
+            # Preserve the explicit preview behavior: previews do not steal focus.
+            return True
+        if requires_target and not getattr(controller, "target_available", False):
             logger.warning(
                 "Roblox playback blocked: the Player window is missing or minimized."
             )
             return False
+
         target_handle = WINDOWS_BACKEND.find_roblox_window()
         if target_handle is None:
             logger.warning("Roblox playback blocked: no Player window handle was found.")
             return False
+        # The standard foreground controller also needs Roblox activated; it
+        # sends through SendInput, so it follows the actual foreground window.
         activate_roblox_window()
         foreground_handle = WINDOWS_BACKEND.get_foreground_window()
         if foreground_handle != target_handle:
@@ -1962,7 +1972,11 @@ class RobloxPianoBot(QtCore.QObject):
             not self.is_playback
             and (self.song.startswith(TIMED_MARKER) or not self.playing)
         )
-        if starting_playback and not self._prepare_roblox_keyboard_target():
+        if (
+            starting_playback
+            and not self.song.startswith(TIMED_MARKER)
+            and not self._prepare_roblox_keyboard_target()
+        ):
             logger.warning("Playback start blocked: Roblox Player is not focused.")
             self._gui_update()
             return
