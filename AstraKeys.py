@@ -3195,6 +3195,7 @@ class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
         status = getattr(controller, "target_status", "unavailable")
         text_key = {
             "ready": "player.target_ready",
+            "not_focused": "player.target_not_focused",
             "missing": "player.target_missing",
             "minimized": "player.target_minimized",
             "unavailable": "player.target_unavailable",
