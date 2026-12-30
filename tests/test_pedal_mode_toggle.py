@@ -316,3 +316,28 @@ def test_pedal_bound_text_chord_rejects_a_stale_pedal_generation():
 
     assert result == {}
     assert calls == []
+
+
+
+def test_pedal_hold_wait_has_no_automatic_release_timeout(monkeypatch):
+    sleeps = []
+    forced_releases = []
+    host = SimpleNamespace(
+        hold_star=True,
+        playing=True,
+        restart=False,
+        freeze_note=False,
+        _set_pedal_state=lambda down: forced_releases.append(bool(down)),
+    )
+
+    def keep_pedal_down(_seconds):
+        sleeps.append(True)
+        if len(sleeps) == 3:
+            host.hold_star = False
+
+    monkeypatch.setattr("AstraKeys.time.sleep", keep_pedal_down)
+
+    RobloxPianoBot._wait_pedal_release(host)
+
+    assert len(sleeps) == 3
+    assert forced_releases == []
