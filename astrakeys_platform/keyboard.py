@@ -23,6 +23,11 @@ logger = logging.getLogger("AstraKeys.keyboard")
 _DEFAULT_KEYBOARD_MODULE = object()
 
 
+
+class PlaybackOutputError(RuntimeError):
+    """Raised when an output device fails to emit a playback note."""
+
+
 class KeyboardBackend(Protocol):
     """Contract consumed by the playback/input controller."""
 
