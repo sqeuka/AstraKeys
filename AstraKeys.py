@@ -625,6 +625,9 @@ class RobloxPianoBot(QtCore.QObject):
         # Monotonic token used by the text playback worker to cancel an old
         # chord immediately when a different playlist item becomes active.
         self._song_generation = 0
+        # Serialize track replacement with the final key-dispatch step so an
+        # obsolete note cannot be emitted after a new playlist item is selected.
+        self._song_state_lock = threading.RLock()
         self.playing = False
         self.restart = False
         self.skip_notes = 0
@@ -1182,31 +1185,35 @@ class RobloxPianoBot(QtCore.QObject):
             # Serialize the final pedal-generation check and the physical key
             # press against the listener's pedal-up handler. This closes the
             # last small race between checking the pedal and sending a key.
-            with self._pedal_state_lock:
-                if pedal_bound and (
-                    not self.hold_star
-                    or self._pedal_generation != pedal_generation
-                ):
-                    break
+            with self._song_state_lock:
+                if should_cancel():
+                    self._release_ctrl()
+                    return active_delays
+                with self._pedal_state_lock:
+                    if pedal_bound and (
+                        not self.hold_star
+                        or self._pedal_generation != pedal_generation
+                    ):
+                        break
 
-                if needs_ctrl:
-                    if self.keyboard:
-                        try:
-                            self.keyboard.press(self.keyboard_backend.key.ctrl_l)
+                    if needs_ctrl:
+                        if self.keyboard:
+                            try:
+                                self.keyboard.press(self.keyboard_backend.key.ctrl_l)
+                                self._ctrl_active = True
+                            except Exception as exc:
+                                logger.error(f"Ctrl press error: {exc}")
+                                self._ctrl_active = False
+                        else:
                             self._ctrl_active = True
-                        except Exception as exc:
-                            logger.error(f"Ctrl press error: {exc}")
-                            self._ctrl_active = False
                     else:
-                        self._ctrl_active = True
-                else:
-                    self._release_ctrl()
+                        self._release_ctrl()
 
-                self.press_key(key)
-                active_delays[key] = offset
-                self._record_event([key], "press", ctrl=needs_ctrl)
-                if needs_ctrl:
-                    self._release_ctrl()
+                    self.press_key(key)
+                    active_delays[key] = offset
+                    self._record_event([key], "press", ctrl=needs_ctrl)
+                    if needs_ctrl:
+                        self._release_ctrl()
 
         self._release_ctrl()
         return active_delays
@@ -1276,20 +1283,28 @@ class RobloxPianoBot(QtCore.QObject):
                 self._release_ctrl()
             return {key: 0.0 for key in [*no_ctrl, *with_ctrl]}
 
-        if pedal_bound:
-            # The pedal edge handler and this dispatch share one lock. A stale
-            # pedal-down snapshot can never send a note after pedal-up.
-            with self._pedal_state_lock:
-                if not self.hold_star:
-                    return {}
-                if (
-                    expected_pedal_generation is not None
-                    and self._pedal_generation != expected_pedal_generation
-                ):
-                    return {}
-                return dispatch_chord()
+        # Song selection and output dispatch share this lock. The generation
+        # check is therefore linearized with replacing the playlist item: once
+        # selection completes, no key from the previous song can start.
+        with self._song_state_lock:
+            if callable(cancel_fn) and cancel_fn():
+                return {}
+            if pedal_bound:
+                # The pedal edge handler and this dispatch share one lock. A
+                # stale pedal-down snapshot can never send a note after pedal-up.
+                with self._pedal_state_lock:
+                    if not self.hold_star:
+                        return {}
+                    if (
+                        expected_pedal_generation is not None
+                        and self._pedal_generation != expected_pedal_generation
+                    ):
+                        return {}
+                    if callable(cancel_fn) and cancel_fn():
+                        return {}
+                    return dispatch_chord()
 
-        return dispatch_chord()
+            return dispatch_chord()
 
     def release_key(self, key):
         if not key or not isinstance(key, str) or len(key) != 1:
@@ -1630,11 +1645,15 @@ class RobloxPianoBot(QtCore.QObject):
                 return False
 
         self._log_play_end()
-        with self.lock:
+        with self._song_state_lock, self.lock:
             # Stop the old text transport and publish the generation change
             # before replacing song data. The worker checks both values and
             # therefore cannot process a half-switched playlist state.
             self.playing = False
+            self.freeze_note = False
+            self.restart = False
+            self.skip_notes = 0
+            self._force_release_all = False
             self._notify_song_changed()
             self.song_index = index
             self.song_name = name
@@ -1663,7 +1682,8 @@ class RobloxPianoBot(QtCore.QObject):
                 else:
                     logger.warning("Selected timed song contains no valid events.")
             else:
-                self.playing = True
+                with self._song_state_lock:
+                    self.playing = True
 
         self._gui_update()
         return True
