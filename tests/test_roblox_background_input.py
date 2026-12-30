@@ -416,6 +416,19 @@ def test_targeted_ctrl_failure_releases_modifier_and_does_not_send_unmodified_no
     host = SimpleNamespace(
         _ctrl_active=False,
         _song_state_lock=RLock(),
+        _mistake_lock=RLock(),
+        _mistake_key_map={},
+        _mistake_key_ref_counts={},
+        game_mistakes_enabled=False,
+        game_mistake_percent=0,
+        lock=RLock(),
+        active_keys={},
+        _active_midi_notes={},
+        audio_enabled=False,
+        audio_player=None,
+        midi_out_enabled=False,
+        midi_service=SimpleNamespace(available=False),
+        midi_port=None,
         keyboard=keyboard,
         keyboard_backend=SimpleNamespace(
             key=SimpleNamespace(shift="shift", ctrl_l="ctrl_l", ctrl="ctrl")
