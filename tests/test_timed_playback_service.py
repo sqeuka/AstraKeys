@@ -216,8 +216,8 @@ def test_timed_pedal_mode_ignores_note_off_and_later_overlapping_onsets_wait_for
     pedal_states = iter((False, True, False))
     sleep_calls = []
 
-    def advance_pedal(_seconds):
-        sleep_calls.append(True)
+    def advance_pedal(seconds):
+        sleep_calls.append(seconds)
         host.hold_star = next(pedal_states)
         host._pedal_generation += 1
 
@@ -228,7 +228,7 @@ def test_timed_pedal_mode_ignores_note_off_and_later_overlapping_onsets_wait_for
     assert host.pressed == ["q", "w"]
     assert host.released == ["q", "w"]
     assert host.press_pedal_generations[0] != host.press_pedal_generations[1]
-    assert len(sleep_calls) == 3
+    assert sleep_calls == [0.002, 0.002, 0.002]
 
 
 def test_timed_pedal_mode_dispatches_chords_without_random_start_delays(
