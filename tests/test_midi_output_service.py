@@ -256,3 +256,47 @@ def test_midi_note_off_reports_a_missing_output_port():
 
     with pytest.raises(PlaybackOutputError, match="no output port is open"):
         service.note_off(60)
+
+
+def test_partial_midi_note_on_and_failed_compensation_remain_queued_for_cleanup():
+    import pytest
+
+    from astrakeys_platform.keyboard import PlaybackOutputError
+
+    class PartiallyFailingPort(FakePort):
+        def __init__(self, owner):
+            super().__init__(owner)
+            self.fail_compensating_note_off_once = True
+
+        def send_message(self, message):
+            if message[0] == 0x90:
+                self.messages.append(list(message))
+                raise RuntimeError("device lost connection during note-on")
+            if message[0] == 0x80 and self.fail_compensating_note_off_once:
+                self.fail_compensating_note_off_once = False
+                raise RuntimeError("device also rejected compensating note-off")
+            super().send_message(message)
+
+    class PartiallyFailingRtMidi(FakeRtMidi):
+        def MidiOut(self):
+            output = PartiallyFailingPort(self)
+            self.outputs.append(output)
+            return output
+
+    rtmidi = PartiallyFailingRtMidi()
+    service = MidiOutputService(rtmidi_module=rtmidi)
+    assert service.open_port("Virtual Piano") == (True, None)
+
+    with pytest.raises(PlaybackOutputError, match="device lost connection"):
+        service.note_on(60)
+
+    assert service._note_counts == {60: 1}
+    assert service.port.messages == [[0x90, 60, 100]]
+
+    service.all_notes_off()
+
+    assert service._note_counts == {}
+    assert service.port.messages == [
+        [0x90, 60, 100],
+        [0x80, 60, 0],
+    ]
