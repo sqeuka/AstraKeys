@@ -129,7 +129,7 @@ from astrakeys_platform.midi import MidiOutputService
 from astrakeys_platform.recordings import RecordingIndexStore
 from astrakeys_platform.recording_files import RecordingFileStore
 from astrakeys_platform.windows import WindowsKeyStateBackend, WindowsWindowBackend
-from astrakeys_platform.roblox_input import RobloxBackgroundKeyboardController
+from astrakeys_platform.roblox_input import RobloxFocusedKeyboardController
 from astrakeys_platform.windowing import create_window_backend
 from astrakeys_ui.hotkey_settings import HotkeySettingsDialog as _HotkeySettingsDialog
 from astrakeys_ui.play_history import PlayHistoryDialog as _PlayHistoryDialog
@@ -581,10 +581,14 @@ class RobloxPianoBot(QtCore.QObject):
         self.transport_controller = TransportController(self)
         self.settings_store = get_settings_store(SETTINGS_FILE)
         self.keyboard_backend = keyboard_backend or PynputKeyboardBackend()
-        # Background Roblox output is opt-in because PostMessage is not a
-        # reliable substitute for physical keyboard input in every game client.
+        # Roblox's game client may ignore background WM_KEY messages. The
+        # exclusive mode therefore uses normal keyboard input, but only while
+        # the verified Roblox Player HWND is the foreground window.
         self.roblox_keyboard = (
-            RobloxBackgroundKeyboardController(WINDOWS_BACKEND)
+            RobloxFocusedKeyboardController(
+                WINDOWS_BACKEND,
+                self.keyboard_backend.controller,
+            )
             if platform.system() == "Windows" and keyboard_backend is None
             else None
         )
