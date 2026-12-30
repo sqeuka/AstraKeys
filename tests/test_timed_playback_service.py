@@ -231,7 +231,7 @@ def test_timed_pedal_mode_ignores_note_off_and_later_overlapping_onsets_wait_for
     assert len(sleep_calls) == 3
 
 
-def test_timed_pedal_mode_keeps_randomized_note_starts_without_using_recorded_times(
+def test_timed_pedal_mode_dispatches_chords_without_random_start_delays(
     monkeypatch,
 ):
     from astrakeys_app import playback_service
@@ -254,12 +254,7 @@ def test_timed_pedal_mode_keeps_randomized_note_starts_without_using_recorded_ti
 
     TimedPlaybackService.run(host)
 
-    assert host.delay_calls
-    notes, ctrl_notes, pedal_bound, press_origin = host.delay_calls[0]
-    assert notes == ("q", "w")
-    assert ctrl_notes == ()
-    assert pedal_bound is True
-    assert isinstance(press_origin, float)
+    assert host.delay_calls == []
     assert host.pressed == ["q", "w"]
     assert host.released == ["q", "w"]
 
