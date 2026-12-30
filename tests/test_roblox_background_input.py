@@ -347,3 +347,9 @@ def test_focused_controller_reports_focus_loss_for_the_bound_window():
 
     windows.title = "Microsoft Word"
     assert controller.is_target_focused() is False
+
+
+def test_legacy_postmessage_transport_does_not_claim_background_support():
+    controller, _windows = make_controller()
+
+    assert controller.supports_background_target is False
