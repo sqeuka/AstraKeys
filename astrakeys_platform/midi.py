@@ -7,6 +7,8 @@ from typing import Any
 _DEFAULT = object()
 logger = logging.getLogger("AstraKeys.midi")
 
+from .keyboard import PlaybackOutputError
+
 
 class MidiOutputService:
     """Owns the RtMidi output port and balances overlapping note events."""
@@ -120,14 +122,20 @@ class MidiOutputService:
         velocity_number = max(1, min(127, velocity_number))
         with self._lock:
             if self._port is None:
-                return
+                raise PlaybackOutputError(
+                    "MIDI output is enabled, but no output port is open."
+                )
             count = self._note_counts.get(note_number, 0)
             if count == 0:
                 try:
                     self._port.send_message([0x90, note_number, velocity_number])
                 except Exception as exc:  # noqa: BLE001 - device can disappear during playback
-                    logger.debug("Could not send MIDI note %s: %s", note_number, exc)
-                    return
+                    # The backend may fail after partially sending the event.
+                    # Pair it with a best-effort note-off before stopping transport.
+                    self._send_note_off_locked(note_number)
+                    raise PlaybackOutputError(
+                        f"Could not send MIDI note {note_number}: {exc}"
+                    ) from exc
             self._note_counts[note_number] = count + 1
 
     def note_off(self, note: int | None) -> None:
