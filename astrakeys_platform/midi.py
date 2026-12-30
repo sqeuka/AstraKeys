@@ -164,7 +164,9 @@ class MidiOutputService:
             return
         with self._lock:
             if self._port is None:
-                return
+                raise PlaybackOutputError(
+                    "Cannot release a MIDI note because no output port is open."
+                )
             count = self._note_counts.get(note_number, 0)
             if count <= 1:
                 # Preserve the held-note reference if key-up fails so a later
