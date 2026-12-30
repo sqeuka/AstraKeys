@@ -427,6 +427,25 @@ class RobloxFocusedKeyboardController(RobloxBackgroundKeyboardController):
                 raise RobloxInputTargetError(
                     f"Could not send keyboard input to the focused Roblox Player: {exc}"
                 ) from exc
+
+            # Focus can change between the preflight query and SendInput. It
+            # cannot be made atomic with ordinary keyboard injection, but a
+            # postflight check prevents the transport from continuing to emit
+            # later notes after that race has already happened.
+            current_foreground = getattr(
+                self.window_backend, "get_foreground_window", lambda: None
+            )()
+            if current_foreground != handle:
+                try:
+                    self._keyboard_controller.release(key)
+                except Exception as exc:  # noqa: BLE001 - undo is best effort
+                    logger.debug(
+                        "Could not undo a key after Roblox focus changed: %s", exc
+                    )
+                raise RobloxInputTargetError(
+                    "Roblox lost foreground focus during key dispatch. "
+                    "Playback was stopped to avoid sending further notes elsewhere."
+                )
             self._held[identity] = (handle, key, False)
 
     def release(self, key: Any) -> None:
