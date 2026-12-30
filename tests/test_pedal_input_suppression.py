@@ -56,6 +56,24 @@ def test_filtered_pedal_keyup_keeps_the_original_keydown_character():
     assert pedal_edges == [True, False]
 
 
+
+def test_configured_pedal_matches_base_physical_key_when_shift_is_held():
+    router, pedal_edges, note_events = make_router(pedals={"-"})
+    router._pressed.add("shift")
+
+    assert router.win32_event_filter(
+        0x0100, SimpleNamespace(vkCode=0xBD, flags=0)
+    ) is True
+    # Shift can be released before the pedal itself is released.
+    router._pressed.discard("shift")
+    assert router.win32_event_filter(
+        0x0101, SimpleNamespace(vkCode=0xBD, flags=0x80)
+    ) is True
+
+    assert pedal_edges == [True, False]
+    assert note_events == []
+
+
 def test_injected_playback_keys_are_never_suppressed_as_pedal_input():
     router, pedal_edges, _note_events = make_router()
 
