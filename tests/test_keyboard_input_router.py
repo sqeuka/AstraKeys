@@ -257,3 +257,38 @@ def test_router_does_not_pass_windows_suppression_filter_on_other_platforms():
 
     assert router.run() is True
     assert not hasattr(backend, "win32_event_filter")
+
+
+def test_releasing_left_shift_keeps_right_shift_active_for_note_capture():
+    backend, actions, pedals, notes = make_router()
+
+    backend.on_press(backend.key.shift_l)
+    backend.on_press(backend.key.shift_r)
+    backend.on_release(backend.key.shift_l)
+    backend.on_press(key_event(char="J", vk=0x4A))
+    backend.on_release(key_event(char="J", vk=0x4A))
+    backend.on_release(backend.key.shift_r)
+
+    assert actions == []
+    assert pedals == []
+    assert notes == [
+        ("J", "press", frozenset({"shift"})),
+        ("J", "release", frozenset({"shift"})),
+    ]
+
+
+def test_releasing_left_ctrl_keeps_right_ctrl_active_for_hotkeys():
+    backend, actions, pedals, notes = make_router(
+        hotkeys={"record": "ctrl+q"}
+    )
+
+    backend.on_press(backend.key.ctrl_l)
+    backend.on_press(backend.key.ctrl_r)
+    backend.on_release(backend.key.ctrl_l)
+    backend.on_press(key_event(char="q", vk=0x51))
+    backend.on_release(key_event(char="q", vk=0x51))
+    backend.on_release(backend.key.ctrl_r)
+
+    assert actions == ["record"]
+    assert pedals == []
+    assert notes == []
