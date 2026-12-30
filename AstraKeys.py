@@ -1624,6 +1624,11 @@ class RobloxPianoBot(QtCore.QObject):
 
         self._log_play_end()
         with self.lock:
+            # Stop the old text transport and publish the generation change
+            # before replacing song data. The worker checks both values and
+            # therefore cannot process a half-switched playlist state.
+            self.playing = False
+            self._notify_song_changed()
             self.song_index = index
             self.song_name = name
             self.song = content
@@ -1633,8 +1638,6 @@ class RobloxPianoBot(QtCore.QObject):
             self.playback_start_index = 0
             self._reset_ctrl_state()
             self._apply_song_profile()
-            self._notify_song_changed()
-            self.playing = False
 
         if self.current_transpose != self.initial_transpose:
             self._handle_transpose(self.initial_transpose)
