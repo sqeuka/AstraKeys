@@ -341,3 +341,74 @@ def test_pedal_hold_wait_has_no_automatic_release_timeout(monkeypatch):
 
     assert len(sleeps) == 3
     assert forced_releases == []
+
+
+
+def test_select_song_resumes_text_playback_from_the_new_song():
+    from threading import RLock
+
+    calls = []
+    bot = SimpleNamespace(
+        playlist=[("One", "q"), ("Two", "w")],
+        song_index=0,
+        song_name="One",
+        song="q",
+        playing=True,
+        is_playback=False,
+        note_index=8,
+        frozen_note_index=4,
+        progress=60,
+        playback_start_index=6,
+        current_transpose=0,
+        initial_transpose=0,
+        lock=RLock(),
+        _song_generation=3,
+        _log_play_end=lambda: calls.append("log_end"),
+        _notify_song_changed=lambda: RobloxPianoBot._notify_song_changed(bot),
+        _reset_ctrl_state=lambda: calls.append("reset_ctrl"),
+        _apply_song_profile=lambda: calls.append("profile"),
+        _gui_update=lambda: calls.append("gui"),
+    )
+
+    assert RobloxPianoBot.select_song(bot, 1) is True
+    assert (bot.song_index, bot.song_name, bot.song) == (1, "Two", "w")
+    assert (bot.note_index, bot.frozen_note_index, bot.progress) == (0, 0, 0)
+    assert bot.playback_start_index == 0
+    assert bot.playing is True
+    assert bot._song_generation == 4
+    assert calls == ["log_end", "reset_ctrl", "profile", "gui"]
+
+
+def test_select_song_keeps_old_song_when_timed_worker_does_not_stop():
+    from threading import RLock
+
+    calls = []
+    bot = SimpleNamespace(
+        playlist=[("One", "q"), ("Two", "w")],
+        song_index=0,
+        song_name="One",
+        song="q",
+        playing=False,
+        is_playback=True,
+        note_index=5,
+        frozen_note_index=2,
+        progress=50,
+        playback_start_index=4,
+        current_transpose=0,
+        initial_transpose=0,
+        lock=RLock(),
+        _song_generation=7,
+        stop_playback=lambda: calls.append("stop") or False,
+        _log_play_end=lambda: calls.append("log_end"),
+        _notify_song_changed=lambda: RobloxPianoBot._notify_song_changed(bot),
+        _reset_ctrl_state=lambda: calls.append("reset_ctrl"),
+        _apply_song_profile=lambda: calls.append("profile"),
+        _gui_update=lambda: calls.append("gui"),
+    )
+
+    assert RobloxPianoBot.select_song(bot, 1) is False
+    assert (bot.song_index, bot.song_name, bot.song) == (0, "One", "q")
+    assert (bot.note_index, bot.frozen_note_index, bot.progress) == (5, 2, 50)
+    assert bot.playback_start_index == 4
+    assert bot._song_generation == 7
+    assert calls == ["stop", "gui"]
