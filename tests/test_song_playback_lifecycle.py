@@ -450,4 +450,5 @@ def test_fast_pedal_release_and_repress_retries_the_same_note():
     playback.SongPlaybackService.run(host, stop_event=stop_event)
 
     assert attempts == [0, 1]
-    assert any(call[0] == "press" for call in host.calls)
+    assert any(call[0] == "release_chord" for call in host.calls)
+    assert any(call[0] == "wait_pedal" for call in host.calls)
