@@ -1621,6 +1621,13 @@ class RobloxPianoBot(QtCore.QObject):
         timed_worker_stopped = True
         if was_timed_playing:
             timed_worker_stopped = bool(self.stop_playback())
+            if not timed_worker_stopped:
+                logger.warning(
+                    "Song selection cancelled because the previous Timed Notes "
+                    "worker has not stopped; keeping the current song selected."
+                )
+                self._gui_update()
+                return False
 
         self._log_play_end()
         with self.lock:
