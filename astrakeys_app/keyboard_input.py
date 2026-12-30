@@ -14,8 +14,8 @@ from typing import Any
 
 from astrakeys_core.notes import (
     _WINDOWS_VK_BASE_CHARS,
-    KeyboardKeyState,
     SHIFT_SYMBOL_MAP,
+    KeyboardKeyState,
     is_valid_key,
     normalize_keyboard_char,
 )
