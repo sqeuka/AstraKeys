@@ -34,6 +34,7 @@ class KeyboardBackend(Protocol):
         *,
         on_press: Callable[[Any], Any],
         on_release: Callable[[Any], Any],
+        win32_event_filter: Callable[[int, Any], bool] | None = None,
     ) -> bool: ...
 
     def permission_status(self) -> KeyboardPermissionReport: ...
@@ -102,6 +103,13 @@ class PynputKeyboardBackend:
         return self.key is not None and callable(self._listener_factory)
 
     @property
+    def supports_selective_suppression(self) -> bool:
+        return (
+            self._platform_name.casefold() in {"windows", "nt"}
+            and self.listener_available
+        )
+
+    @property
     def available(self) -> bool:
         return self.controller_available and self.listener_available
 
@@ -110,6 +118,7 @@ class PynputKeyboardBackend:
         *,
         on_press: Callable[[Any], Any],
         on_release: Callable[[Any], Any],
+        win32_event_filter: Callable[[int, Any], bool] | None = None,
     ) -> bool:
         """Run the global listener until it is stopped.
 
@@ -120,10 +129,31 @@ class PynputKeyboardBackend:
         if not self.listener_available:
             return False
 
-        listener = self._listener_factory(
-            on_press=on_press,
-            on_release=on_release,
-        )
+        listener_kwargs: dict[str, Any] = {
+            "on_press": on_press,
+            "on_release": on_release,
+        }
+        listener_ref: dict[str, Any] = {}
+        if callable(win32_event_filter) and self.supports_selective_suppression:
+            def filter_windows_event(message: int, data: Any) -> bool:
+                if not win32_event_filter(message, data):
+                    return True
+                listener = listener_ref.get("listener")
+                suppress = getattr(listener, "suppress_event", None)
+                if callable(suppress):
+                    # pynput raises its internal suppression signal here; the
+                    # low-level Windows hook then blocks this physical key from
+                    # reaching Roblox or any other foreground application.
+                    suppress()
+                logger.error(
+                    "The keyboard listener cannot suppress a configured pedal key."
+                )
+                return False
+
+            listener_kwargs["win32_event_filter"] = filter_windows_event
+
+        listener = self._listener_factory(**listener_kwargs)
+        listener_ref["listener"] = listener
         with self._listener_lock:
             self._active_listener = listener
         try:
