@@ -265,6 +265,9 @@ class SongPlaybackService:
                     continue
 
                 chord_auto_play_no_pedal = bool(host.auto_play_no_pedal)
+                chord_randomized_no_pedal = (
+                    chord_auto_play_no_pedal and host.mode == 2
+                )
                 # The selected mode is authoritative. A physically held pedal
                 # does not turn automatic playback back into pedal mode.
                 pedal_was_down = (
@@ -420,15 +423,22 @@ class SongPlaybackService:
                     host._force_release_all = False
 
                 if current_chord:
-                    if host.mode == 2 and not pedal_was_down:
-                        # Randomized key-up offsets belong only to no-pedal mode.
-                        # With a pedal, pedal-up is the sole release authority.
+                    mode_changed_during_chord = (
+                        bool(host.auto_play_no_pedal)
+                        != chord_auto_play_no_pedal
+                    )
+                    if chord_randomized_no_pedal and not mode_changed_during_chord:
+                        # Randomized key-up offsets belong only to chords that
+                        # stayed in automatic/no-pedal mode for their lifetime.
                         host._release_chord_with_delays(
                             current_note_delays,
                             release_origin=time.perf_counter(),
                             cancel_fn=wait_cancelled,
                         )
                     else:
+                        # Pedal mode and live mode transitions release at once;
+                        # the physical pedal remains the hold authority only
+                        # while the selected mode has not changed.
                         host._release_active_chord(
                             current_chord, ctrl=current_chord_ctrl
                         )
