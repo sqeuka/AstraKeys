@@ -1425,6 +1425,7 @@ class RobloxPianoBot(QtCore.QObject):
         stop / сменил песню.
         """
         _song = self.song
+        _song_generation = int(getattr(self, "_song_generation", 0) or 0)
         _idx = self.note_index
         _was_holding = False
         active_delays = {}
@@ -1432,14 +1433,24 @@ class RobloxPianoBot(QtCore.QObject):
                 and not self.restart and not self.is_playback
                 and self.skip_notes == 0
                 and self.song is _song
+                and int(getattr(self, "_song_generation", 0) or 0)
+                    == _song_generation
                 and self.note_index == _idx):
             if self.hold_star and not _was_holding:
                 press_generation = self._pedal_pressed_generation
                 if self.mode != 2:
                     self._record_event(chord, "press", ctrl=bool(with_ctrl))
                 active_delays = self._press_chord_groups(
-                    no_ctrl, with_ctrl, pedal_bound=True,
-                    cancel_fn=lambda: not self.playing or self.restart,
+                    no_ctrl,
+                    with_ctrl,
+                    pedal_bound=True,
+                    expected_pedal_generation=press_generation,
+                    cancel_fn=lambda generation=press_generation: (
+                        not self.playing
+                        or self.restart
+                        or not self.hold_star
+                        or self._pedal_generation != generation
+                    ),
                 )
                 # The pedal may have gone up while a delayed note was waiting.
                 # Finish that old cycle before reacting to a quick new press.
