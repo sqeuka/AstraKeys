@@ -1502,8 +1502,14 @@ class RobloxPianoBot(QtCore.QObject):
                 controller_release_all()
             except PlaybackOutputError:
                 logger.exception(
-                    "The keyboard controller still owns keys after release_all"
+                    "The keyboard controller still owns keys after release_all; retrying once"
                 )
+                try:
+                    controller_release_all()
+                except PlaybackOutputError:
+                    logger.exception(
+                        "The keyboard controller still owns keys after cleanup retry"
+                    )
 
     def play_chord(self, chord):
         if not chord:
