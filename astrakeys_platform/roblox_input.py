@@ -382,6 +382,25 @@ class RobloxFocusedKeyboardController(RobloxBackgroundKeyboardController):
             == "ready"
         )
 
+    def is_target_focused(self) -> bool:
+        """Return whether the bound Roblox Player still owns keyboard focus."""
+        if not self.available:
+            return False
+        with self._lock:
+            handle = self._bound_target
+        if handle is None:
+            handle = self.window_backend.find_roblox_window()
+        if (
+            handle is None
+            or not self.window_backend.is_window(handle)
+            or not self._is_roblox_handle(handle)
+        ):
+            return False
+        foreground = getattr(
+            self.window_backend, "get_foreground_window", lambda: None
+        )()
+        return foreground == handle
+
     def press(self, key: Any) -> None:
         """Press through the real keyboard backend only when Roblox is focused."""
         identity = self._identity(key)
