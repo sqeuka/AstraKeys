@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Track left and right Ctrl, Shift and Alt independently so releasing one side cannot clear a modifier that is still physically held on the other side.
+- Treat keyboard, MIDI and audio note-on failures as fatal playback-output errors; stop the transport and release active notes instead of continuing as if a note was emitted.
+- Abort Timed Notes chord dispatch when Ctrl cannot be held; never fall through and send the chord as unmodified notes.
+- Send best-effort key-up after a failed note or modifier press to prevent partial key-down failures from leaving stuck keys.
+- Recheck Roblox foreground focus after each key press and undo the press if focus changed during dispatch; stop rather than continuing into another app.
 - Keep recording previews focus-safe: do not activate or steal focus from Roblox, and return a failed result when the playback worker cannot start.
 - Propagate targeted Roblox keyboard failures to the playback engine instead of swallowing them as successful note presses; stop and release held notes when focus is lost.
 - Release temporary Shift/Ctrl modifiers in guaranteed cleanup paths when a chord dispatch fails, avoiding unmodified or shifted phantom notes.
