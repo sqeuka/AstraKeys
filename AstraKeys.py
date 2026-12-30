@@ -1400,9 +1400,9 @@ class RobloxPianoBot(QtCore.QObject):
             self._record_event(chord, "release", ctrl=ctrl)
             self.release_chord(chord)
 
-    def _wait_pedal_release(self, timeout=10.0, cancel_fn=None):
-        """Wait for pedal-up, but return immediately when playback mode changes."""
-        started = time.perf_counter()
+    def _wait_pedal_release(self, timeout=None, cancel_fn=None):
+        """Wait for the physical pedal-up edge; an optional timeout is fail-safe only."""
+        started = time.perf_counter() if timeout is not None else None
         while (
             self.hold_star
             and self.playing
@@ -1410,7 +1410,11 @@ class RobloxPianoBot(QtCore.QObject):
             and not self.freeze_note
             and not (callable(cancel_fn) and cancel_fn())
         ):
-            if time.perf_counter() - started > timeout:
+            if (
+                timeout is not None
+                and started is not None
+                and time.perf_counter() - started > timeout
+            ):
                 logger.warning(f"hold_star timeout ({timeout}s) — force release")
                 self._set_pedal_state(False)
                 break
