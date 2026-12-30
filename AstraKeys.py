@@ -123,7 +123,11 @@ from astrakeys_platform.local_state import (
 from astrakeys_platform.backups import PlaylistBackupStore
 from astrakeys_platform.pedal import PedalStore
 from astrakeys_core.recording_session import RecordingSession
-from astrakeys_platform.keyboard import KeyboardBackend, PynputKeyboardBackend
+from astrakeys_platform.keyboard import (
+    KeyboardBackend,
+    PlaybackOutputError,
+    PynputKeyboardBackend,
+)
 from astrakeys_platform.keyboard_permissions import KeyboardPermissionReport
 from astrakeys_platform.midi import MidiOutputService
 from astrakeys_platform.recordings import RecordingIndexStore
@@ -1082,14 +1086,21 @@ class RobloxPianoBot(QtCore.QObject):
             if midi_note is not None:
                 self._active_midi_notes[key] = midi_note
             if self.audio_enabled and self.audio_player and midi_note is not None:
-                self.audio_player.note_on(midi_note)
+                try:
+                    self.audio_player.note_on(midi_note)
+                except Exception as exc:
+                    raise PlaybackOutputError(
+                        f"Audio note-on failed for {key!r}: {exc}"
+                    ) from exc
             if (self.midi_out_enabled and self.midi_service.available and self.midi_port
                     and midi_note is not None):
                 try:
                     self._midi_note_on(midi_note)
                     self.active_keys[key] = True
-                except Exception as e:
-                    logger.error(f"MIDI press error: {e}")
+                except Exception as exc:
+                    raise PlaybackOutputError(
+                        f"MIDI note-on failed for {key!r}: {exc}"
+                    ) from exc
                 return
             if not self.keyboard:
                 self.active_keys[key] = True
@@ -1105,8 +1116,10 @@ class RobloxPianoBot(QtCore.QObject):
                 self.active_keys[key] = True
             except RobloxInputTargetError:
                 raise
-            except Exception as e:
-                logger.error(f"Press error: {e}")
+            except Exception as exc:
+                raise PlaybackOutputError(
+                    f"Keyboard press failed for {key!r}: {exc}"
+                ) from exc
             finally:
                 if manage_shift:
                     try:
@@ -1134,8 +1147,9 @@ class RobloxPianoBot(QtCore.QObject):
             except RobloxInputTargetError:
                 raise
             except Exception as exc:
-                logger.error(f"Shift press error: {exc}")
-                raise
+                raise PlaybackOutputError(
+                    f"Could not hold Shift for chord: {exc}"
+                ) from exc
             try:
                 for key in blacks:
                     self._press_key_raw(key)
@@ -1244,9 +1258,10 @@ class RobloxPianoBot(QtCore.QObject):
                             except RobloxInputTargetError:
                                 raise
                             except Exception as exc:
-                                logger.error(f"Ctrl press error: {exc}")
                                 self._ctrl_active = False
-                                continue
+                                raise PlaybackOutputError(
+                                    f"Could not hold Ctrl for note {key!r}: {exc}"
+                                ) from exc
                         else:
                             self._ctrl_active = True
                     else:
@@ -1322,8 +1337,9 @@ class RobloxPianoBot(QtCore.QObject):
                     except RobloxInputTargetError:
                         raise
                     except Exception as exc:
-                        logger.error(f"Ctrl press error: {exc}")
-                        raise
+                        raise PlaybackOutputError(
+                            f"Could not hold Ctrl for chord: {exc}"
+                        ) from exc
                 else:
                     self._ctrl_active = True
                 try:
