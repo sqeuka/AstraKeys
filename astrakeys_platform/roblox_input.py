@@ -14,10 +14,12 @@ import platform
 from threading import RLock
 from typing import Any, ClassVar
 
+from .keyboard import PlaybackOutputError
+
 logger = logging.getLogger("AstraKeys.roblox_input")
 
 
-class RobloxInputTargetError(RuntimeError):
+class RobloxInputTargetError(PlaybackOutputError):
     """Raised when a Roblox window is not available for targeted input."""
 
 
