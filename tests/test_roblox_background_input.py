@@ -483,6 +483,8 @@ def test_targeted_shift_failure_does_not_press_shifted_note():
         _mistake_lock=RLock(),
         _mistake_key_map={},
         _mistake_key_ref_counts={},
+        _press_shift=lambda: AstraKeys.RobloxPianoBot._press_shift(host),
+        _release_shift=lambda: AstraKeys.RobloxPianoBot._release_shift(host),
     )
 
     with pytest.raises(RobloxInputTargetError, match="focus was lost"):
@@ -664,7 +666,11 @@ def test_failed_shift_key_up_stops_note_and_release_all_retries_shift():
         _mistake_stale_releases={},
         _reset_ctrl_state=lambda: None,
     )
+    host._press_shift = lambda: AstraKeys.RobloxPianoBot._press_shift(host)
     host._release_shift = lambda: AstraKeys.RobloxPianoBot._release_shift(host)
+    host._press_key_raw = lambda key: AstraKeys.RobloxPianoBot._press_key_direct(
+        host, key, raw=True
+    )
 
     with pytest.raises(PlaybackOutputError, match="Could not release synthetic Shift"):
         AstraKeys.RobloxPianoBot._press_key_direct(host, "!")
