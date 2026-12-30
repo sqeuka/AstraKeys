@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Keep the text-playback pedal wait active until the actual pedal-up edge; a held pedal is not a cancellation signal, and a fast release/repress cycle is detected by its generation change.
+- Serialize playlist replacement with final key dispatch so an old chord cannot start after a new track selection completes; clear stale Freeze, Restart, Skip and force-release state on track change.
 - Stop the active text or Timed Notes worker when a different playlist song is selected; release the old chord, reset the transport cursor and resume from the selected song's beginning when playback was active.
 - Keep pedal-driven chords atomic in randomized mode: the physical pedal is the timing authority, so random per-key start offsets no longer split a chord or leave partial notes when the pedal is released.
 - Remove the automatic ten-second key-release timer from pedal-driven text playback; pedal-up, Stop, song changes and mode changes now control release.
