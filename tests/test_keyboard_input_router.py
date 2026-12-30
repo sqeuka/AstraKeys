@@ -54,6 +54,31 @@ def key_event(char=None, name=None, vk=None):
     return SimpleNamespace(char=char, name=name, vk=vk)
 
 
+
+def test_keyboard_auto_repeat_does_not_repeat_hotkeys_or_note_presses():
+    backend, actions, pedals, notes = make_router(
+        hotkeys={"toggle_play": "f1"}
+    )
+
+    backend.on_press(key_event(name="f1", vk=0x70))
+    backend.on_press(key_event(name="f1", vk=0x70))
+    backend.on_press(key_event(name="f1", vk=0x70))
+    assert actions == ["toggle_play"]
+
+    backend.on_release(key_event(name="f1", vk=0x70))
+    backend.on_press(key_event(char="q", vk=0x51))
+    backend.on_press(key_event(char="q", vk=0x51))
+    backend.on_press(key_event(char="q", vk=0x51))
+    assert notes == [("q", "press", frozenset())]
+
+    backend.on_release(key_event(char="q", vk=0x51))
+    assert notes == [
+        ("q", "press", frozenset()),
+        ("q", "release", frozenset()),
+    ]
+    assert pedals == []
+
+
 def test_router_matches_hotkeys_with_exact_modifier_state():
     backend, actions, pedals, notes = make_router(
         hotkeys={"toggle_play": "ctrl+f1", "pause_playback": "f1"}
