@@ -76,6 +76,9 @@
 
 ### 🚧 Unreleased
 
+- Stop the active text or Timed Notes worker when a different playlist song is selected; release the old chord, reset the transport cursor and resume from the selected song's beginning when playback was active.
+- Keep pedal-driven chords atomic in randomized mode: the physical pedal is the timing authority, so random per-key start offsets no longer split a chord or leave partial notes when the pedal is released.
+
 - Simplify the player screen: collapse note entry by default, group playlist management and secondary playback actions into menus, and make Play/Stop controls explicit.
 - Reduce the visible theme selector to three curated palettes: Original, Graphite and Light.
 - Add an opt-in experimental Windows Roblox-only output backend that posts key messages to the Roblox window handle and never falls back to global keyboard injection; background input still requires validation against the installed Roblox client.
