@@ -452,3 +452,33 @@ def test_fast_pedal_release_and_repress_retries_the_same_note():
     assert attempts == [0, 1]
     assert any(call[0] == "release_chord" for call in host.calls)
     assert any(call[0] == "wait_pedal" for call in host.calls)
+
+
+def test_switch_to_pedal_releases_started_randomized_auto_chord_immediately(
+    monkeypatch,
+):
+    stop_event = _event()
+    host = FakeHost(song="q", stop_event=stop_event)
+    host.auto_play_no_pedal = True
+    host.hold_star = False
+    host.mode = 2
+    host.stop_on_wait_until = True
+
+    def press_then_switch(no_ctrl, with_ctrl, *, pedal_bound, cancel_fn=None,
+                          expected_pedal_generation=None):
+        host.press_result = {"q": {"delay": 0.02}}
+        result = host.press_result
+        host.auto_play_no_pedal = False
+        host.hold_star = True
+        host._pedal_generation += 1
+        return result
+
+    host._press_chord_groups = press_then_switch
+    monkeypatch.setattr(
+        playback, "no_pedal_timing", lambda _bpm, _speed: (0.01, 0.001)
+    )
+
+    playback.SongPlaybackService.run(host, stop_event=stop_event)
+
+    assert any(call[0] == "release_chord" for call in host.calls)
+    assert not any(call[0] == "release_delays" for call in host.calls)
