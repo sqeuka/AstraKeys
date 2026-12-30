@@ -1244,7 +1244,8 @@ class RobloxPianoBot(QtCore.QObject):
                 self.release_key(key)
 
     def _press_chord_groups(
-        self, no_ctrl, with_ctrl, pedal_bound=None, cancel_fn=None
+        self, no_ctrl, with_ctrl, pedal_bound=None, cancel_fn=None,
+        expected_pedal_generation=None,
     ):
         """Press a chord and return {key: its individual x-second delay}."""
         # Randomized key staggering is only meaningful for automatic playback.
@@ -1257,22 +1258,38 @@ class RobloxPianoBot(QtCore.QObject):
                 cancel_fn=cancel_fn,
             )
 
-        if no_ctrl:
-            self._press_chord(no_ctrl)
-        if with_ctrl:
-            if self.keyboard:
-                try:
-                    self.keyboard.press(self.keyboard_backend.key.ctrl_l)
+        def dispatch_chord():
+            if no_ctrl:
+                self._press_chord(no_ctrl)
+            if with_ctrl:
+                if self.keyboard:
+                    try:
+                        self.keyboard.press(self.keyboard_backend.key.ctrl_l)
+                        self._ctrl_active = True
+                        logger.info(f"CTRL↓ for '{''.join(with_ctrl)}'")
+                    except Exception as exc:
+                        logger.error(f"Ctrl press error: {exc}")
+                        self._ctrl_active = False
+                else:
                     self._ctrl_active = True
-                    logger.info(f"CTRL↓ for '{''.join(with_ctrl)}'")
-                except Exception as exc:
-                    logger.error(f"Ctrl press error: {exc}")
-                    self._ctrl_active = False
-            else:
-                self._ctrl_active = True
-            self._press_chord(with_ctrl)
-            self._release_ctrl()
-        return {key: 0.0 for key in [*no_ctrl, *with_ctrl]}
+                self._press_chord(with_ctrl)
+                self._release_ctrl()
+            return {key: 0.0 for key in [*no_ctrl, *with_ctrl]}
+
+        if pedal_bound:
+            # The pedal edge handler and this dispatch share one lock. A stale
+            # pedal-down snapshot can never send a note after pedal-up.
+            with self._pedal_state_lock:
+                if not self.hold_star:
+                    return {}
+                if (
+                    expected_pedal_generation is not None
+                    and self._pedal_generation != expected_pedal_generation
+                ):
+                    return {}
+                return dispatch_chord()
+
+        return dispatch_chord()
 
     def release_key(self, key):
         if not key or not isinstance(key, str) or len(key) != 1:
