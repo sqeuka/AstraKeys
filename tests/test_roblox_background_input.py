@@ -469,6 +469,7 @@ def test_targeted_shift_failure_does_not_press_shifted_note():
     keyboard = FailingKeyboard()
     host = SimpleNamespace(
         _ctrl_active=False,
+        _shift_active=False,
         lock=RLock(),
         active_keys={},
         _active_midi_notes={},
@@ -618,4 +619,61 @@ def test_playback_refuses_to_mark_notes_active_without_any_output_backend():
     with pytest.raises(PlaybackOutputError, match="No keyboard output controller"):
         AstraKeys.RobloxPianoBot._press_key_direct(host, "q")
 
+    assert host.active_keys == {}
+
+
+def test_failed_shift_key_up_stops_note_and_release_all_retries_shift():
+    from threading import Lock, RLock
+
+    import AstraKeys
+    from astrakeys_platform.keyboard import PlaybackOutputError
+
+    class FailingShiftReleaseKeyboard:
+        def __init__(self):
+            self.events = []
+            self.shift_release_failures = 2
+
+        def press(self, key):
+            self.events.append(("press", key))
+
+        def release(self, key):
+            self.events.append(("release", key))
+            if key == "shift" and self.shift_release_failures:
+                self.shift_release_failures -= 1
+                raise OSError("Shift key-up rejected")
+
+    keyboard = FailingShiftReleaseKeyboard()
+    host = SimpleNamespace(
+        _ctrl_active=False,
+        _shift_active=False,
+        lock=RLock(),
+        active_keys={},
+        _active_midi_notes={},
+        audio_enabled=False,
+        audio_player=None,
+        midi_out_enabled=False,
+        midi_service=SimpleNamespace(available=False),
+        midi_port=None,
+        keyboard=keyboard,
+        keyboard_backend=SimpleNamespace(key=SimpleNamespace(shift="shift")),
+        _timers_lock=Lock(),
+        pending_timers=[],
+        _mistake_lock=RLock(),
+        _mistake_key_map={},
+        _mistake_key_ref_counts={},
+        _mistake_stale_releases={},
+        _reset_ctrl_state=lambda: None,
+    )
+    host._release_shift = lambda: AstraKeys.RobloxPianoBot._release_shift(host)
+
+    with pytest.raises(PlaybackOutputError, match="Could not release synthetic Shift"):
+        AstraKeys.RobloxPianoBot._press_key_direct(host, "!")
+
+    assert host._shift_active is True
+    assert host.active_keys["!"] is True
+
+    AstraKeys.RobloxPianoBot.release_all(host)
+
+    assert host._shift_active is False
+    assert keyboard.events.count(("release", "shift")) == 3
     assert host.active_keys == {}
