@@ -509,3 +509,59 @@ def test_focused_controller_releases_note_and_fails_if_focus_changes_during_pres
 
     assert keyboard.events == [("press", "q"), ("release", "q")]
     assert controller._held == {}
+
+
+def test_generic_keyboard_backend_press_failure_is_not_swallowed():
+    from threading import RLock
+
+    import AstraKeys
+    from astrakeys_platform.keyboard import PlaybackOutputError
+
+    class FailingKeyboard:
+        def press(self, _key):
+            raise OSError("keyboard driver rejected key-down")
+
+        def release(self, _key):
+            return None
+
+    host = SimpleNamespace(
+        _ctrl_active=False,
+        lock=RLock(),
+        active_keys={},
+        _active_midi_notes={},
+        audio_enabled=False,
+        audio_player=None,
+        midi_out_enabled=False,
+        midi_service=SimpleNamespace(available=False),
+        midi_port=None,
+        keyboard=FailingKeyboard(),
+        keyboard_backend=SimpleNamespace(key=SimpleNamespace(shift="shift")),
+    )
+
+    with pytest.raises(PlaybackOutputError, match="keyboard driver rejected"):
+        AstraKeys.RobloxPianoBot._press_key_direct(host, "q")
+
+
+def test_midi_note_on_failure_is_not_reported_as_success():
+    import AstraKeys
+    from astrakeys_platform.keyboard import PlaybackOutputError
+
+    def fail_note_on(_note):
+        raise OSError("MIDI port disconnected")
+
+    host = SimpleNamespace(
+        _ctrl_active=False,
+        lock=__import__("threading").RLock(),
+        active_keys={},
+        _active_midi_notes={},
+        audio_enabled=False,
+        audio_player=None,
+        midi_out_enabled=True,
+        midi_service=SimpleNamespace(available=True),
+        midi_port=object(),
+        keyboard=None,
+        _midi_note_on=fail_note_on,
+    )
+
+    with pytest.raises(PlaybackOutputError, match="MIDI port disconnected"):
+        AstraKeys.RobloxPianoBot._press_key_direct(host, "q")
