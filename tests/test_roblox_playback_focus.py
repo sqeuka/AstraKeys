@@ -152,3 +152,33 @@ def test_playback_start_fails_when_target_binding_is_rejected(monkeypatch):
     monkeypatch.setattr(AstraKeys, "activate_roblox_window", lambda: True)
 
     assert AstraKeys.RobloxPianoBot._prepare_roblox_keyboard_target(bot) is False
+
+
+def test_global_hotkey_uses_gui_dispatch_callback_when_installed():
+    import AstraKeys
+
+    dispatched = []
+    direct = []
+    bot = SimpleNamespace(
+        hotkey_dispatch_callback=dispatched.append,
+        _handle_hotkey_action=direct.append,
+    )
+
+    AstraKeys.RobloxPianoBot._queue_hotkey_action(bot, "toggle_play")
+
+    assert dispatched == ["toggle_play"]
+    assert direct == []
+
+
+def test_global_hotkey_falls_back_to_direct_dispatch_without_gui():
+    import AstraKeys
+
+    direct = []
+    bot = SimpleNamespace(
+        hotkey_dispatch_callback=None,
+        _handle_hotkey_action=direct.append,
+    )
+
+    AstraKeys.RobloxPianoBot._queue_hotkey_action(bot, "toggle_play")
+
+    assert direct == ["toggle_play"]
