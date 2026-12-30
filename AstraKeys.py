@@ -1594,7 +1594,14 @@ class RobloxPianoBot(QtCore.QObject):
                     time.sleep(0.01)
                     continue
 
-                any_down = monitor.any_pressed(self.pedal_keys)
+                physical_pedal_check = getattr(
+                    monitor, "any_physical_pressed", None
+                )
+                any_down = (
+                    physical_pedal_check(self.pedal_keys)
+                    if callable(physical_pedal_check)
+                    else monitor.any_pressed(self.pedal_keys)
+                )
                 if not any_down and self.hold_star:
                     logger.info("pedal watchdog: physical release detected")
                     self._set_pedal_state(False)
