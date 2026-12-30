@@ -4,10 +4,10 @@ import logging
 import threading
 from typing import Any
 
+from .keyboard import PlaybackOutputError
+
 _DEFAULT = object()
 logger = logging.getLogger("AstraKeys.midi")
-
-from .keyboard import PlaybackOutputError
 
 
 class MidiOutputService:
