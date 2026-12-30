@@ -273,3 +273,62 @@ def test_pedal_wait_detects_a_fast_release_and_repress_between_polls(monkeypatch
     SongPlaybackService.run(host, stop_event=stop_event)
 
     assert cancellation_states == [False]
+
+
+def test_generic_output_failure_stops_song_instead_of_retrying(monkeypatch):
+    from types import SimpleNamespace
+
+    from astrakeys_app.song_playback_service import SongPlaybackService
+    from astrakeys_platform.keyboard import PlaybackOutputError
+
+    calls = []
+    host = SimpleNamespace(
+        song="a",
+        is_playback=False,
+        restart=False,
+        note_index=0,
+        frozen_note_index=0,
+        progress=0,
+        current_transpose=0,
+        initial_transpose=0,
+        playing=True,
+        skip_notes=0,
+        _ctrl_pending=False,
+        freeze_note=False,
+        hold_star=False,
+        _pedal_generation=0,
+        _pedal_pressed_generation=0,
+        _pedal_released_at=None,
+        auto_play_no_pedal=True,
+        bpm=120,
+        speed=1.0,
+        _current_chord_ctrl=False,
+        mode=1,
+        _force_release_all=False,
+        _song_generation=0,
+        keyboard=SimpleNamespace(requires_target_window=False),
+        _consume_restart_request=lambda: False,
+        _consume_skip_request=lambda: 0,
+        _update_overlay_notes=lambda: None,
+        _release_ctrl=lambda: calls.append("release_ctrl"),
+        release_all=lambda: calls.append("release_all"),
+        _record_event=lambda *_args, **_kwargs: None,
+        _press_chord_groups=lambda *_args, **_kwargs: (_ for _ in ()).throw(
+            PlaybackOutputError("keyboard driver rejected key-down")
+        ),
+        _log_play_end=lambda: calls.append("log_end"),
+        _gui_update=lambda: calls.append("gui_update"),
+    )
+    monkeypatch.setattr(
+        "astrakeys_app.song_playback_service.time.sleep",
+        lambda _seconds: calls.append("sleep"),
+    )
+
+    SongPlaybackService.run(host)
+
+    assert host.playing is False
+    assert calls.count("release_all") == 1
+    assert calls.count("release_ctrl") == 1
+    assert "log_end" in calls
+    assert "gui_update" in calls
+    assert "sleep" not in calls
