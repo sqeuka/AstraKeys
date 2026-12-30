@@ -518,12 +518,17 @@ def test_generic_keyboard_backend_press_failure_is_not_swallowed():
     from astrakeys_platform.keyboard import PlaybackOutputError
 
     class FailingKeyboard:
-        def press(self, _key):
+        def __init__(self):
+            self.events = []
+
+        def press(self, key):
+            self.events.append(("press", key))
             raise OSError("keyboard driver rejected key-down")
 
-        def release(self, _key):
-            return None
+        def release(self, key):
+            self.events.append(("release", key))
 
+    keyboard = FailingKeyboard()
     host = SimpleNamespace(
         _ctrl_active=False,
         lock=RLock(),
@@ -534,12 +539,14 @@ def test_generic_keyboard_backend_press_failure_is_not_swallowed():
         midi_out_enabled=False,
         midi_service=SimpleNamespace(available=False),
         midi_port=None,
-        keyboard=FailingKeyboard(),
+        keyboard=keyboard,
         keyboard_backend=SimpleNamespace(key=SimpleNamespace(shift="shift")),
     )
 
     with pytest.raises(PlaybackOutputError, match="keyboard driver rejected"):
         AstraKeys.RobloxPianoBot._press_key_direct(host, "q")
+
+    assert keyboard.events == [("press", "q"), ("release", "q")]
 
 
 def test_midi_note_on_failure_is_not_reported_as_success():
@@ -567,3 +574,23 @@ def test_midi_note_on_failure_is_not_reported_as_success():
 
     with pytest.raises(PlaybackOutputError, match="MIDI port disconnected"):
         AstraKeys.RobloxPianoBot._press_key_direct(host, "q")
+
+
+def test_focused_controller_undoes_a_press_that_raises_after_key_down():
+    windows = FakeWindowBackend()
+
+    class FailingKeyboard(FakeForegroundKeyboard):
+        def press(self, key):
+            self.events.append(("press", key))
+            raise OSError("driver failed after key-down")
+
+    keyboard = FailingKeyboard()
+    controller = RobloxFocusedKeyboardController(
+        windows, keyboard, platform_name="Windows"
+    )
+
+    with pytest.raises(RobloxInputTargetError, match="driver failed after key-down"):
+        controller.press("q")
+
+    assert keyboard.events == [("press", "q"), ("release", "q")]
+    assert controller._held == {}
