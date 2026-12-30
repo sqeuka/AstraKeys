@@ -245,3 +245,14 @@ def test_midi_all_notes_off_keeps_only_failed_releases_for_retry():
 
     assert service._note_counts == {}
     assert service.port.messages[-1] == [0x80, 60, 0]
+
+
+def test_midi_note_off_reports_a_missing_output_port():
+    import pytest
+
+    from astrakeys_platform.keyboard import PlaybackOutputError
+
+    service = MidiOutputService(rtmidi_module=FakeRtMidi())
+
+    with pytest.raises(PlaybackOutputError, match="no output port is open"):
+        service.note_off(60)
