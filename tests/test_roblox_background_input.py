@@ -594,3 +594,28 @@ def test_focused_controller_undoes_a_press_that_raises_after_key_down():
 
     assert keyboard.events == [("press", "q"), ("release", "q")]
     assert controller._held == {}
+
+
+def test_playback_refuses_to_mark_notes_active_without_any_output_backend():
+    from threading import RLock
+
+    import AstraKeys
+    from astrakeys_platform.keyboard import PlaybackOutputError
+
+    host = SimpleNamespace(
+        _ctrl_active=False,
+        lock=RLock(),
+        active_keys={},
+        _active_midi_notes={},
+        audio_enabled=False,
+        audio_player=None,
+        midi_out_enabled=False,
+        midi_service=SimpleNamespace(available=False),
+        midi_port=None,
+        keyboard=None,
+    )
+
+    with pytest.raises(PlaybackOutputError, match="No keyboard output controller"):
+        AstraKeys.RobloxPianoBot._press_key_direct(host, "q")
+
+    assert host.active_keys == {}
