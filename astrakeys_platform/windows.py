@@ -371,19 +371,36 @@ class WindowsKeyStateBackend:
             for flag, virtual_key in modifier_keys
         )
 
+    def _cache_key_mappings(self, keys: Iterable[str]) -> None:
+        current_keys = frozenset(str(key) for key in keys if isinstance(key, str))
+        if current_keys == self._cached_keys:
+            return
+        self._cached_vk = {}
+        for key in current_keys:
+            mapping = self._virtual_key(key)
+            if mapping is not None:
+                self._cached_vk[key] = mapping
+        self._cached_keys = current_keys
+
+    def any_physical_pressed(self, keys: Iterable[str]) -> bool:
+        """Detect configured physical keys regardless of Shift/Ctrl/Alt state.
+
+        This is intended for dedicated pedal keys: modifiers must not turn a
+        held physical pedal into a different character between hook and poll.
+        """
+        if not self.available:
+            return False
+        self._cache_key_mappings(keys)
+        return any(
+            self._is_key_down(virtual_key)
+            for virtual_key, _required_modifiers in self._cached_vk.values()
+        )
+
     def any_pressed(self, keys: Iterable[str]) -> bool:
         if not self.available:
             return False
 
-        current_keys = frozenset(str(key) for key in keys if isinstance(key, str))
-        if current_keys != self._cached_keys:
-            self._cached_vk = {}
-            for key in current_keys:
-                mapping = self._virtual_key(key)
-                if mapping is not None:
-                    self._cached_vk[key] = mapping
-            self._cached_keys = current_keys
-
+        self._cache_key_mappings(keys)
         for virtual_key, required_modifiers in self._cached_vk.values():
             if not self._modifiers_match(required_modifiers):
                 continue
