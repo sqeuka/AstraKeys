@@ -18,6 +18,7 @@ from astrakeys_core.playback import (
     should_wait_for_timed_event,
 )
 from astrakeys_platform.precision_wait import PrecisionWaiter
+from astrakeys_platform.keyboard import PlaybackOutputError
 
 logger = logging.getLogger("AstraKeys.playback")
 PEDAL_POLL_INTERVAL_SECONDS = 0.002
@@ -67,9 +68,22 @@ def _dispatch_key_group(host, no_ctrl, with_ctrl) -> None:
         try:
             keyboard.press(ctrl_key)
             host._ctrl_active = True
-        except Exception as exc:  # noqa: BLE001 - keyboard hooks vary by platform
+        except PlaybackOutputError:
+            try:
+                keyboard.release(ctrl_key)
+            except Exception:
+                logger.debug("Best-effort timed-playback Ctrl cleanup failed")
             host._ctrl_active = False
-            logger.error("Playback Ctrl press error: %s", exc)
+            raise
+        except Exception as exc:  # noqa: BLE001 - classify device failures as fatal output errors
+            try:
+                keyboard.release(ctrl_key)
+            except Exception:
+                logger.debug("Best-effort timed-playback Ctrl cleanup failed")
+            host._ctrl_active = False
+            raise PlaybackOutputError(
+                f"Could not hold Ctrl for timed-playback chord: {exc}"
+            ) from exc
     else:
         host._ctrl_active = True
 
