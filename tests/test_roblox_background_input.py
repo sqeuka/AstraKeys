@@ -491,7 +491,9 @@ def test_targeted_shift_failure_does_not_press_shifted_note():
         AstraKeys.RobloxPianoBot._press_chord(host, ["!"])
 
     assert ("press", "shift") in keyboard.events
+    assert ("release", "shift") in keyboard.events
     assert ("press", "1") not in keyboard.events
+    assert ("release", "1") not in keyboard.events
 
 
 def test_focused_controller_releases_note_and_fails_if_focus_changes_during_press():
