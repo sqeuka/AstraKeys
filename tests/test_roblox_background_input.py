@@ -677,3 +677,74 @@ def test_failed_shift_key_up_stops_note_and_release_all_retries_shift():
     assert host._shift_active is False
     assert keyboard.events.count(("release", "shift")) == 3
     assert host.active_keys == {}
+
+
+def test_focused_controller_retains_key_when_key_up_fails_and_retries():
+    windows = FakeWindowBackend()
+
+    class FailingOnceKeyboard(FakeForegroundKeyboard):
+        def __init__(self):
+            super().__init__()
+            self.fail_release_once = True
+
+        def release(self, key):
+            self.events.append(("release", key))
+            if self.fail_release_once:
+                self.fail_release_once = False
+                raise OSError("keyboard driver rejected key-up")
+
+    keyboard = FailingOnceKeyboard()
+    controller = RobloxFocusedKeyboardController(
+        windows, keyboard, platform_name="Windows"
+    )
+
+    controller.press("q")
+    with pytest.raises(RobloxInputTargetError, match="rejected key-up"):
+        controller.release("q")
+
+    assert controller._held
+    controller.release_all()
+
+    assert keyboard.events == [
+        ("press", "q"),
+        ("release", "q"),
+        ("release", "q"),
+    ]
+    assert controller._held == {}
+
+
+def test_focus_loss_keeps_partially_pressed_key_tracked_when_compensating_up_fails():
+    windows = FakeWindowBackend()
+
+    class FocusChangingKeyboard(FakeForegroundKeyboard):
+        def __init__(self):
+            super().__init__()
+            self.fail_release_once = True
+
+        def press(self, key):
+            self.events.append(("press", key))
+            windows.foreground = 303
+
+        def release(self, key):
+            self.events.append(("release", key))
+            if self.fail_release_once:
+                self.fail_release_once = False
+                raise OSError("key-up failed during focus loss")
+
+    keyboard = FocusChangingKeyboard()
+    controller = RobloxFocusedKeyboardController(
+        windows, keyboard, platform_name="Windows"
+    )
+
+    with pytest.raises(RobloxInputTargetError, match="during key dispatch"):
+        controller.press("q")
+
+    assert controller._held
+    controller.release_all()
+
+    assert keyboard.events == [
+        ("press", "q"),
+        ("release", "q"),
+        ("release", "q"),
+    ]
+    assert controller._held == {}
