@@ -75,6 +75,7 @@ class SongPlaybackHost(Protocol):
         *,
         pedal_bound: bool,
         cancel_fn: Callable[[], bool] | None = None,
+        expected_pedal_generation: int | None = None,
     ) -> dict[str, Any]: ...
     def _wait_pedal_release(
         self,
@@ -286,6 +287,9 @@ class SongPlaybackService:
                     no_ctrl,
                     with_ctrl,
                     pedal_bound=pedal_was_down,
+                    expected_pedal_generation=(
+                        pedal_generation if pedal_was_down else None
+                    ),
                     cancel_fn=lambda auto_mode=chord_auto_play_no_pedal: (
                         should_stop()
                         or not host.playing
