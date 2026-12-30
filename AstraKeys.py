@@ -589,7 +589,11 @@ class RobloxPianoBot(QtCore.QObject):
                 WINDOWS_BACKEND,
                 self.keyboard_backend.controller,
             )
-            if platform.system() == "Windows" and keyboard_backend is None
+            if (
+                platform.system() == "Windows"
+                and keyboard_backend is None
+                and self.keyboard_backend.controller is not None
+            )
             else None
         )
         self.roblox_only_output = False
