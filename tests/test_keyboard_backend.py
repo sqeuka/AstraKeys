@@ -185,3 +185,32 @@ def test_windows_listener_suppresses_only_events_selected_by_router_filter():
     assert result is False
     assert listener.suppressed_events == 1
     assert filtered == [(0x0100, {"vkCode": 0xBD})]
+
+
+
+def test_injected_keyboard_events_are_hidden_from_router_but_not_suppressed_system_wide():
+    FakeListener.instances.clear()
+    backend = PynputKeyboardBackend(
+        keyboard_module=FakeKeyboardModule,
+        platform_name="Windows",
+    )
+    backend.listen(
+        on_press=lambda _key: None,
+        on_release=lambda _key: None,
+        win32_event_filter=lambda _message, _data: False,
+    )
+
+    listener = FakeListener.instances[-1]
+    physical_pass = listener.win32_event_filter(
+        0x0100, SimpleNamespace(flags=0, vkCode=0x51)
+    )
+    injected_pass = listener.win32_event_filter(
+        0x0100, SimpleNamespace(flags=0x10, vkCode=0x51)
+    )
+
+    # True propagates a normal physical key to the listener callback.
+    # False hides an injected event from the callback while leaving it in
+    # the system input stream (unlike suppress_event).
+    assert physical_pass is True
+    assert injected_pass is False
+    assert listener.suppressed_events == 0
