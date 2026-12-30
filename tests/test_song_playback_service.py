@@ -41,22 +41,33 @@ def test_song_playback_service_exits_when_shutdown_is_requested(monkeypatch):
 
     stop_event = Event()
     calls = []
+    sleep_calls = []
     host = SimpleNamespace(
+        song="",
+        is_playback=False,
+        playing=False,
         _current_chord_ctrl=False,
+        _force_release_all=False,
+        _consume_restart_request=lambda: False,
+        _update_overlay_notes=lambda: None,
         _release_ctrl=lambda: calls.append("release_ctrl"),
         release_all=lambda: calls.append("release_all"),
     )
+
+    def request_shutdown(seconds):
+        sleep_calls.append(seconds)
+        stop_event.set()
+
     monkeypatch.setattr(
         "astrakeys_app.song_playback_service.time.sleep",
-        lambda _seconds: stop_event.set(),
+        request_shutdown,
     )
 
     SongPlaybackService.run(host, stop_event=stop_event)
 
     assert stop_event.is_set()
-    assert calls == ["release_ctrl", "release_all"]
-
-
+    assert sleep_calls == [0.05]
+    assert calls == ["release_ctrl", "release_ctrl", "release_all"]
 
 def test_targeted_output_failure_stops_song_loop_and_releases_notes(monkeypatch):
     from types import SimpleNamespace
