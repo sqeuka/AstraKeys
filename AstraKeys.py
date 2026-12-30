@@ -1583,6 +1583,17 @@ class RobloxPianoBot(QtCore.QObject):
                 # and poll less frequently (but do not stop polling) at idle so
                 # a missed key-up cannot leave a stale pedal latch for next run.
                 active_playback = bool(self.playing or self.is_playback)
+                controller = getattr(self, "keyboard", None)
+                focus_check = getattr(controller, "is_target_focused", None)
+                if active_playback and callable(focus_check) and not focus_check():
+                    logger.warning(
+                        "Roblox lost foreground focus; stopping playback to avoid "
+                        "sending notes to another application."
+                    )
+                    self.stop_transport()
+                    time.sleep(0.01)
+                    continue
+
                 any_down = monitor.any_pressed(self.pedal_keys)
                 if not any_down and self.hold_star:
                     logger.info("pedal watchdog: physical release detected")
