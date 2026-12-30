@@ -79,7 +79,7 @@ class SongPlaybackHost(Protocol):
     ) -> dict[str, Any]: ...
     def _wait_pedal_release(
         self,
-        timeout: float = 10.0,
+        timeout: float | None = None,
         cancel_fn: Callable[[], bool] | None = None,
     ) -> None: ...
     def _wait_until(
@@ -383,9 +383,7 @@ class SongPlaybackService:
                     )
                 ):
                     pedal_was_down = True
-                    host._wait_pedal_release(
-                        timeout=10.0, cancel_fn=wait_cancelled
-                    )
+                    host._wait_pedal_release(cancel_fn=wait_cancelled)
                 elif chord_auto_play_no_pedal:
                     if no_pedal_deadline is None:
                         beat_interval, no_pedal_tap_seconds = no_pedal_timing(
