@@ -317,7 +317,10 @@ class SongPlaybackService:
                     # the next pedal-down instead of silently skipping it.
                     if (
                         not chord_auto_play_no_pedal
-                        and not host.hold_star
+                        and (
+                            not host.hold_star
+                            or host._pedal_generation != pedal_generation
+                        )
                         and host.playing
                         and not host.restart
                         and not should_stop()
