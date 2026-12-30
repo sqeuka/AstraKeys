@@ -16,6 +16,7 @@ class FakeWin32Gui:
         self.activated = []
         self.posted = []
         self.foreground_result = True
+        self.foreground_handle = 1
 
     def EnumWindows(self, callback, extra):
         for handle in self.windows:
@@ -44,7 +45,12 @@ class FakeWin32Gui:
 
     def SetForegroundWindow(self, handle):
         self.activated.append(("focus", handle))
+        if self.foreground_result:
+            self.foreground_handle = handle
         return self.foreground_result
+
+    def GetForegroundWindow(self):
+        return self.foreground_handle
 
     def PostMessage(self, handle, message, wparam, lparam):
         self.posted.append((handle, message, wparam, lparam))
@@ -346,3 +352,17 @@ def test_window_backend_rejects_invalid_handle_and_postmessage_errors():
     gui.PostMessage = fail_post
     assert backend.post_message(1, 0x0100, 0x41, 1) is False
     assert gui.activated == []
+
+
+
+def test_window_backend_reports_current_foreground_handle():
+    gui = FakeWin32Gui()
+    backend = WindowsWindowBackend(
+        win32gui=gui,
+        win32con=SimpleNamespace(SW_RESTORE=9),
+        platform_name="Windows",
+    )
+
+    assert backend.get_foreground_window() == 1
+    gui.foreground_handle = 2
+    assert backend.get_foreground_window() == 2
