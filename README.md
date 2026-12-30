@@ -85,7 +85,8 @@
 
 - Simplify the player screen: collapse note entry by default, group playlist management and secondary playback actions into menus, and make Play/Stop controls explicit.
 - Reduce the visible theme selector to three curated palettes: Original, Graphite and Light.
-- Add an opt-in experimental Windows Roblox-only output backend that posts key messages to the Roblox window handle and never falls back to global keyboard injection; background input still requires validation against the installed Roblox client.
+- Add an opt-in Windows Roblox-only output mode that uses the normal keyboard input path only while the verified Roblox window is focused; playback stops rather than sending notes to another foreground app.
+- Suppress physical pedal-key events at the Windows keyboard hook so the pedal's own key cannot momentarily trigger a Roblox piano note; injected AstraKeys note events are exempt from the filter.
 - Stop text-song playback and release held notes immediately when the targeted Roblox window disappears, instead of retrying against the wrong foreground app.
 - Make pedal/automatic mode changes take effect during active text songs and Timed Notes; release the current chord safely and rebuild the remaining schedule from the next unplayed event.
 - Treat the selected mode as authoritative: a physically held pedal no longer overrides automatic BPM playback, and a pedal-up race cannot silently skip a note.
