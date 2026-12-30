@@ -97,3 +97,53 @@ def test_configured_pedal_symbols_map_to_their_physical_windows_keys():
     assert mapping("]") == 0xDD
     assert mapping("!") == 0x31
     assert mapping("_") == 0xBD
+
+
+
+def test_app_suppresses_pedal_key_while_playing_even_if_focus_changes(monkeypatch):
+    import AstraKeys
+
+    bot = SimpleNamespace(playing=True, is_playback=False)
+    monkeypatch.setattr(AstraKeys.platform, "system", lambda: "Windows")
+
+    def unexpected_window_lookup():
+        raise AssertionError("active playback must not enumerate windows")
+
+    monkeypatch.setattr(
+        AstraKeys.WINDOWS_BACKEND,
+        "find_roblox_window",
+        unexpected_window_lookup,
+    )
+
+    assert AstraKeys.RobloxPianoBot._should_suppress_pedal_event(bot) is True
+
+
+def test_app_suppresses_pedal_key_at_idle_only_when_roblox_is_foreground(monkeypatch):
+    import AstraKeys
+
+    bot = SimpleNamespace(playing=False, is_playback=False)
+    monkeypatch.setattr(AstraKeys.platform, "system", lambda: "Windows")
+    monkeypatch.setattr(
+        AstraKeys.WINDOWS_BACKEND,
+        "find_roblox_window",
+        lambda: 101,
+    )
+    foreground = {"handle": 101}
+    monkeypatch.setattr(
+        AstraKeys.WINDOWS_BACKEND,
+        "get_foreground_window",
+        lambda: foreground["handle"],
+    )
+
+    assert AstraKeys.RobloxPianoBot._should_suppress_pedal_event(bot) is True
+    foreground["handle"] = 202
+    assert AstraKeys.RobloxPianoBot._should_suppress_pedal_event(bot) is False
+
+
+def test_app_does_not_suppress_pedal_keys_on_non_windows(monkeypatch):
+    import AstraKeys
+
+    bot = SimpleNamespace(playing=False, is_playback=True)
+    monkeypatch.setattr(AstraKeys.platform, "system", lambda: "Linux")
+
+    assert AstraKeys.RobloxPianoBot._should_suppress_pedal_event(bot) is False
