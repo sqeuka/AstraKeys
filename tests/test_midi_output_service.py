@@ -119,3 +119,44 @@ def test_midi_service_rejects_missing_port_by_name():
 
     assert ok is False
     assert error == "MIDI output port not found: Missing"
+
+
+def test_midi_note_on_requires_an_open_output_port():
+    import pytest
+
+    from astrakeys_platform.keyboard import PlaybackOutputError
+
+    service = MidiOutputService(rtmidi_module=FakeRtMidi)
+
+    with pytest.raises(PlaybackOutputError, match="no output port is open"):
+        service.note_on(60)
+
+
+def test_midi_note_on_failure_attempts_note_off_and_propagates_error():
+    import pytest
+
+    from astrakeys_platform.keyboard import PlaybackOutputError
+
+    class PartiallyFailingPort(FakePort):
+        def send_message(self, message):
+            if message[0] == 0x90:
+                self.messages.append(list(message))
+                raise RuntimeError("device disappeared during note-on")
+            super().send_message(message)
+
+    class PartiallyFailingRtMidi(FakeRtMidi):
+        def MidiOut(self):
+            output = PartiallyFailingPort(self)
+            self.outputs.append(output)
+            return output
+
+    service = MidiOutputService(rtmidi_module=PartiallyFailingRtMidi)
+    assert service.open_port("Virtual Piano") == (True, None)
+
+    with pytest.raises(PlaybackOutputError, match="device disappeared during note-on"):
+        service.note_on(60)
+
+    assert service.port.messages == [
+        [0x90, 60, 100],
+        [0x80, 60, 0],
+    ]
