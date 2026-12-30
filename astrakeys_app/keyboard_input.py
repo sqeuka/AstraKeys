@@ -241,8 +241,6 @@ class KeyboardInputRouter:
                 return False
 
             if key_down:
-                if not self.should_suppress_pedal():
-                    return False
                 character = normalize_keyboard_char(
                     None,
                     virtual_key,
@@ -253,6 +251,10 @@ class KeyboardInputRouter:
                     return False
                 # Preserve the existing hotkey precedence for overlapping bindings.
                 if self._matched_hotkey(character.lower()) is not None:
+                    return False
+                # Avoid enumerating all Windows windows for every ordinary
+                # keystroke. Check focus/playback only for a configured pedal key.
+                if not self.should_suppress_pedal():
                     return False
                 self._win32_pedal_down[virtual_key] = character
                 self.on_pedal_state(True)
