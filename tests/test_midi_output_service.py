@@ -161,3 +161,87 @@ def test_midi_note_on_failure_attempts_note_off_and_propagates_error():
         [0x90, 60, 100],
         [0x80, 60, 0],
     ]
+
+
+def test_midi_note_off_failure_preserves_note_count_for_retry():
+    import pytest
+
+    from astrakeys_platform.keyboard import PlaybackOutputError
+
+    class FailingOnceNoteOffPort(FakePort):
+        def __init__(self, owner):
+            super().__init__(owner)
+            self.fail_note_off_once = True
+
+        def send_message(self, message):
+            if message[0] == 0x80 and self.fail_note_off_once:
+                self.fail_note_off_once = False
+                raise RuntimeError("device rejected note-off")
+            super().send_message(message)
+
+    class FailingOnceRtMidi(FakeRtMidi):
+        def MidiOut(self):
+            output = FailingOnceNoteOffPort(self)
+            self.outputs.append(output)
+            return output
+
+    rtmidi = FailingOnceRtMidi()
+    service = MidiOutputService(rtmidi_module=rtmidi)
+    assert service.open_port("Virtual Piano") == (True, None)
+    service.note_on(60)
+
+    with pytest.raises(PlaybackOutputError, match="device rejected note-off"):
+        service.note_off(60)
+
+    assert service._note_counts == {60: 1}
+    service.note_off(60)
+
+    assert service._note_counts == {}
+    assert service.port.messages == [
+        [0x90, 60, 100],
+        [0x80, 60, 0],
+    ]
+
+
+def test_midi_all_notes_off_keeps_only_failed_releases_for_retry():
+    import pytest
+
+    from astrakeys_platform.keyboard import PlaybackOutputError
+
+    class OnePitchFailsOncePort(FakePort):
+        def __init__(self, owner):
+            super().__init__(owner)
+            self.failed_notes = {60}
+
+        def send_message(self, message):
+            if message[0] == 0x80 and message[1] in self.failed_notes:
+                self.failed_notes.remove(message[1])
+                raise RuntimeError("note-off temporarily unavailable")
+            super().send_message(message)
+
+    class OnePitchFailsOnceRtMidi(FakeRtMidi):
+        def MidiOut(self):
+            output = OnePitchFailsOncePort(self)
+            self.outputs.append(output)
+            return output
+
+    rtmidi = OnePitchFailsOnceRtMidi()
+    service = MidiOutputService(rtmidi_module=rtmidi)
+    assert service.open_port("Virtual Piano") == (True, None)
+    service.note_on(60)
+    service.note_on(64)
+
+    with pytest.raises(PlaybackOutputError, match="1 MIDI note"):
+        service.all_notes_off()
+
+    assert service._note_counts == {60: 1}
+    assert service.port.messages == [
+        [0x90, 60, 100],
+        [0x90, 64, 100],
+        [0x80, 64, 0],
+    ]
+
+    service.all_notes_off()
+
+    assert service._note_counts == {}
+    assert service.port.messages[-1] == [0x80, 60, 0]
