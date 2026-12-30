@@ -261,3 +261,27 @@ def test_pedal_release_still_releases_notes_in_selected_pedal_mode():
     assert host._pedal_generation == 4
     assert host._force_release_all is True
     assert forced == [True]
+
+
+
+def test_randomized_mode_does_not_stagger_pedal_bound_text_chords():
+    calls = []
+
+    host = SimpleNamespace(
+        mode=2,
+        _press_chord_with_delays=lambda *_args, **_kwargs: calls.append("delayed"),
+        _press_chord=lambda keys: calls.append(("press", tuple(keys))),
+        keyboard=None,
+        _ctrl_active=False,
+        _release_ctrl=lambda: calls.append("release_ctrl"),
+    )
+
+    result = RobloxPianoBot._press_chord_groups(
+        host,
+        ["q", "w"],
+        [],
+        pedal_bound=True,
+    )
+
+    assert result == {"q": 0.0, "w": 0.0}
+    assert calls == [("press", ("q", "w"))]
