@@ -1124,7 +1124,7 @@ class RobloxPianoBot(QtCore.QObject):
             manage_shift = needs_shift and not raw
             try:
                 if manage_shift:
-                    self.keyboard.press(self.keyboard_backend.key.shift)
+                    self._press_shift()
                 self.keyboard.press(base_key)
                 self.active_keys[key] = True
             except RobloxInputTargetError:
