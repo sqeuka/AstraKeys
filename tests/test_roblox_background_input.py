@@ -543,6 +543,8 @@ def test_generic_keyboard_backend_press_failure_is_not_swallowed():
 
 
 def test_midi_note_on_failure_is_not_reported_as_success():
+    from threading import RLock
+
     import AstraKeys
     from astrakeys_platform.keyboard import PlaybackOutputError
 
@@ -551,7 +553,7 @@ def test_midi_note_on_failure_is_not_reported_as_success():
 
     host = SimpleNamespace(
         _ctrl_active=False,
-        lock=__import__("threading").RLock(),
+        lock=RLock(),
         active_keys={},
         _active_midi_notes={},
         audio_enabled=False,
