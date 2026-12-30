@@ -129,7 +129,10 @@ from astrakeys_platform.midi import MidiOutputService
 from astrakeys_platform.recordings import RecordingIndexStore
 from astrakeys_platform.recording_files import RecordingFileStore
 from astrakeys_platform.windows import WindowsKeyStateBackend, WindowsWindowBackend
-from astrakeys_platform.roblox_input import RobloxFocusedKeyboardController
+from astrakeys_platform.roblox_input import (
+    RobloxFocusedKeyboardController,
+    RobloxInputTargetError,
+)
 from astrakeys_platform.windowing import create_window_backend
 from astrakeys_ui.hotkey_settings import HotkeySettingsDialog as _HotkeySettingsDialog
 from astrakeys_ui.play_history import PlayHistoryDialog as _PlayHistoryDialog
@@ -1035,6 +1038,8 @@ class RobloxPianoBot(QtCore.QObject):
                 time.sleep(press_hold)
                 self.keyboard.release(arrow)
                 time.sleep(gap)
+        except RobloxInputTargetError:
+            raise
         except Exception as e:
             logger.error(f"Transpose press error: {e}")
         self.current_transpose = target
@@ -1098,6 +1103,8 @@ class RobloxPianoBot(QtCore.QObject):
                     self.keyboard.press(self.keyboard_backend.key.shift)
                 self.keyboard.press(base_key)
                 self.active_keys[key] = True
+            except RobloxInputTargetError:
+                raise
             except Exception as e:
                 logger.error(f"Press error: {e}")
             finally:
@@ -1124,14 +1131,19 @@ class RobloxPianoBot(QtCore.QObject):
         if blacks and self.keyboard:
             try:
                 self.keyboard.press(self.keyboard_backend.key.shift)
+            except RobloxInputTargetError:
+                raise
             except Exception as exc:
                 logger.error(f"Shift press error: {exc}")
-            for key in blacks:
-                self._press_key_raw(key)
+                raise
             try:
-                self.keyboard.release(self.keyboard_backend.key.shift)
-            except Exception:
-                pass
+                for key in blacks:
+                    self._press_key_raw(key)
+            finally:
+                try:
+                    self.keyboard.release(self.keyboard_backend.key.shift)
+                except Exception:
+                    pass
         else:
             for key in blacks:
                 self._press_key_raw(key)
@@ -1229,19 +1241,24 @@ class RobloxPianoBot(QtCore.QObject):
                             try:
                                 self.keyboard.press(self.keyboard_backend.key.ctrl_l)
                                 self._ctrl_active = True
+                            except RobloxInputTargetError:
+                                raise
                             except Exception as exc:
                                 logger.error(f"Ctrl press error: {exc}")
                                 self._ctrl_active = False
+                                continue
                         else:
                             self._ctrl_active = True
                     else:
                         self._release_ctrl()
 
-                    self.press_key(key)
-                    active_delays[key] = offset
-                    self._record_event([key], "press", ctrl=needs_ctrl)
-                    if needs_ctrl:
-                        self._release_ctrl()
+                    try:
+                        self.press_key(key)
+                        active_delays[key] = offset
+                        self._record_event([key], "press", ctrl=needs_ctrl)
+                    finally:
+                        if needs_ctrl:
+                            self._release_ctrl()
 
         self._release_ctrl()
         return active_delays
@@ -1302,13 +1319,17 @@ class RobloxPianoBot(QtCore.QObject):
                         self.keyboard.press(self.keyboard_backend.key.ctrl_l)
                         self._ctrl_active = True
                         logger.info(f"CTRL↓ for '{''.join(with_ctrl)}'")
+                    except RobloxInputTargetError:
+                        raise
                     except Exception as exc:
                         logger.error(f"Ctrl press error: {exc}")
-                        self._ctrl_active = False
+                        raise
                 else:
                     self._ctrl_active = True
-                self._press_chord(with_ctrl)
-                self._release_ctrl()
+                try:
+                    self._press_chord(with_ctrl)
+                finally:
+                    self._release_ctrl()
             return {key: 0.0 for key in [*no_ctrl, *with_ctrl]}
 
         # Song selection and output dispatch share this lock. The generation
