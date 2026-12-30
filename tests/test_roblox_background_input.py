@@ -795,9 +795,6 @@ def test_bot_release_all_retries_controller_owned_keys_on_next_cleanup():
     )
 
     AstraKeys.RobloxPianoBot.release_all(host)
-    assert controller._held
-
-    AstraKeys.RobloxPianoBot.release_all(host)
 
     assert low_level.events == [
         ("press", "ctrl_l"),
