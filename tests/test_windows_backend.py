@@ -162,6 +162,23 @@ def test_physical_key_backend_maps_keys_and_detects_pressed_state():
     )
 
 
+
+def test_physical_pedal_poll_ignores_keyboard_modifiers():
+    user32 = FakeUser32(pressed={0xBD, 0x10})
+    backend = WindowsKeyStateBackend(user32=user32, platform_name="Windows")
+
+    # Character matching distinguishes '-' from shifted '_'.
+    assert backend.any_pressed({"-"}) is False
+    # The pedal watchdog matches the physical key regardless of Shift.
+    assert backend.any_physical_pressed({"-"}) is True
+
+    shifted_symbol = FakeUser32(pressed={ord("1")})
+    symbol_backend = WindowsKeyStateBackend(
+        user32=shifted_symbol, platform_name="Windows"
+    )
+    assert symbol_backend.any_physical_pressed({"!"}) is True
+
+
 def test_physical_key_backend_returns_false_when_no_configured_key_is_down():
     user32 = FakeUser32()
     backend = WindowsKeyStateBackend(user32=user32, platform_name="Windows")
