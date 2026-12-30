@@ -21,6 +21,7 @@ from astrakeys_core.notes import (
     previous_note_position,
 )
 from astrakeys_core.playback import no_pedal_timing
+from astrakeys_platform.keyboard import PlaybackOutputError
 
 logger = logging.getLogger("AstraKeys.song_playback")
 
@@ -455,7 +456,43 @@ class SongPlaybackService:
                     host.progress = int(host.note_index * 100 / len(host.song))
                 host._gui_update()
 
-            except Exception as e:  # noqa: BLE001 - recover playback loop and release active keys
+            except PlaybackOutputError as exc:
+                # A failed key/MIDI/audio note-on is not a harmless transient
+                # state update. Continuing would advance or retry a song while
+                # telling the UI that notes were emitted successfully.
+                logger.error("Playback output failed; stopping transport: %s", exc)
+                host.playing = False
+                if current_chord:
+                    try:
+                        host._release_active_chord(
+                            current_chord, ctrl=current_chord_ctrl
+                        )
+                    except Exception:
+                        logger.exception(
+                            "Could not release active chord after output failure"
+                        )
+                    current_chord = None
+                    current_note_delays = {}
+                try:
+                    host._release_ctrl()
+                except Exception:
+                    logger.exception(
+                        "Could not release modifiers after output failure"
+                    )
+                try:
+                    host.release_all()
+                except Exception:
+                    logger.exception("Could not release notes after output failure")
+                host._force_release_all = False
+                try:
+                    host._log_play_end()
+                    host._gui_update()
+                except Exception:
+                    logger.exception(
+                        "Could not refresh state after playback output failure"
+                    )
+                break
+            except Exception as e:  # noqa: BLE001 - recover non-output state errors
                 logger.error(f"Main loop error: {e}")
                 # A target-only output failure must stop playback rather than
                 # retrying forever against a closed/minimized Roblox window.
