@@ -2084,6 +2084,18 @@ class RobloxPianoBot(QtCore.QObject):
         self._gui_update()
         return True
 
+    def _should_suppress_pedal_event(self):
+        """Block a pedal key only while it could become a Roblox/game note."""
+        if self.playing or self.is_playback:
+            return True
+        if platform.system() != "Windows":
+            return False
+        target = WINDOWS_BACKEND.find_roblox_window()
+        return bool(
+            target is not None
+            and WINDOWS_BACKEND.get_foreground_window() == target
+        )
+
     def listen_keys(self):
         router = KeyboardInputRouter(
             backend=self.keyboard_backend,
@@ -2092,6 +2104,7 @@ class RobloxPianoBot(QtCore.QObject):
             on_hotkey=self._handle_hotkey_action,
             on_pedal_state=self._set_pedal_state,
             on_note_event=self._handle_physical_note_event,
+            should_suppress_pedal=self._should_suppress_pedal_event,
         )
         router.run()
 
