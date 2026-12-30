@@ -35,6 +35,7 @@ class KeyboardInputRouter:
         on_hotkey: Callable[[str], object],
         on_pedal_state: Callable[[bool], object],
         on_note_event: Callable[[str, str, frozenset[str]], object],
+        should_suppress_pedal: Callable[[], bool] | None = None,
         platform_name: str | None = None,
     ):
         self.backend = backend
@@ -43,6 +44,7 @@ class KeyboardInputRouter:
         self.on_hotkey = on_hotkey
         self.on_pedal_state = on_pedal_state
         self.on_note_event = on_note_event
+        self.should_suppress_pedal = should_suppress_pedal or (lambda: True)
         self._windows = (
             os.name == "nt"
             if platform_name is None
@@ -239,6 +241,8 @@ class KeyboardInputRouter:
                 return False
 
             if key_down:
+                if not self.should_suppress_pedal():
+                    return False
                 character = normalize_keyboard_char(
                     None,
                     virtual_key,
