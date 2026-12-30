@@ -107,7 +107,9 @@ jobs:
 
   package-windows:
     name: Build Windows EXE (PR verification)
-    if: github.event_name == 'pull_request'
+    if: >-
+      github.event_name == 'pull_request' ||
+      (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/redesign/'))
     runs-on: windows-latest
     timeout-minutes: 60
     steps:
