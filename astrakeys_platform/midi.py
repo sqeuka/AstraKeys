@@ -139,15 +139,20 @@ class MidiOutputService:
                 try:
                     self._port.send_message([0x90, note_number, velocity_number])
                 except Exception as exc:
-                    # The backend may fail after partially sending the event.
-                    # Pair it with a best-effort note-off before stopping transport.
+                    # A failed driver call may have sent the note-on partially.
+                    # Keep a provisional reference until a compensating note-off
+                    # succeeds, so a later global cleanup can retry it.
+                    self._note_counts[note_number] = 1
                     try:
                         self._send_note_off_locked(note_number)
                     except PlaybackOutputError:
                         logger.exception(
-                            "Could not compensate a partially sent MIDI note %s",
+                            "Could not compensate a partially sent MIDI note %s; "
+                            "keeping it active for cleanup retry",
                             note_number,
                         )
+                    else:
+                        self._note_counts.pop(note_number, None)
                     raise PlaybackOutputError(
                         f"Could not send MIDI note {note_number}: {exc}"
                     ) from exc
