@@ -51,6 +51,8 @@ class KeyboardInputRouter:
             else str(platform_name).casefold() in {"nt", "windows"}
         )
         self._pressed: set[str] = set()
+        # Windows repeats key-down while a key is held; route only the first edge.
+        self._held_physical_keys: set[tuple[str, object]] = set()
         # A filtered pedal key does not reach on_press/on_release. Keep the
         # original physical key-down so key-up is paired even if Shift changes.
         self._win32_pedal_down: dict[int, str] = {}
@@ -157,6 +159,9 @@ class KeyboardInputRouter:
                 return
 
             identity = self._key_identity(key)
+            if identity in self._held_physical_keys:
+                return
+            self._held_physical_keys.add(identity)
             self._held_key_state.press(identity, key_char, base)
             self._held_modifiers[identity] = self._active_modifiers()
             self._pressed.add(base)
@@ -182,6 +187,7 @@ class KeyboardInputRouter:
                 return
 
             identity = self._key_identity(key)
+            self._held_physical_keys.discard(identity)
             stored_key = self._held_key_state.release(identity)
             stored_modifiers = self._held_modifiers.pop(identity, self._active_modifiers())
             if stored_key is None:
