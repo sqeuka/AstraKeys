@@ -422,6 +422,9 @@ def test_targeted_ctrl_failure_releases_modifier_and_does_not_send_unmodified_no
         ),
         mode=1,
     )
+    host._press_chord = lambda keys: AstraKeys.RobloxPianoBot._press_chord(
+        host, keys
+    )
     host._release_ctrl = lambda: AstraKeys.RobloxPianoBot._release_ctrl(host)
 
     with pytest.raises(RobloxInputTargetError, match="focus was lost"):
