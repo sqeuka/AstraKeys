@@ -1493,8 +1493,12 @@ class RobloxPianoBot(QtCore.QObject):
         if self.midi_out_enabled and self.midi_port:
             try:
                 self.midi_service.all_notes_off()
-            except Exception:
-                pass
+            except PlaybackOutputError:
+                logger.exception("Could not release all MIDI notes; retrying once")
+                try:
+                    self.midi_service.all_notes_off()
+                except PlaybackOutputError:
+                    logger.exception("MIDI notes remained held after cleanup retry")
         with self._mistake_lock:
             self._mistake_key_map.clear()
             self._mistake_key_ref_counts.clear()
