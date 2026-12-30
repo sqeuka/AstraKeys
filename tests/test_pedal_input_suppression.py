@@ -10,7 +10,7 @@ class FakeBackend:
     key = SimpleNamespace(shift="shift", ctrl_l="ctrl_l")
 
 
-def make_router(*, pedals=("-",), hotkeys=None):
+def make_router(*, pedals=("-",), hotkeys=None, should_suppress=None):
     pedal_edges = []
     note_events = []
     router = KeyboardInputRouter(
@@ -20,6 +20,7 @@ def make_router(*, pedals=("-",), hotkeys=None):
         on_hotkey=lambda _action: None,
         on_pedal_state=pedal_edges.append,
         on_note_event=lambda *event: note_events.append(event),
+        should_suppress_pedal=should_suppress,
         platform_name="Windows",
     )
     return router, pedal_edges, note_events
@@ -72,6 +73,17 @@ def test_non_pedal_physical_keys_remain_available_for_manual_playing():
 
     assert router.win32_event_filter(
         0x0100, SimpleNamespace(vkCode=0x51, flags=0)
+    ) is False
+    assert pedal_edges == []
+
+
+def test_pedal_key_is_not_suppressed_outside_playback_when_roblox_is_not_focused():
+    router, pedal_edges, _note_events = make_router(
+        should_suppress=lambda: False
+    )
+
+    assert router.win32_event_filter(
+        0x0100, SimpleNamespace(vkCode=0xBD, flags=0)
     ) is False
     assert pedal_edges == []
 
