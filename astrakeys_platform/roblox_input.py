@@ -332,6 +332,27 @@ class RobloxFocusedKeyboardController(RobloxBackgroundKeyboardController):
             and getattr(self.window_backend, "available", False)
         )
 
+    @property
+    def target_status(self) -> str:
+        """Show when Roblox exists but is not the active foreground window."""
+        status = RobloxBackgroundKeyboardController.target_status.fget(self)
+        if status != "ready":
+            return status
+        handle = self.window_backend.find_roblox_window()
+        foreground = getattr(
+            self.window_backend, "get_foreground_window", lambda: None
+        )()
+        return "ready" if foreground == handle else "not_focused"
+
+    @property
+    def target_available(self) -> bool:
+        # Focus can be requested by the playback startup path, so target
+        # availability must not depend on focus itself.
+        return (
+            RobloxBackgroundKeyboardController.target_status.fget(self)
+            == "ready"
+        )
+
     def press(self, key: Any) -> None:
         """Press through the real keyboard backend only when Roblox is focused."""
         identity = self._identity(key)
