@@ -4,6 +4,7 @@
 
 - Stop the active text or Timed Notes worker when a different playlist song is selected; release the old chord, reset the transport cursor and resume from the selected song's beginning when playback was active.
 - Keep pedal-driven chords atomic in randomized mode: the physical pedal is the timing authority, so random per-key start offsets no longer split a chord or leave partial notes when the pedal is released.
+- Remove the automatic ten-second key-release timer from pedal-driven text playback; pedal-up, Stop, song changes and mode changes now control release.
 
 - Simplify the player screen: collapse note entry by default, group playlist management and secondary playback actions into menus, and make Play/Stop controls explicit.
 - Reduce the visible theme selector to three curated palettes: Original, Graphite and Light.
