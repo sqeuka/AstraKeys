@@ -1,0 +1,71 @@
+"""Playback startup must verify exclusive Roblox foreground focus."""
+
+
+from types import SimpleNamespace
+
+
+def _bot():
+    return SimpleNamespace(
+        keyboard=SimpleNamespace(
+            requires_target_window=True,
+            supports_background_target=False,
+            target_available=True,
+        )
+    )
+
+
+def test_playback_target_is_activated_and_verified(monkeypatch):
+    import AstraKeys
+
+    target = 123
+    windows = SimpleNamespace(
+        find_roblox_window=lambda: target,
+        get_foreground_window=lambda: target,
+    )
+    activated = []
+    monkeypatch.setattr(AstraKeys, "WINDOWS_BACKEND", windows)
+    monkeypatch.setattr(
+        AstraKeys,
+        "activate_roblox_window",
+        lambda: activated.append(target) or True,
+    )
+
+    assert AstraKeys.RobloxPianoBot._prepare_roblox_keyboard_target(_bot()) is True
+    assert activated == [target]
+
+
+def test_playback_target_is_rejected_when_windows_does_not_grant_focus(monkeypatch):
+    import AstraKeys
+
+    target = 123
+    windows = SimpleNamespace(
+        find_roblox_window=lambda: target,
+        get_foreground_window=lambda: 456,
+    )
+    monkeypatch.setattr(AstraKeys, "WINDOWS_BACKEND", windows)
+    monkeypatch.setattr(AstraKeys, "activate_roblox_window", lambda: False)
+
+    assert AstraKeys.RobloxPianoBot._prepare_roblox_keyboard_target(_bot()) is False
+
+
+def test_playback_target_is_rejected_when_roblox_window_is_missing(monkeypatch):
+    import AstraKeys
+
+    windows = SimpleNamespace(
+        find_roblox_window=lambda: None,
+        get_foreground_window=lambda: None,
+    )
+    monkeypatch.setattr(AstraKeys, "WINDOWS_BACKEND", windows)
+    monkeypatch.setattr(AstraKeys, "activate_roblox_window", lambda: False)
+
+    assert AstraKeys.RobloxPianoBot._prepare_roblox_keyboard_target(_bot()) is False
+
+
+def test_normal_keyboard_mode_does_not_require_a_roblox_window():
+    import AstraKeys
+
+    bot = SimpleNamespace(
+        keyboard=SimpleNamespace(requires_target_window=False)
+    )
+
+    assert AstraKeys.RobloxPianoBot._prepare_roblox_keyboard_target(bot) is True
