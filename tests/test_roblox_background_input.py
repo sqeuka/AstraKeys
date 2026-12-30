@@ -839,3 +839,31 @@ def test_bot_note_release_failure_keeps_note_active_for_transport_cleanup():
 
     assert host._active_midi_notes == {"q": 60}
     assert host.active_keys == {"q": True}
+
+
+def test_keyboard_key_up_failure_keeps_note_active_for_cleanup_retry():
+    from threading import RLock
+
+    import AstraKeys
+    from astrakeys_platform.keyboard import PlaybackOutputError
+
+    class FailingKeyboard:
+        def release(self, key):
+            raise OSError("keyboard driver rejected key-up")
+
+    host = SimpleNamespace(
+        _active_midi_notes={},
+        active_keys={"q": True},
+        lock=RLock(),
+        audio_enabled=False,
+        audio_player=None,
+        midi_out_enabled=False,
+        midi_service=SimpleNamespace(available=False),
+        midi_port=None,
+        keyboard=FailingKeyboard(),
+    )
+
+    with pytest.raises(PlaybackOutputError, match="keyboard note-off failed"):
+        AstraKeys.RobloxPianoBot._release_key_direct(host, "q")
+
+    assert host.active_keys == {"q": True}
