@@ -76,6 +76,10 @@
 
 ### 🚧 Unreleased
 
+- Treat a failed synthetic Shift key-up as a fatal playback-output error; retry the tracked modifier during global cleanup rather than silently continuing with Shift held.
+- Retain Roblox-focused controller key-down records when a key-up fails, and retry those exact key-ups during subsequent controller cleanup.
+- Make global release-all request cleanup of every controller-owned injected key, including temporary modifiers that are no longer in the active-note map.
+- Pin the Windows release compiler to Nuitka 4.4.4, the current stable hotfix line, instead of building with the older 4.4 release.
 - Track left and right Ctrl, Shift and Alt independently so releasing one side cannot clear a modifier that is still physically held on the other side.
 - Treat keyboard, MIDI and audio note-on failures as fatal playback-output errors; stop the transport and release active notes instead of continuing as if a note was emitted.
 - Abort Timed Notes chord dispatch when Ctrl cannot be held; never fall through and send the chord as unmodified notes.
