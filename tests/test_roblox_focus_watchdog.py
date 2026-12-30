@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-from types import SimpleNamespace
 from threading import Event
+from types import SimpleNamespace
 
 
 def test_pedal_watchdog_stops_playback_when_roblox_loses_focus():
