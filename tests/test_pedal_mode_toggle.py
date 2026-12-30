@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from threading import Event
+from threading import Event, Lock
 from types import SimpleNamespace
 
 from PyQt6 import QtWidgets
@@ -269,6 +269,9 @@ def test_randomized_mode_does_not_stagger_pedal_bound_text_chords():
 
     host = SimpleNamespace(
         mode=2,
+        hold_star=True,
+        _pedal_generation=7,
+        _pedal_state_lock=Lock(),
         _press_chord_with_delays=lambda *_args, **_kwargs: calls.append("delayed"),
         _press_chord=lambda keys: calls.append(("press", tuple(keys))),
         keyboard=None,
@@ -281,7 +284,35 @@ def test_randomized_mode_does_not_stagger_pedal_bound_text_chords():
         ["q", "w"],
         [],
         pedal_bound=True,
+        expected_pedal_generation=7,
     )
 
     assert result == {"q": 0.0, "w": 0.0}
     assert calls == [("press", ("q", "w"))]
+
+
+
+def test_pedal_bound_text_chord_rejects_a_stale_pedal_generation():
+    calls = []
+    host = SimpleNamespace(
+        mode=2,
+        hold_star=True,
+        _pedal_generation=8,
+        _pedal_state_lock=Lock(),
+        _press_chord_with_delays=lambda *_args, **_kwargs: calls.append("delayed"),
+        _press_chord=lambda keys: calls.append(("press", tuple(keys))),
+        keyboard=None,
+        _ctrl_active=False,
+        _release_ctrl=lambda: calls.append("release_ctrl"),
+    )
+
+    result = RobloxPianoBot._press_chord_groups(
+        host,
+        ["q", "w"],
+        [],
+        pedal_bound=True,
+        expected_pedal_generation=7,
+    )
+
+    assert result == {}
+    assert calls == []
