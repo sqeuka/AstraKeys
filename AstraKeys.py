@@ -1115,8 +1115,16 @@ class RobloxPianoBot(QtCore.QObject):
                 self.keyboard.press(base_key)
                 self.active_keys[key] = True
             except RobloxInputTargetError:
+                try:
+                    self.keyboard.release(base_key)
+                except Exception:
+                    logger.debug("Best-effort key cleanup failed for %s", key)
                 raise
             except Exception as exc:
+                try:
+                    self.keyboard.release(base_key)
+                except Exception:
+                    logger.debug("Best-effort key cleanup failed for %s", key)
                 raise PlaybackOutputError(
                     f"Keyboard press failed for {key!r}: {exc}"
                 ) from exc
@@ -1145,8 +1153,16 @@ class RobloxPianoBot(QtCore.QObject):
             try:
                 self.keyboard.press(self.keyboard_backend.key.shift)
             except RobloxInputTargetError:
+                try:
+                    self.keyboard.release(self.keyboard_backend.key.shift)
+                except Exception:
+                    logger.debug("Best-effort Shift cleanup failed")
                 raise
             except Exception as exc:
+                try:
+                    self.keyboard.release(self.keyboard_backend.key.shift)
+                except Exception:
+                    logger.debug("Best-effort Shift cleanup failed")
                 raise PlaybackOutputError(
                     f"Could not hold Shift for chord: {exc}"
                 ) from exc
@@ -1256,8 +1272,17 @@ class RobloxPianoBot(QtCore.QObject):
                                 self.keyboard.press(self.keyboard_backend.key.ctrl_l)
                                 self._ctrl_active = True
                             except RobloxInputTargetError:
+                                try:
+                                    self.keyboard.release(self.keyboard_backend.key.ctrl_l)
+                                except Exception:
+                                    logger.debug("Best-effort Ctrl cleanup failed")
+                                self._ctrl_active = False
                                 raise
                             except Exception as exc:
+                                try:
+                                    self.keyboard.release(self.keyboard_backend.key.ctrl_l)
+                                except Exception:
+                                    logger.debug("Best-effort Ctrl cleanup failed")
                                 self._ctrl_active = False
                                 raise PlaybackOutputError(
                                     f"Could not hold Ctrl for note {key!r}: {exc}"
@@ -1335,8 +1360,18 @@ class RobloxPianoBot(QtCore.QObject):
                         self._ctrl_active = True
                         logger.info(f"CTRL↓ for '{''.join(with_ctrl)}'")
                     except RobloxInputTargetError:
+                        try:
+                            self.keyboard.release(self.keyboard_backend.key.ctrl_l)
+                        except Exception:
+                            logger.debug("Best-effort Ctrl cleanup failed")
+                        self._ctrl_active = False
                         raise
                     except Exception as exc:
+                        try:
+                            self.keyboard.release(self.keyboard_backend.key.ctrl_l)
+                        except Exception:
+                            logger.debug("Best-effort Ctrl cleanup failed")
+                        self._ctrl_active = False
                         raise PlaybackOutputError(
                             f"Could not hold Ctrl for chord: {exc}"
                         ) from exc
