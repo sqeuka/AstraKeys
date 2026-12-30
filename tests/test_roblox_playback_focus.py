@@ -182,3 +182,65 @@ def test_global_hotkey_falls_back_to_direct_dispatch_without_gui():
     AstraKeys.RobloxPianoBot._queue_hotkey_action(bot, "toggle_play")
 
     assert direct == ["toggle_play"]
+
+
+def test_preview_does_not_steal_focus_and_binds_existing_roblox_window(monkeypatch):
+    import AstraKeys
+
+    target = 123
+    windows = SimpleNamespace(
+        find_roblox_window=lambda: target,
+        get_foreground_window=lambda: target,
+    )
+    activated = []
+    bound = []
+    bot = _bot()
+    bot._preview_active = True
+    bot.keyboard.bind_target = lambda handle: bound.append(handle) or True
+    monkeypatch.setattr(AstraKeys.platform, "system", lambda: "Windows")
+    monkeypatch.setattr(AstraKeys, "WINDOWS_BACKEND", windows)
+    monkeypatch.setattr(
+        AstraKeys,
+        "activate_roblox_window",
+        lambda: activated.append(target) or True,
+    )
+
+    assert AstraKeys.RobloxPianoBot._prepare_roblox_keyboard_target(bot) is True
+    assert activated == []
+    assert bound == [target]
+
+
+def test_preview_is_refused_when_roblox_is_not_already_focused(monkeypatch):
+    import AstraKeys
+
+    activated = []
+    windows = SimpleNamespace(
+        find_roblox_window=lambda: 123,
+        get_foreground_window=lambda: 456,
+    )
+    bot = _bot()
+    bot._preview_active = True
+    monkeypatch.setattr(AstraKeys.platform, "system", lambda: "Windows")
+    monkeypatch.setattr(AstraKeys, "WINDOWS_BACKEND", windows)
+    monkeypatch.setattr(
+        AstraKeys,
+        "activate_roblox_window",
+        lambda: activated.append(True) or True,
+    )
+
+    assert AstraKeys.RobloxPianoBot._prepare_roblox_keyboard_target(bot) is False
+    assert activated == []
+
+
+def test_preview_recording_returns_false_when_transport_start_is_rejected():
+    import AstraKeys
+
+    bot = SimpleNamespace(
+        is_playback=False,
+        _preview_active=False,
+        load_recording=lambda _filepath: True,
+        start_playback=lambda **_kwargs: False,
+    )
+
+    assert AstraKeys.RobloxPianoBot.preview_recording(bot, "recording.json") is False
+    assert bot._preview_active is False
