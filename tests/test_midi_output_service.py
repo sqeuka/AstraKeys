@@ -150,7 +150,8 @@ def test_midi_note_on_failure_attempts_note_off_and_propagates_error():
             self.outputs.append(output)
             return output
 
-    service = MidiOutputService(rtmidi_module=PartiallyFailingRtMidi)
+    rtmidi = PartiallyFailingRtMidi()
+    service = MidiOutputService(rtmidi_module=rtmidi)
     assert service.open_port("Virtual Piano") == (True, None)
 
     with pytest.raises(PlaybackOutputError, match="device disappeared during note-on"):
