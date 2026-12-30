@@ -6,6 +6,7 @@ import pytest
 
 from astrakeys_platform.roblox_input import (
     RobloxBackgroundKeyboardController,
+    RobloxFocusedKeyboardController,
     RobloxInputTargetError,
 )
 
@@ -18,6 +19,10 @@ class FakeWindowBackend:
         self.minimized = False
         self.title = "Roblox"
         self.messages = []
+        self.foreground = 101
+
+    def get_foreground_window(self):
+        return self.foreground
 
     def find_roblox_window(self):
         return self.handle
@@ -211,3 +216,66 @@ def test_key_down_is_blocked_when_window_title_is_not_roblox():
         controller.press("a")
 
     assert windows.messages == []
+
+
+
+class FakeForegroundKeyboard:
+    def __init__(self):
+        self.events = []
+
+    def press(self, key):
+        self.events.append(("press", key))
+
+    def release(self, key):
+        self.events.append(("release", key))
+
+
+def test_focused_controller_uses_real_keyboard_input_when_roblox_has_focus():
+    windows = FakeWindowBackend()
+    keyboard = FakeForegroundKeyboard()
+    controller = RobloxFocusedKeyboardController(
+        windows, keyboard, platform_name="Windows"
+    )
+
+    controller.press("q")
+    controller.release("q")
+
+    assert keyboard.events == [("press", "q"), ("release", "q")]
+    assert windows.messages == []
+    assert controller._held == {}
+    assert controller.supports_background_target is False
+
+
+def test_focused_controller_refuses_to_send_when_another_app_has_focus():
+    windows = FakeWindowBackend()
+    windows.foreground = 303
+    keyboard = FakeForegroundKeyboard()
+    controller = RobloxFocusedKeyboardController(
+        windows, keyboard, platform_name="Windows"
+    )
+
+    with pytest.raises(RobloxInputTargetError, match="active foreground"):
+        controller.press("q")
+
+    assert keyboard.events == []
+    assert windows.messages == []
+
+
+def test_focused_controller_releases_all_pressed_keys_through_keyboard_backend():
+    windows = FakeWindowBackend()
+    keyboard = FakeForegroundKeyboard()
+    controller = RobloxFocusedKeyboardController(
+        windows, keyboard, platform_name="Windows"
+    )
+
+    controller.press("q")
+    controller.press("w")
+    controller.release_all()
+
+    assert keyboard.events == [
+        ("press", "q"),
+        ("press", "w"),
+        ("release", "q"),
+        ("release", "w"),
+    ]
+    assert controller._held == {}
