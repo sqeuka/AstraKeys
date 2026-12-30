@@ -5,6 +5,7 @@ throughout the playback engine. Platform-specific implementations can replace
 this adapter without changing note scheduling or recording logic.
 """
 
+import logging
 import os
 import platform
 from collections.abc import Callable, Mapping
@@ -16,6 +17,8 @@ from .keyboard_permissions import (
     inspect_keyboard_permissions,
     load_macos_permission_probes,
 )
+
+logger = logging.getLogger("AstraKeys.keyboard")
 
 _DEFAULT_KEYBOARD_MODULE = object()
 
@@ -159,12 +162,9 @@ class PynputKeyboardBackend:
                 # in the same process. Hide those synthetic events from our
                 # physical-key router while allowing them through to Roblox.
                 flags = int(getattr(data, "flags", 0) or 0)
-                if flags & 0x12:  # LLKHF_LOWER_IL_INJECTED | LLKHF_INJECTED
-                    return False
-
-                # False means "do not call on_press/on_release", not "do not
-                # forward to Windows". Ordinary physical keyboard keys pass on.
-                return True
+                # False hides injected events from this listener but still
+                # forwards them to Windows/Roblox. Physical keys reach callbacks.
+                return not bool(flags & 0x12)  # LLKHF_LOWER_IL_INJECTED | LLKHF_INJECTED
 
             listener_kwargs["win32_event_filter"] = filter_windows_event
 
