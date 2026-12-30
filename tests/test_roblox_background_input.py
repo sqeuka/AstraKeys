@@ -333,3 +333,17 @@ def test_bound_focused_target_rejects_non_roblox_window():
     )
 
     assert controller.bind_target(101) is False
+
+def test_focused_controller_reports_focus_loss_for_the_bound_window():
+    windows = FakeWindowBackend()
+    controller = RobloxFocusedKeyboardController(
+        windows, FakeForegroundKeyboard(), platform_name="Windows"
+    )
+    assert controller.bind_target(101) is True
+    assert controller.is_target_focused() is True
+
+    windows.foreground = 303
+    assert controller.is_target_focused() is False
+
+    windows.title = "Microsoft Word"
+    assert controller.is_target_focused() is False
