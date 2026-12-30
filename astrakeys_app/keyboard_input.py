@@ -14,6 +14,8 @@ from typing import Any
 
 from astrakeys_core.notes import (
     KeyboardKeyState,
+    SHIFT_SYMBOL_MAP,
+    _WINDOWS_VK_BASE_CHARS,
     is_valid_key,
     normalize_keyboard_char,
 )
@@ -41,8 +43,15 @@ class KeyboardInputRouter:
         self.on_hotkey = on_hotkey
         self.on_pedal_state = on_pedal_state
         self.on_note_event = on_note_event
-        self._windows = (os.name == "nt") if platform_name is None else platform_name == "nt"
+        self._windows = (
+            os.name == "nt"
+            if platform_name is None
+            else str(platform_name).casefold() in {"nt", "windows"}
+        )
         self._pressed: set[str] = set()
+        # A filtered pedal key does not reach on_press/on_release. Keep the
+        # original physical key-down so key-up is paired even if Shift changes.
+        self._win32_pedal_down: dict[int, str] = {}
         self._held_key_state = KeyboardKeyState()
         self._suppressed_hotkey_releases: set[tuple[str, object]] = set()
         self._held_modifiers: dict[tuple[str, object], frozenset[str]] = {}
@@ -193,15 +202,80 @@ class KeyboardInputRouter:
         except Exception:
             logger.exception("Keyboard input on_release callback failed")
 
+    @staticmethod
+    def _windows_virtual_key_for_character(character: str) -> int | None:
+        """Map one configured QWERTY note/pedal character to its physical VK."""
+        if not isinstance(character, str) or len(character) != 1:
+            return None
+        base = SHIFT_SYMBOL_MAP.get(character, character)
+        if len(base) != 1:
+            return None
+        if base.isalpha() and base.isascii():
+            return ord(base.upper())
+        if base.isdigit():
+            return ord(base)
+        for virtual_key, mapped_character in _WINDOWS_VK_BASE_CHARS.items():
+            if mapped_character == base:
+                return int(virtual_key)
+        return None
+
+    def win32_event_filter(self, message: int, data: Any) -> bool:
+        """Consume physical pedal edges before Windows forwards them to games.
+
+        Return True for a pedal edge that must be suppressed system-wide. Injected
+        keystrokes are deliberately ignored so AstraKeys can still play a song
+        containing the same character as a configured pedal key.
+        """
+        if not self._windows:
+            return False
+        try:
+            flags = int(getattr(data, "flags", 0) or 0)
+            if flags & 0x12:  # LLKHF_LOWER_IL_INJECTED | LLKHF_INJECTED
+                return False
+            virtual_key = int(getattr(data, "vkCode"))
+            key_down = int(message) in {0x0100, 0x0104}  # WM_KEYDOWN / WM_SYSKEYDOWN
+            key_up = int(message) in {0x0101, 0x0105}  # WM_KEYUP / WM_SYSKEYUP
+            if not key_down and not key_up:
+                return False
+
+            if key_down:
+                character = normalize_keyboard_char(
+                    None,
+                    virtual_key,
+                    shift_pressed=("shift" in self._pressed),
+                    windows=True,
+                )
+                if character is None or character not in set(self.get_pedal_keys()):
+                    return False
+                # Preserve the existing hotkey precedence for overlapping bindings.
+                if self._matched_hotkey(character.lower()) is not None:
+                    return False
+                self._win32_pedal_down[virtual_key] = character
+                self.on_pedal_state(True)
+                return True
+
+            # Use the key-down character, not the modifier state at key-up.
+            if self._win32_pedal_down.pop(virtual_key, None) is None:
+                return False
+            self.on_pedal_state(False)
+            return True
+        except Exception:
+            logger.exception("Could not filter a Windows pedal key event")
+            return False
+
     def run(self) -> bool:
         """Start the injected listener and return False when it is unavailable."""
         try:
-            return bool(
-                self.backend.listen(
-                    on_press=self.on_press,
-                    on_release=self.on_release,
-                )
-            )
+            listen_kwargs = {
+                "on_press": self.on_press,
+                "on_release": self.on_release,
+            }
+            if (
+                self._windows
+                and getattr(self.backend, "supports_selective_suppression", False)
+            ):
+                listen_kwargs["win32_event_filter"] = self.win32_event_filter
+            return bool(self.backend.listen(**listen_kwargs))
         except Exception as exc:  # noqa: BLE001 - OS permission errors vary by platform
             logger.error("Listener failed: %s", exc)
             return False
