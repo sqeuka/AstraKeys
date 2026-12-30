@@ -293,3 +293,43 @@ def test_focused_controller_reports_unfocused_target_without_marking_it_unavaila
 
     assert controller.target_status == "not_focused"
     assert controller.target_available is True
+
+
+def test_bound_focused_target_avoids_reenumerating_windows_for_each_note():
+    windows = FakeWindowBackend()
+    original_find = windows.find_roblox_window
+    find_calls = []
+
+    def find_target():
+        find_calls.append(True)
+        return original_find()
+
+    windows.find_roblox_window = find_target
+    keyboard = FakeForegroundKeyboard()
+    controller = RobloxFocusedKeyboardController(
+        windows, keyboard, platform_name="Windows"
+    )
+
+    assert controller.bind_target(101) is True
+    controller.press("q")
+    controller.release("q")
+    controller.press("w")
+    controller.release("w")
+
+    assert find_calls == []
+    assert keyboard.events == [
+        ("press", "q"),
+        ("release", "q"),
+        ("press", "w"),
+        ("release", "w"),
+    ]
+
+
+def test_bound_focused_target_rejects_non_roblox_window():
+    windows = FakeWindowBackend()
+    windows.title = "Microsoft Word"
+    controller = RobloxFocusedKeyboardController(
+        windows, FakeForegroundKeyboard(), platform_name="Windows"
+    )
+
+    assert controller.bind_target(101) is False
