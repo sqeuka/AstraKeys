@@ -1122,22 +1122,29 @@ class RobloxPianoBot(QtCore.QObject):
             if base_key is None:
                 return
             manage_shift = needs_shift and not raw
+            base_press_attempted = False
             try:
                 if manage_shift:
                     self._press_shift()
+                # Only send a compensating key-up if this playback path actually
+                # attempted the corresponding key-down. A failed Shift press
+                # must not release a physical base key owned by the user.
+                base_press_attempted = True
                 self.keyboard.press(base_key)
                 self.active_keys[key] = True
             except RobloxInputTargetError:
-                try:
-                    self.keyboard.release(base_key)
-                except Exception:
-                    logger.debug("Best-effort key cleanup failed for %s", key)
+                if base_press_attempted:
+                    try:
+                        self.keyboard.release(base_key)
+                    except Exception:
+                        logger.debug("Best-effort key cleanup failed for %s", key)
                 raise
             except Exception as exc:
-                try:
-                    self.keyboard.release(base_key)
-                except Exception:
-                    logger.debug("Best-effort key cleanup failed for %s", key)
+                if base_press_attempted:
+                    try:
+                        self.keyboard.release(base_key)
+                    except Exception:
+                        logger.debug("Best-effort key cleanup failed for %s", key)
                 raise PlaybackOutputError(
                     f"Keyboard press failed for {key!r}: {exc}"
                 ) from exc
