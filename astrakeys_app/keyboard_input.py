@@ -51,6 +51,9 @@ class KeyboardInputRouter:
             else str(platform_name).casefold() in {"nt", "windows"}
         )
         self._pressed: set[str] = set()
+        # Left and right modifier keys are independent physical inputs. Keep
+        # both identities so releasing one side cannot clear the other.
+        self._held_modifier_keys: dict[tuple[str, object], str] = {}
         # Windows repeats key-down while a key is held; route only the first edge.
         self._held_physical_keys: set[tuple[str, object]] = set()
         # A filtered pedal key does not reach on_press/on_release. Keep the
@@ -91,7 +94,12 @@ class KeyboardInputRouter:
         name = self._special_key_name(key)
         if name:
             return ("name", name)
-        return ("char", getattr(key, "char", None))
+        character = getattr(key, "char", None)
+        if character is None:
+            # Some backends expose modifier/special key singletons without a
+            # name or virtual-key code. Object identity still pairs down/up.
+            return ("object", id(key))
+        return ("char", character)
 
     def _normalized_key_char(self, key: Any) -> str | None:
         return normalize_keyboard_char(
@@ -150,6 +158,8 @@ class KeyboardInputRouter:
         try:
             modifier = self._modifier_name(key)
             if modifier:
+                identity = self._key_identity(key)
+                self._held_modifier_keys[identity] = modifier
                 self._pressed.add(modifier)
                 return
 
@@ -183,7 +193,10 @@ class KeyboardInputRouter:
         try:
             modifier = self._modifier_name(key)
             if modifier:
-                self._pressed.discard(modifier)
+                identity = self._key_identity(key)
+                self._held_modifier_keys.pop(identity, None)
+                if modifier not in self._held_modifier_keys.values():
+                    self._pressed.discard(modifier)
                 return
 
             identity = self._key_identity(key)
