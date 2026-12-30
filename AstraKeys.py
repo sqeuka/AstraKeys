@@ -1492,6 +1492,19 @@ class RobloxPianoBot(QtCore.QObject):
             self.active_keys.clear()
             self._active_midi_notes.clear()
 
+        # The focused Roblox controller owns the authoritative set of
+        # injected key-down edges, including temporary Ctrl/Shift modifiers.
+        # Release any leftovers after the application-level note map is reset;
+        # failed key-ups remain tracked by the controller for a later retry.
+        controller_release_all = getattr(self.keyboard, "release_all", None)
+        if callable(controller_release_all):
+            try:
+                controller_release_all()
+            except PlaybackOutputError:
+                logger.exception(
+                    "The keyboard controller still owns keys after release_all"
+                )
+
     def play_chord(self, chord):
         if not chord:
             return
