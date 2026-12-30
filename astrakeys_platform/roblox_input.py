@@ -294,3 +294,88 @@ class RobloxBackgroundKeyboardController:
                 except Exception as exc:  # noqa: BLE001 - window may have disappeared
                     logger.debug("Could not release Roblox key %s: %s", virtual_key, exc)
 
+
+
+class RobloxFocusedKeyboardController(RobloxBackgroundKeyboardController):
+    """Send real keyboard input only while the Roblox Player owns foreground focus.
+
+    Roblox frequently ignores synthetic WM_KEYDOWN/WM_KEYUP window messages.
+    This controller instead delegates to the platform keyboard controller (the
+    same SendInput path used by normal foreground playback), but verifies the
+    Roblox HWND before every key-down so notes are never intentionally sent to
+    another application's focused window.
+    """
+
+    supports_background_target = False
+
+    def __init__(
+        self,
+        window_backend: Any,
+        keyboard_controller: Any,
+        *,
+        platform_name: str | None = None,
+    ) -> None:
+        # The parent supplies the hardened Roblox HWND validation and status
+        # model. Its PostMessage-only user32 handle is not used by this class.
+        super().__init__(
+            window_backend,
+            user32=object(),
+            platform_name=platform_name,
+        )
+        self._keyboard_controller = keyboard_controller
+
+    @property
+    def available(self) -> bool:
+        return bool(
+            self.platform_name == "Windows"
+            and self._keyboard_controller is not None
+            and getattr(self.window_backend, "available", False)
+        )
+
+    def press(self, key: Any) -> None:
+        """Press through the real keyboard backend only when Roblox is focused."""
+        identity = self._identity(key)
+        with self._lock:
+            if identity in self._held:
+                return
+            handle = self._resolve_target()
+            foreground = getattr(
+                self.window_backend, "get_foreground_window", lambda: None
+            )()
+            if foreground != handle:
+                raise RobloxInputTargetError(
+                    "Roblox Player must be the active foreground window. "
+                    "Focus the game and start playback again."
+                )
+            try:
+                self._keyboard_controller.press(key)
+            except Exception as exc:
+                raise RobloxInputTargetError(
+                    f"Could not send keyboard input to the focused Roblox Player: {exc}"
+                ) from exc
+            self._held[identity] = (handle, key, False)
+
+    def release(self, key: Any) -> None:
+        """Release only a key previously pressed by this controller."""
+        identity = self._identity(key)
+        with self._lock:
+            held = self._held.pop(identity, None)
+            if held is None:
+                return
+            try:
+                # A key-up must be paired even when focus changes mid-chord;
+                # it does not generate a character in the newly focused app.
+                self._keyboard_controller.release(held[1])
+            except Exception as exc:  # noqa: BLE001 - release must be best effort
+                logger.debug("Could not release focused Roblox key %s: %s", key, exc)
+
+    def release_all(self) -> None:
+        """Best-effort release of all keys currently owned by this controller."""
+        with self._lock:
+            held = list(self._held.values())
+            self._held.clear()
+            for _handle, key, _unused in held:
+                try:
+                    self._keyboard_controller.release(key)
+                except Exception as exc:  # noqa: BLE001 - release must be best effort
+                    logger.debug("Could not release focused Roblox key %s: %s", key, exc)
