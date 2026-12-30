@@ -222,7 +222,7 @@ def test_router_does_not_pass_windows_suppression_filter_on_other_platforms():
     backend = FakeKeyboardBackend()
     router = KeyboardInputRouter(
         backend=backend,
-        get_hotkeys=lambda: {},
+        get_hotkeys=dict,
         get_pedal_keys=lambda: {"-"},
         on_hotkey=lambda _action: None,
         on_pedal_state=lambda _down: None,
