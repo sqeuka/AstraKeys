@@ -429,3 +429,36 @@ def test_timed_playback_switches_from_no_pedal_to_pedal_and_waits_for_next_press
     assert len(sleep_calls) == 2
     assert host.active_keys == set()
     assert host.release_all_calls >= 2
+
+
+def test_timed_chord_does_not_send_unmodified_notes_when_ctrl_press_fails():
+    import pytest
+    from types import SimpleNamespace
+
+    from astrakeys_app.playback_service import _dispatch_key_group
+    from astrakeys_platform.keyboard import PlaybackOutputError
+
+    events = []
+
+    class FailingKeyboard:
+        def press(self, key):
+            events.append(("press", key))
+            raise OSError("Ctrl injection failed")
+
+        def release(self, key):
+            events.append(("release", key))
+
+    host = FakePlaybackHost()
+    host.keyboard = FailingKeyboard()
+    host.keyboard_backend = SimpleNamespace(
+        key=SimpleNamespace(ctrl_l="ctrl")
+    )
+    host._ctrl_active = False
+    host._press_chord = lambda keys: host.pressed.extend(keys)
+
+    with pytest.raises(PlaybackOutputError, match="Ctrl injection failed"):
+        _dispatch_key_group(host, [], ["w"])
+
+    assert host.pressed == []
+    assert events == [("press", "ctrl"), ("release", "ctrl")]
+    assert host._ctrl_active is False
