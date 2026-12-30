@@ -114,6 +114,17 @@ class WindowsWindowBackend:
             logger.debug("Could not activate native window %s: %s", handle, exc)
             return False
 
+    def get_foreground_window(self) -> int | None:
+        """Return the current foreground HWND, or None when unavailable."""
+        if not self.available:
+            return None
+        try:
+            handle = self._win32gui.GetForegroundWindow()
+            return int(handle) if handle else None
+        except Exception as exc:  # noqa: BLE001 - foreground may change during query
+            logger.debug("Could not read the foreground window: %s", exc)
+            return None
+
     def is_window(self, handle: int | None) -> bool:
         if not self.available or handle is None:
             return False
