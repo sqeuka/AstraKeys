@@ -489,3 +489,23 @@ def test_targeted_shift_failure_does_not_press_shifted_note():
 
     assert ("press", "shift") in keyboard.events
     assert ("press", "1") not in keyboard.events
+
+
+def test_focused_controller_releases_note_and_fails_if_focus_changes_during_press():
+    windows = FakeWindowBackend()
+
+    class FocusChangingKeyboard(FakeForegroundKeyboard):
+        def press(self, key):
+            super().press(key)
+            windows.foreground = 303
+
+    keyboard = FocusChangingKeyboard()
+    controller = RobloxFocusedKeyboardController(
+        windows, keyboard, platform_name="Windows"
+    )
+
+    with pytest.raises(RobloxInputTargetError, match="during key dispatch"):
+        controller.press("q")
+
+    assert keyboard.events == [("press", "q"), ("release", "q")]
+    assert controller._held == {}
