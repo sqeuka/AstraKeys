@@ -447,9 +447,13 @@ class RobloxFocusedKeyboardController(RobloxBackgroundKeyboardController):
                 self.window_backend, "get_foreground_window", lambda: None
             )()
             if current_foreground != handle:
+                # The key-down succeeded, so retain ownership before attempting
+                # its compensating key-up. If that release fails, the playback
+                # cleanup path can retry it rather than losing the held-key edge.
+                self._held[identity] = (handle, key, False)
                 try:
-                    self._keyboard_controller.release(key)
-                except Exception as exc:  # noqa: BLE001 - undo is best effort
+                    self.release(key)
+                except RobloxInputTargetError as exc:
                     logger.debug(
                         "Could not undo a key after Roblox focus changed: %s", exc
                     )
@@ -463,23 +467,38 @@ class RobloxFocusedKeyboardController(RobloxBackgroundKeyboardController):
         """Release only a key previously pressed by this controller."""
         identity = self._identity(key)
         with self._lock:
-            held = self._held.pop(identity, None)
+            held = self._held.get(identity)
             if held is None:
                 return
             try:
                 # A key-up must be paired even when focus changes mid-chord;
                 # it does not generate a character in the newly focused app.
                 self._keyboard_controller.release(held[1])
-            except Exception as exc:  # noqa: BLE001 - release must be best effort
-                logger.debug("Could not release focused Roblox key %s: %s", key, exc)
+            except PlaybackOutputError:
+                raise
+            except Exception as exc:
+                # Keep the held record so stop/release-all can retry a driver
+                # that failed or disconnected while applying the key-up.
+                raise RobloxInputTargetError(
+                    f"Could not release focused Roblox key {key!r}: {exc}"
+                ) from exc
+            self._held.pop(identity, None)
 
     def release_all(self) -> None:
-        """Best-effort release of all keys currently owned by this controller."""
+        """Release owned keys, retaining failed key-ups for a later retry."""
+        failures = []
         with self._lock:
-            held = list(self._held.values())
-            self._held.clear()
-            for _handle, key, _unused in held:
+            for identity, held in tuple(self._held.items()):
                 try:
-                    self._keyboard_controller.release(key)
-                except Exception as exc:  # noqa: BLE001 - release must be best effort
-                    logger.debug("Could not release focused Roblox key %s: %s", key, exc)
+                    self._keyboard_controller.release(held[1])
+                except Exception as exc:  # noqa: BLE001 - continue releasing other owned keys
+                    failures.append((held[1], exc))
+                else:
+                    self._held.pop(identity, None)
+
+        if failures:
+            key, error = failures[0]
+            raise RobloxInputTargetError(
+                f"Could not release {len(failures)} focused Roblox key(s); "
+                f"the first failed key was {key!r}: {error}"
+            ) from error
