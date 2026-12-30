@@ -84,6 +84,9 @@ class RobloxBackgroundKeyboardController:
         self._user32 = user32
         self._lock = RLock()
         self._held: dict[tuple[str, str], tuple[int, int, bool]] = {}
+        # A playback session binds one verified Player HWND. Re-enumerating all
+        # desktop windows before every note adds avoidable latency and jitter.
+        self._bound_target: int | None = None
         self.import_error: Exception | None = None
 
         if self.platform_name != "Windows" and os.name != "nt":
@@ -175,12 +178,37 @@ class RobloxBackgroundKeyboardController:
             logger.debug("Could not verify Roblox HWND %s: %s", handle, exc)
             return False
 
+    def bind_target(self, handle: int | None) -> bool:
+        """Bind one verified Roblox Player HWND for the current play session."""
+        if not self.available or handle is None:
+            return False
+        try:
+            target = int(handle)
+            state = self.window_backend.get_window_state(target)
+        except (TypeError, ValueError, OverflowError):
+            return False
+        if (
+            state is None
+            or not state.visible
+            or "roblox" not in state.title.casefold()
+            or "studio" in state.title.casefold()
+            or state.minimized
+        ):
+            return False
+        with self._lock:
+            self._bound_target = target
+        return True
+
     def _resolve_target(self) -> int:
         if not self.available:
             raise RobloxInputTargetError(
-                "Roblox-only background input is unavailable on this system."
+                "Roblox-only keyboard input is unavailable on this system."
             )
-        handle = self.window_backend.find_roblox_window()
+        # Once a session has bound its target, never silently retarget to a
+        # different Roblox window if the original HWND disappears or is reused.
+        handle = self._bound_target
+        if handle is None:
+            handle = self.window_backend.find_roblox_window()
         if handle is None:
             raise RobloxInputTargetError(
                 "Roblox Player was not found. Open the game before starting playback."
