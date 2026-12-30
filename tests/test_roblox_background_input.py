@@ -748,3 +748,60 @@ def test_focus_loss_keeps_partially_pressed_key_tracked_when_compensating_up_fai
         ("release", "q"),
     ]
     assert controller._held == {}
+
+
+def test_bot_release_all_retries_controller_owned_keys_on_next_cleanup():
+    from threading import Lock, RLock
+
+    import AstraKeys
+
+    windows = FakeWindowBackend()
+
+    class FailingOnceKeyboard(FakeForegroundKeyboard):
+        def __init__(self):
+            super().__init__()
+            self.fail_release_once = True
+
+        def release(self, key):
+            self.events.append(("release", key))
+            if self.fail_release_once:
+                self.fail_release_once = False
+                raise OSError("modifier key-up failed")
+
+    low_level = FailingOnceKeyboard()
+    controller = RobloxFocusedKeyboardController(
+        windows, low_level, platform_name="Windows"
+    )
+    controller.press("ctrl_l")
+
+    host = SimpleNamespace(
+        keyboard=controller,
+        _shift_active=False,
+        _reset_ctrl_state=lambda: None,
+        _timers_lock=Lock(),
+        pending_timers=[],
+        audio_enabled=False,
+        audio_player=None,
+        midi_out_enabled=False,
+        midi_port=None,
+        midi_service=SimpleNamespace(available=False),
+        _mistake_lock=RLock(),
+        _mistake_key_map={},
+        _mistake_key_ref_counts={},
+        _mistake_stale_releases={},
+        lock=RLock(),
+        active_keys={},
+        _active_midi_notes={},
+    )
+
+    AstraKeys.RobloxPianoBot.release_all(host)
+    assert controller._held
+
+    AstraKeys.RobloxPianoBot.release_all(host)
+
+    assert low_level.events == [
+        ("press", "ctrl_l"),
+        ("release", "ctrl_l"),
+        ("release", "ctrl_l"),
+    ]
+    assert controller._held == {}
