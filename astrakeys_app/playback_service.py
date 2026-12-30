@@ -393,16 +393,6 @@ class TimedPlaybackService:
                     active_pedal_keys = list(dict.fromkeys(
                         key for event in event_group for key in event.key
                     ))
-                    no_ctrl = list(dict.fromkeys(
-                        key
-                        for event in event_group if not event.ctrl
-                        for key in event.key
-                    ))
-                    with_ctrl = list(dict.fromkeys(
-                        key
-                        for event in event_group if event.ctrl
-                        for key in event.key
-                    ))
                     if pedal_mode:
                         # The physical pedal is the only timing authority in
                         # this mode. Send the complete chord in one guarded
