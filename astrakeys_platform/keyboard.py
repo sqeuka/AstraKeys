@@ -136,19 +136,34 @@ class PynputKeyboardBackend:
         listener_ref: dict[str, Any] = {}
         if callable(win32_event_filter) and self.supports_selective_suppression:
             def filter_windows_event(message: int, data: Any) -> bool:
-                if not win32_event_filter(message, data):
-                    return True
-                listener = listener_ref.get("listener")
-                suppress = getattr(listener, "suppress_event", None)
-                if callable(suppress):
-                    # pynput raises its internal suppression signal here; the
-                    # low-level Windows hook then blocks this physical key from
-                    # reaching Roblox or any other foreground application.
-                    suppress()
-                logger.error(
-                    "The keyboard listener cannot suppress a configured pedal key."
+                should_suppress_system_wide = bool(
+                    win32_event_filter(message, data)
                 )
-                return False
+                if should_suppress_system_wide:
+                    listener = listener_ref.get("listener")
+                    suppress = getattr(listener, "suppress_event", None)
+                    if callable(suppress):
+                        # Pynput raises its internal suppression signal here;
+                        # the low-level hook blocks the physical pedal key from
+                        # reaching Roblox or any other foreground application.
+                        suppress()
+                    logger.error(
+                        "The keyboard listener cannot suppress a configured pedal key."
+                    )
+                    # Hide it from this listener as well. If the backend lacks
+                    # suppress_event, the physical key may still reach Windows.
+                    return False
+
+                # Pynput dispatches Controller/SendInput events back to listeners
+                # in the same process. Hide those synthetic events from our
+                # physical-key router while allowing them through to Roblox.
+                flags = int(getattr(data, "flags", 0) or 0)
+                if flags & 0x12:  # LLKHF_LOWER_IL_INJECTED | LLKHF_INJECTED
+                    return False
+
+                # False means "do not call on_press/on_release", not "do not
+                # forward to Windows". Ordinary physical keyboard keys pass on.
+                return True
 
             listener_kwargs["win32_event_filter"] = filter_windows_event
 
