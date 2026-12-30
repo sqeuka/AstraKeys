@@ -206,7 +206,7 @@ def test_router_connects_selective_suppression_only_for_capable_windows_backend(
     backend = SelectiveKeyboardBackend()
     router = KeyboardInputRouter(
         backend=backend,
-        get_hotkeys=lambda: {},
+        get_hotkeys=dict,
         get_pedal_keys=lambda: {"-"},
         on_hotkey=lambda _action: None,
         on_pedal_state=lambda _down: None,
