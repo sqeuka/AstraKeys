@@ -129,7 +129,7 @@ class MidiOutputService:
             if count == 0:
                 try:
                     self._port.send_message([0x90, note_number, velocity_number])
-                except Exception as exc:  # noqa: BLE001 - device can disappear during playback
+                except Exception as exc:
                     # The backend may fail after partially sending the event.
                     # Pair it with a best-effort note-off before stopping transport.
                     self._send_note_off_locked(note_number)
