@@ -1,9 +1,10 @@
-"""Window-targeted keyboard output for Roblox on Windows.
+"""Roblox-exclusive keyboard output for Windows.
 
-This backend deliberately never falls back to global keyboard injection. It
-posts key messages to the Roblox Player window handle only. Roblox may ignore
-background WM_KEY* messages depending on client/input path, so this backend is
-experimental and must be validated in the actual game.
+The legacy background controller posts messages to the Roblox HWND and may be
+ignored by the game. The application uses the focused controller instead:
+normal keyboard input is permitted only while the verified Roblox Player
+window is the active foreground window. Neither controller falls back to an
+unrestricted target when its Roblox checks fail.
 """
 from __future__ import annotations
 
