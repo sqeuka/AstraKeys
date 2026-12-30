@@ -190,3 +190,45 @@ def test_router_captures_ctrl_and_shift_for_trainer_notes():
         ("J", "press", frozenset({"shift"})),
         ("J", "release", frozenset({"shift"})),
     ]
+
+
+
+def test_router_connects_selective_suppression_only_for_capable_windows_backend():
+    class SelectiveKeyboardBackend(FakeKeyboardBackend):
+        supports_selective_suppression = True
+
+        def listen(self, *, on_press, on_release, win32_event_filter=None):
+            self.on_press = on_press
+            self.on_release = on_release
+            self.win32_event_filter = win32_event_filter
+            return True
+
+    backend = SelectiveKeyboardBackend()
+    router = KeyboardInputRouter(
+        backend=backend,
+        get_hotkeys=lambda: {},
+        get_pedal_keys=lambda: {"-"},
+        on_hotkey=lambda _action: None,
+        on_pedal_state=lambda _down: None,
+        on_note_event=lambda *_event: None,
+        platform_name="Windows",
+    )
+
+    assert router.run() is True
+    assert backend.win32_event_filter == router.win32_event_filter
+
+
+def test_router_does_not_pass_windows_suppression_filter_on_other_platforms():
+    backend = FakeKeyboardBackend()
+    router = KeyboardInputRouter(
+        backend=backend,
+        get_hotkeys=lambda: {},
+        get_pedal_keys=lambda: {"-"},
+        on_hotkey=lambda _action: None,
+        on_pedal_state=lambda _down: None,
+        on_note_event=lambda *_event: None,
+        platform_name="Linux",
+    )
+
+    assert router.run() is True
+    assert not hasattr(backend, "win32_event_filter")
