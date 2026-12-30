@@ -708,6 +708,9 @@ class RobloxPianoBot(QtCore.QObject):
         # Ctrl-маркер '~'
         self._ctrl_pending = False
         self._ctrl_active = False
+        # Track only Shift injected by AstraKeys. Never release a user's
+        # physical Shift key unless this process successfully began holding it.
+        self._shift_active = False
         self._force_release_all = False
         self._active_midi_notes = {}       # key -> midi_note pressed (with ctrl offset)
         self._current_chord_ctrl = False   # ctrl flag of currently held chord
@@ -1140,10 +1143,7 @@ class RobloxPianoBot(QtCore.QObject):
                 ) from exc
             finally:
                 if manage_shift:
-                    try:
-                        self.keyboard.release(self.keyboard_backend.key.shift)
-                    except Exception:
-                        pass
+                    self._release_shift()
 
     def _press_chord(self, keys):
         """Press a group immediately, without artificial timing gaps."""
@@ -1160,30 +1160,12 @@ class RobloxPianoBot(QtCore.QObject):
             self._press_key_raw(key)
 
         if blacks and self.keyboard:
-            try:
-                self.keyboard.press(self.keyboard_backend.key.shift)
-            except RobloxInputTargetError:
-                try:
-                    self.keyboard.release(self.keyboard_backend.key.shift)
-                except Exception:
-                    logger.debug("Best-effort Shift cleanup failed")
-                raise
-            except Exception as exc:
-                try:
-                    self.keyboard.release(self.keyboard_backend.key.shift)
-                except Exception:
-                    logger.debug("Best-effort Shift cleanup failed")
-                raise PlaybackOutputError(
-                    f"Could not hold Shift for chord: {exc}"
-                ) from exc
+            self._press_shift()
             try:
                 for key in blacks:
                     self._press_key_raw(key)
             finally:
-                try:
-                    self.keyboard.release(self.keyboard_backend.key.shift)
-                except Exception:
-                    pass
+                self._release_shift()
         else:
             for key in blacks:
                 self._press_key_raw(key)
@@ -1467,6 +1449,15 @@ class RobloxPianoBot(QtCore.QObject):
 
     def release_all(self):
         self._reset_ctrl_state()
+        if self._shift_active:
+            try:
+                self._release_shift()
+            except PlaybackOutputError:
+                logger.exception("Could not release synthetic Shift; retrying once")
+                try:
+                    self._release_shift()
+                except PlaybackOutputError:
+                    logger.exception("Synthetic Shift remained held after cleanup retry")
         with self._timers_lock:
             pending = list(self.pending_timers)
             self.pending_timers.clear()
@@ -1697,6 +1688,71 @@ class RobloxPianoBot(QtCore.QObject):
                     break
                 time.sleep(0.1)
 
+
+    def _press_shift(self):
+        """Press and track only the synthetic Shift owned by AstraKeys."""
+        if not self.keyboard:
+            raise PlaybackOutputError(
+                "Cannot play a shifted note because keyboard output is unavailable."
+            )
+        shift_key = getattr(
+            getattr(self.keyboard_backend, "key", None), "shift", None
+        )
+        if shift_key is None:
+            raise PlaybackOutputError(
+                "The keyboard backend does not expose a Shift key."
+            )
+        if self._shift_active:
+            return
+
+        # Mark before the call: some drivers can raise after partially applying
+        # a key-down, so release_all must know that cleanup may be required.
+        self._shift_active = True
+        try:
+            self.keyboard.press(shift_key)
+        except PlaybackOutputError:
+            try:
+                self.keyboard.release(shift_key)
+            except Exception:
+                logger.debug("Best-effort Shift cleanup after press failure failed")
+            else:
+                self._shift_active = False
+            raise
+        except Exception as exc:
+            try:
+                self.keyboard.release(shift_key)
+            except Exception:
+                logger.debug("Best-effort Shift cleanup after press failure failed")
+            else:
+                self._shift_active = False
+            raise PlaybackOutputError(
+                f"Could not hold Shift for playback: {exc}"
+            ) from exc
+
+    def _release_shift(self):
+        """Release synthetic Shift or fail playback rather than leave it stuck."""
+        if not self._shift_active:
+            return
+        if not self.keyboard:
+            raise PlaybackOutputError(
+                "Synthetic Shift is still marked active, but keyboard output is unavailable."
+            )
+        shift_key = getattr(
+            getattr(self.keyboard_backend, "key", None), "shift", None
+        )
+        if shift_key is None:
+            raise PlaybackOutputError(
+                "Synthetic Shift is still marked active, but the backend has no Shift key."
+            )
+        try:
+            self.keyboard.release(shift_key)
+        except PlaybackOutputError:
+            raise
+        except Exception as exc:
+            raise PlaybackOutputError(
+                f"Could not release synthetic Shift: {exc}"
+            ) from exc
+        self._shift_active = False
 
     def _release_ctrl(self):
         """
