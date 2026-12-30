@@ -422,3 +422,32 @@ def test_switching_song_releases_old_chord_and_resumes_from_new_track(monkeypatc
     ]
     assert released[0][1] == ("q",)
     assert released[1][1] == ("w",)
+
+
+
+def test_fast_pedal_release_and_repress_retries_the_same_note():
+    stop_event = _event()
+    host = FakeHost(song="q", stop_event=stop_event)
+    host.auto_play_no_pedal = False
+    host.hold_star = True
+    attempts = []
+
+    def press_with_pedal_edge(
+        no_ctrl, with_ctrl, *, pedal_bound, cancel_fn=None,
+        expected_pedal_generation=None,
+    ):
+        attempts.append(expected_pedal_generation)
+        if len(attempts) == 1:
+            # Simulate a complete pedal-up/down cycle between the service's
+            # initial read and the actual guarded key dispatch.
+            host._pedal_generation += 1
+            return {}
+        return {"q": {"delay": 0}}
+
+    host._press_chord_groups = press_with_pedal_edge
+    host.stop_on_pedal_wait = True
+
+    playback.SongPlaybackService.run(host, stop_event=stop_event)
+
+    assert attempts == [0, 1]
+    assert any(call[0] == "press" for call in host.calls)
