@@ -474,12 +474,6 @@ class SongPlaybackService:
                     current_chord = None
                     current_note_delays = {}
                 try:
-                    host._release_ctrl()
-                except Exception:
-                    logger.exception(
-                        "Could not release modifiers after output failure"
-                    )
-                try:
                     host.release_all()
                 except Exception:
                     logger.exception("Could not release notes after output failure")
