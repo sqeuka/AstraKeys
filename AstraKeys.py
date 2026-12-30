@@ -1103,8 +1103,18 @@ class RobloxPianoBot(QtCore.QObject):
                     ) from exc
                 return
             if not self.keyboard:
-                self.active_keys[key] = True
-                return
+                if (
+                    self.audio_enabled
+                    and self.audio_player
+                    and midi_note is not None
+                    and getattr(self.audio_player, "ok", True)
+                ):
+                    self.active_keys[key] = True
+                    return
+                raise PlaybackOutputError(
+                    "No keyboard output controller is available and no active "
+                    "audio or MIDI output can emit this note."
+                )
             base_key, needs_shift = get_keyboard_parts(key)
             if base_key is None:
                 return
