@@ -91,8 +91,17 @@ class FakeHost:
     def _record_event(self, chord, action, ctrl=False):
         self.calls.append(("record", tuple(chord), action, ctrl))
 
-    def _press_chord_groups(self, no_ctrl, with_ctrl, *, pedal_bound, cancel_fn=None):
+    def _press_chord_groups(
+        self, no_ctrl, with_ctrl, *, pedal_bound, cancel_fn=None,
+        expected_pedal_generation=None,
+    ):
         self.calls.append(("press", tuple(no_ctrl), tuple(with_ctrl), pedal_bound))
+        if (
+            pedal_bound
+            and expected_pedal_generation is not None
+            and expected_pedal_generation != self._pedal_generation
+        ):
+            return {}
         return self.press_result
 
     def _wait_pedal_release(self, timeout=10.0, cancel_fn=None):
@@ -300,10 +309,14 @@ def test_switching_from_pedal_to_auto_releases_current_chord_and_uses_bpm_for_ne
     host.hold_star = True
     original_press = host._press_chord_groups
 
-    def press_then_switch(no_ctrl, with_ctrl, *, pedal_bound, cancel_fn=None):
+    def press_then_switch(
+        no_ctrl, with_ctrl, *, pedal_bound, cancel_fn=None,
+        expected_pedal_generation=None,
+    ):
         host.press_result = {no_ctrl[0]: {"delay": 0}} if no_ctrl else {}
         result = original_press(
-            no_ctrl, with_ctrl, pedal_bound=pedal_bound, cancel_fn=cancel_fn
+            no_ctrl, with_ctrl, pedal_bound=pedal_bound, cancel_fn=cancel_fn,
+            expected_pedal_generation=expected_pedal_generation,
         )
         if no_ctrl == ["q"]:
             host.auto_play_no_pedal = True
@@ -346,7 +359,10 @@ def test_switching_from_auto_to_pedal_during_random_note_start_retries_same_note
     first_attempt = True
     attempts = []
 
-    def press_chord(no_ctrl, with_ctrl, *, pedal_bound, cancel_fn=None):
+    def press_chord(
+        no_ctrl, with_ctrl, *, pedal_bound, cancel_fn=None,
+        expected_pedal_generation=None,
+    ):
         nonlocal first_attempt
         attempts.append((tuple(no_ctrl), pedal_bound))
         if first_attempt:
@@ -380,7 +396,10 @@ def test_switching_song_releases_old_chord_and_resumes_from_new_track(monkeypatc
     host.stop_on_wait_until = True
     first_press = True
 
-    def switch_track_on_first_press(no_ctrl, with_ctrl, *, pedal_bound, cancel_fn=None):
+    def switch_track_on_first_press(
+        no_ctrl, with_ctrl, *, pedal_bound, cancel_fn=None,
+        expected_pedal_generation=None,
+    ):
         nonlocal first_press
         host.calls.append(("press", tuple(no_ctrl), tuple(with_ctrl), pedal_bound))
         if first_press:
