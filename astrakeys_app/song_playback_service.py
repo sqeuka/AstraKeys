@@ -50,6 +50,7 @@ class SongPlaybackHost(Protocol):
     _current_chord_ctrl: bool
     mode: int
     _force_release_all: bool
+    _song_generation: int
 
     def _consume_restart_request(self) -> bool: ...
     def _consume_skip_request(self) -> int: ...
@@ -109,8 +110,37 @@ class SongPlaybackService:
         time.sleep(0.5)
         current_chord = None
         current_note_delays = {}
+        current_chord_ctrl = False
+        song_generation = int(getattr(host, "_song_generation", 0) or 0)
+
+        def song_changed() -> bool:
+            return int(getattr(host, "_song_generation", 0) or 0) != song_generation
+
+        def sync_song_change() -> bool:
+            nonlocal song_generation, current_chord, current_note_delays
+            nonlocal current_chord_ctrl
+            latest_generation = int(getattr(host, "_song_generation", 0) or 0)
+            if latest_generation == song_generation:
+                return False
+            # Selection invalidates the previous chord even when the pedal is
+            # still held. Release using the old chord's captured modifier state;
+            # UI profile reset may already have changed host._current_chord_ctrl.
+            if current_chord:
+                host._release_active_chord(
+                    current_chord, ctrl=current_chord_ctrl
+                )
+            current_chord = None
+            current_note_delays = {}
+            current_chord_ctrl = False
+            host._release_ctrl()
+            host._force_release_all = False
+            song_generation = latest_generation
+            return True
+
         while not should_stop():
             try:
+                if sync_song_change():
+                    continue
                 if host.song.startswith(TIMED_MARKER):
                     time.sleep(0.1)
                     continue
@@ -118,7 +148,7 @@ class SongPlaybackService:
                 if host.is_playback:
                     if current_chord:
                         host._release_active_chord(
-                            current_chord, ctrl=host._current_chord_ctrl
+                            current_chord, ctrl=current_chord_ctrl
                         )
                         current_chord = None
                         current_note_delays = {}
@@ -132,7 +162,7 @@ class SongPlaybackService:
                     host.progress = 0
                     if current_chord:
                         host._release_active_chord(
-                            current_chord, ctrl=host._current_chord_ctrl
+                            current_chord, ctrl=current_chord_ctrl
                         )
                         current_chord = None
                         current_note_delays = {}
@@ -144,7 +174,7 @@ class SongPlaybackService:
                 if not host.playing:
                     if current_chord:
                         host._release_active_chord(
-                            current_chord, ctrl=host._current_chord_ctrl
+                            current_chord, ctrl=current_chord_ctrl
                         )
                         current_chord = None
                         current_note_delays = {}
@@ -156,7 +186,7 @@ class SongPlaybackService:
                     host.progress = 100
                     if current_chord:
                         host._release_active_chord(
-                            current_chord, ctrl=host._current_chord_ctrl
+                            current_chord, ctrl=current_chord_ctrl
                         )
                         current_chord = None
                         current_note_delays = {}
@@ -248,6 +278,7 @@ class SongPlaybackService:
                     )
                     no_pedal_deadline = time.perf_counter() + beat_interval
                 host._current_chord_ctrl = bool(with_ctrl)
+                current_chord_ctrl = bool(with_ctrl)
                 if host.mode != 2:
                     host._record_event(chord, "press", ctrl=bool(with_ctrl))
 
@@ -261,10 +292,13 @@ class SongPlaybackService:
                         or host.restart
                         or host.freeze_note
                         or host._force_release_all
+                        or song_changed()
                         or bool(host.auto_play_no_pedal) != auto_mode
                     ),
                 )
                 if not current_note_delays:
+                    if sync_song_change():
+                        continue
                     # If the pedal mode changed while a randomized chord was
                     # waiting to start, keep the same note position and retry
                     # it under the newly selected mode instead of skipping it.
@@ -298,10 +332,13 @@ class SongPlaybackService:
                     continue
 
                 current_chord = list(current_note_delays)
+                current_chord_ctrl = bool(with_ctrl)
+                if sync_song_change():
+                    continue
                 if host._force_release_all:
                     host._force_release_all = False
                     host._release_active_chord(
-                        current_chord, ctrl=host._current_chord_ctrl
+                        current_chord, ctrl=current_chord_ctrl
                     )
                     current_chord = None
                     current_note_delays = {}
@@ -320,6 +357,7 @@ class SongPlaybackService:
                         or (not host.playing) or host.restart
                         or host.freeze_note
                         or host._force_release_all
+                        or song_changed()
                         or (
                             not auto_mode
                             and (
@@ -361,7 +399,7 @@ class SongPlaybackService:
                     # pedal-controlled playback after the user disabled it.
                     if current_chord:
                         host._release_active_chord(
-                            current_chord, ctrl=host._current_chord_ctrl
+                            current_chord, ctrl=current_chord_ctrl
                         )
                         current_chord = None
                         current_note_delays = {}
@@ -369,6 +407,9 @@ class SongPlaybackService:
                     # Wait the remainder of the beat only after releasing the
                     # note, so tempo controls rhythm rather than key hold.
                     host._wait_until(no_pedal_deadline, wait_cancelled)
+
+                if sync_song_change():
+                    continue
 
                 if host._force_release_all:
                     host._force_release_all = False
@@ -384,10 +425,12 @@ class SongPlaybackService:
                         )
                     else:
                         host._release_active_chord(
-                            current_chord, ctrl=host._current_chord_ctrl
+                            current_chord, ctrl=current_chord_ctrl
                         )
                     current_chord = None
                     current_note_delays = {}
+                if sync_song_change():
+                    continue
                 # F6 нажали посреди аккорда: аккорд доиграл и отпустился,
                 # но позицию НЕ двигаем — входим в ручной режим.
                 if host.freeze_note and host.playing and not host.restart:
@@ -410,7 +453,7 @@ class SongPlaybackService:
                     if current_chord:
                         try:
                             host._release_active_chord(
-                                current_chord, ctrl=host._current_chord_ctrl
+                                current_chord, ctrl=current_chord_ctrl
                             )
                         except Exception:
                             logger.exception(
@@ -437,7 +480,7 @@ class SongPlaybackService:
                 if current_chord:
                     try:
                         host._release_active_chord(
-                            current_chord, ctrl=host._current_chord_ctrl
+                            current_chord, ctrl=current_chord_ctrl
                         )
                     except Exception:
                         logger.exception(
@@ -453,7 +496,7 @@ class SongPlaybackService:
         if current_chord:
             try:
                 host._release_active_chord(
-                    current_chord, ctrl=host._current_chord_ctrl
+                    current_chord, ctrl=current_chord_ctrl
                 )
             except Exception:
                 logger.exception("Could not release active chord during shutdown")
