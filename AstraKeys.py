@@ -1826,6 +1826,31 @@ class RobloxPianoBot(QtCore.QObject):
         self.start_playback(limit_seconds=seconds)
         return True
 
+    def _prepare_roblox_keyboard_target(self):
+        """Activate Roblox and verify focus before starting exclusive output."""
+        controller = getattr(self, "keyboard", None)
+        if not getattr(controller, "requires_target_window", False):
+            return True
+        if getattr(controller, "supports_background_target", False):
+            return bool(getattr(controller, "target_available", False))
+        if not getattr(controller, "target_available", False):
+            logger.warning(
+                "Roblox playback blocked: the Player window is missing or minimized."
+            )
+            return False
+        target_handle = WINDOWS_BACKEND.find_roblox_window()
+        if target_handle is None:
+            logger.warning("Roblox playback blocked: no Player window handle was found.")
+            return False
+        activate_roblox_window()
+        foreground_handle = WINDOWS_BACKEND.get_foreground_window()
+        if foreground_handle != target_handle:
+            logger.warning(
+                "Roblox playback blocked: Windows did not activate the Player window."
+            )
+            return False
+        return True
+
     def start_playback(self, limit_seconds=0, start_index=0):
         if self.is_playback or not self.playback_events:
             return False
@@ -1839,13 +1864,8 @@ class RobloxPianoBot(QtCore.QObject):
                     "Timed playback start refused: previous worker is still stopping."
                 )
                 return False
-        if (
-            getattr(self.keyboard, "requires_target_window", False)
-            and not self.keyboard.target_available
-        ):
-            logger.warning(
-                "Timed playback start blocked: Roblox Player target is unavailable."
-            )
+        if not self._prepare_roblox_keyboard_target():
+            logger.warning("Timed playback start blocked: Roblox is not focused.")
             self._gui_update()
             return False
         try:
@@ -1861,11 +1881,6 @@ class RobloxPianoBot(QtCore.QObject):
         self.playback_elapsed = 0
         self.playback_limit = limit_seconds
         self.release_all()
-        if (
-            not self._preview_active
-            and not getattr(self.keyboard, "supports_background_target", False)
-        ):
-            activate_roblox_window()
         self.playback_thread = self.application_runtime.start_task(
             "timed-playback",
             self._playback_worker,
@@ -1943,15 +1958,8 @@ class RobloxPianoBot(QtCore.QObject):
             not self.is_playback
             and (self.song.startswith(TIMED_MARKER) or not self.playing)
         )
-        if (
-            starting_playback
-            and getattr(self.keyboard, "requires_target_window", False)
-            and not self.keyboard.target_available
-        ):
-            logger.warning(
-                "Playback start blocked: Roblox Player is missing, minimized, "
-                "or the isolated input backend is unavailable."
-            )
+        if starting_playback and not self._prepare_roblox_keyboard_target():
+            logger.warning("Playback start blocked: Roblox Player is not focused.")
             self._gui_update()
             return
 
@@ -1977,13 +1985,6 @@ class RobloxPianoBot(QtCore.QObject):
                 self.note_index = 0
                 self.progress = 0
         self.playing = not self.playing
-        if (
-            self.playing
-            and not self.is_playback
-            and not getattr(self.keyboard, "supports_background_target", False)
-        ):
-            activate_roblox_window()
-
     def toggle_play_smart(self):
         """Backward-compatible entry point for legacy callers and plugins."""
         RobloxPianoBot.toggle_play(self)
