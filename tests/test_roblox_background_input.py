@@ -279,3 +279,17 @@ def test_focused_controller_releases_all_pressed_keys_through_keyboard_backend()
         ("release", "w"),
     ]
     assert controller._held == {}
+
+
+
+def test_focused_controller_reports_unfocused_target_without_marking_it_unavailable():
+    windows = FakeWindowBackend()
+    keyboard = FakeForegroundKeyboard()
+    controller = RobloxFocusedKeyboardController(
+        windows, keyboard, platform_name="Windows"
+    )
+
+    windows.foreground = 303
+
+    assert controller.target_status == "not_focused"
+    assert controller.target_available is True
