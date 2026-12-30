@@ -286,19 +286,13 @@ def test_timed_pedal_mode_groups_simultaneous_notes_but_keeps_later_notes_separa
 
     TimedPlaybackService.run(host)
 
-    assert len(host.delay_calls) == 2
-    first_notes, first_ctrl, first_pedal_bound, first_origin = host.delay_calls[0]
-    second_notes, second_ctrl, second_pedal_bound, second_origin = host.delay_calls[1]
-    assert first_notes == ("q", "e")
-    assert first_ctrl == ("w",)
-    assert first_pedal_bound is True
-    assert isinstance(first_origin, float)
-    assert second_notes == ("r",)
-    assert second_ctrl == ()
-    assert second_pedal_bound is True
-    assert isinstance(second_origin, float)
-    assert second_origin >= first_origin
+    # Pedal mode sends each simultaneous group immediately, without a
+    # staggered per-key delay queue. Later note groups still require a new
+    # pedal-down edge.
+    assert host.delay_calls == []
     assert host.pressed == ["q", "e", "w", "r"]
+    assert host.press_pedal_generations[:3] == [0, 0, 0]
+    assert host.press_pedal_generations[3] == 2
     assert host.released == ["q", "e", "w", "r"]
 
 
