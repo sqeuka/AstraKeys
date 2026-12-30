@@ -1864,23 +1864,57 @@ class RobloxPianoBot(QtCore.QObject):
         if not self.load_recording(filepath):
             return False
         self._preview_active = True
-        self.start_playback(limit_seconds=seconds)
+        started = self.start_playback(limit_seconds=seconds)
+        if not started:
+            self._preview_active = False
+            return False
         return True
 
     def _prepare_roblox_keyboard_target(self):
-        """Activate Roblox and wait briefly for Windows to complete focus transfer."""
+        """Verify the Roblox target before playback without stealing focus for previews."""
         controller = getattr(self, "keyboard", None)
         requires_target = bool(
             getattr(controller, "requires_target_window", False)
         )
+        preview_active = bool(getattr(self, "_preview_active", False))
+
+        if preview_active:
+            # A preview must never pull the user away from another application.
+            # On Windows, still require Roblox to already own focus so normal
+            # SendInput cannot type into AstraKeys, a document, or another app.
+            if platform.system() != "Windows":
+                return (
+                    not requires_target
+                    or bool(getattr(controller, "target_available", False))
+                )
+
+            target_handle = WINDOWS_BACKEND.find_roblox_window()
+            if (
+                target_handle is None
+                or WINDOWS_BACKEND.get_foreground_window() != target_handle
+            ):
+                logger.warning(
+                    "Playback preview requires Roblox to already be focused; "
+                    "the preview will not activate or steal focus."
+                )
+                return False
+            if requires_target:
+                if not getattr(controller, "target_available", False):
+                    return False
+                bind_target = getattr(controller, "bind_target", None)
+                if callable(bind_target) and not bind_target(target_handle):
+                    logger.warning(
+                        "Playback preview blocked: Roblox target binding failed."
+                    )
+                    return False
+            return True
+
         if getattr(controller, "supports_background_target", False):
             return bool(getattr(controller, "target_available", False))
 
         if not requires_target and platform.system() != "Windows":
             return True
-        if not requires_target and getattr(self, "_preview_active", False):
-            # Preserve the explicit preview behavior: previews do not steal focus.
-            return True
+
         if requires_target and not getattr(controller, "target_available", False):
             logger.warning(
                 "Roblox playback blocked: the Player window is missing or minimized."
