@@ -432,8 +432,9 @@ def test_timed_playback_switches_from_no_pedal_to_pedal_and_waits_for_next_press
 
 
 def test_timed_chord_does_not_send_unmodified_notes_when_ctrl_press_fails():
-    import pytest
     from types import SimpleNamespace
+
+    import pytest
 
     from astrakeys_app.playback_service import _dispatch_key_group
     from astrakeys_platform.keyboard import PlaybackOutputError
