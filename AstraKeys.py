@@ -622,6 +622,9 @@ class RobloxPianoBot(QtCore.QObject):
 
         self.song_index = 0
         self.song_name, self.song = self.playlist[self.song_index]
+        # Monotonic token used by the text playback worker to cancel an old
+        # chord immediately when a different playlist item becomes active.
+        self._song_generation = 0
         self.playing = False
         self.restart = False
         self.skip_notes = 0
@@ -1244,7 +1247,11 @@ class RobloxPianoBot(QtCore.QObject):
         self, no_ctrl, with_ctrl, pedal_bound=None, cancel_fn=None
     ):
         """Press a chord and return {key: its individual x-second delay}."""
-        if self.mode == 2:
+        # Randomized key staggering is only meaningful for automatic playback.
+        # In pedal mode the physical pedal is the timing source: dispatch the
+        # entire chord immediately so a quick pedal-up cannot leave a partial
+        # chord behind.
+        if self.mode == 2 and not pedal_bound:
             return self._press_chord_with_delays(
                 no_ctrl, with_ctrl, pedal_bound=pedal_bound,
                 cancel_fn=cancel_fn,
@@ -1555,32 +1562,79 @@ class RobloxPianoBot(QtCore.QObject):
         self.play_history.append(entry)
         save_history(self.play_history)
 
-    def next_song(self):
-        n = len(self.playlist)
-        if n == 0:
-            return
+    def _notify_song_changed(self):
+        """Invalidate any in-flight text chord from the previously selected song."""
+        self._song_generation = int(getattr(self, "_song_generation", 0)) + 1
+        return self._song_generation
+
+    def select_song(self, index, *, continue_playback=None):
+        """Select a playlist item and, when requested, continue from its beginning."""
+        try:
+            index = int(index)
+        except (TypeError, ValueError, OverflowError):
+            return False
+        if not 0 <= index < len(self.playlist):
+            return False
+        name, content = self.playlist[index]
+        if not isinstance(content, str) or not content.strip():
+            return False
+
+        was_text_playing = bool(self.playing)
+        was_timed_playing = bool(self.is_playback)
+        should_resume = (
+            was_text_playing or was_timed_playing
+            if continue_playback is None
+            else bool(continue_playback)
+        )
+        timed_worker_stopped = True
+        if was_timed_playing:
+            timed_worker_stopped = bool(self.stop_playback())
+
+        self._log_play_end()
         with self.lock:
-            self._log_play_end()
-            old = self.song_index
-            found = False
-            for _ in range(n):
-                self.song_index = (self.song_index + 1) % n
-                if self.playlist[self.song_index][1]:
-                    self.song_name, self.song = self.playlist[self.song_index]
-                    self.note_index = 0
-                    self.frozen_note_index = 0
-                    self.progress = 0
-                    self._reset_ctrl_state()
-                    self._apply_song_profile()
-                    found = True
-                    break
-            if not found:
-                self.song_index = old
-                return
-        # Синхронизируем транспоз вне блокировки (может спать)
+            self.song_index = index
+            self.song_name = name
+            self.song = content
+            self.note_index = 0
+            self.frozen_note_index = 0
+            self.progress = 0
+            self.playback_start_index = 0
+            self._reset_ctrl_state()
+            self._apply_song_profile()
+            self._notify_song_changed()
+            self.playing = False
+
         if self.current_transpose != self.initial_transpose:
             self._handle_transpose(self.initial_transpose)
+
+        if should_resume and timed_worker_stopped:
+            if self.song.startswith(TIMED_MARKER):
+                events = parse_timed_note_text(self.song[len(TIMED_MARKER):])
+                if events:
+                    self.playback_events = events
+                    self._preview_active = False
+                    if not self.start_playback(start_index=0):
+                        logger.warning(
+                            "Selected timed song is ready but its previous playback "
+                            "worker has not exited yet; press Play to retry."
+                        )
+                else:
+                    logger.warning("Selected timed song contains no valid events.")
+            else:
+                self.playing = True
+
         self._gui_update()
+        return True
+
+    def next_song(self):
+        count = len(self.playlist)
+        if count == 0:
+            return False
+        for offset in range(1, count + 1):
+            index = (self.song_index + offset) % count
+            if self.playlist[index][1]:
+                return self.select_song(index)
+        return False
 
     def _apply_song_profile(self):
         p = self.song_profiles.get(self.song_name)
@@ -1707,7 +1761,17 @@ class RobloxPianoBot(QtCore.QObject):
 
     def start_playback(self, limit_seconds=0, start_index=0):
         if self.is_playback or not self.playback_events:
-            return
+            return False
+        # Do not let ApplicationRuntime hand a new request to an old worker
+        # that is still unwinding from Stop / track switching.
+        previous_worker = self.playback_thread
+        if previous_worker is not None and previous_worker.is_alive():
+            previous_worker.join(0.5)
+            if previous_worker.is_alive():
+                logger.warning(
+                    "Timed playback start refused: previous worker is still stopping."
+                )
+                return False
         if (
             getattr(self.keyboard, "requires_target_window", False)
             and not self.keyboard.target_available
@@ -1716,7 +1780,7 @@ class RobloxPianoBot(QtCore.QObject):
                 "Timed playback start blocked: Roblox Player target is unavailable."
             )
             self._gui_update()
-            return
+            return False
         try:
             requested_start = int(start_index)
         except (TypeError, ValueError):
@@ -1743,21 +1807,33 @@ class RobloxPianoBot(QtCore.QObject):
             self.playback_stop = True
             self.is_playback = False
             self._preview_active = False
-            return
+            return False
         self._gui_update()
+        return True
 
     def stop_playback(self):
         worker = self.playback_thread
         if not self.is_playback and not (worker and worker.is_alive()):
-            return
+            return True
+        # Signal first, then join the current timed worker before any caller
+        # can replace playback_events or clear playback_stop for a new track.
         self.playback_stop = True
-        self.application_runtime.stop_task("timed-playback", timeout=0.5)
+        self.application_runtime.stop_task("timed-playback", timeout=2.0)
+        if worker is not None and worker.is_alive():
+            logger.error(
+                "Timed playback worker did not stop in time; refusing to reuse it."
+            )
+            self.release_all()
+            self._preview_active = False
+            self._gui_update()
+            return False
         self.is_playback = False
         self.release_all()
         self._preview_active = False
         self.playback_limit = 0
         self.playback_start_index = 0
         self._gui_update()
+        return True
 
     def toggle_playback_pause(self):
         if not self.is_playback:
