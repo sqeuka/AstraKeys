@@ -147,9 +147,10 @@ class PynputKeyboardBackend:
                         # the low-level hook blocks the physical pedal key from
                         # reaching Roblox or any other foreground application.
                         suppress()
-                    logger.error(
-                        "The keyboard listener cannot suppress a configured pedal key."
-                    )
+                    else:
+                        logger.error(
+                            "The keyboard listener cannot suppress a configured pedal key."
+                        )
                     # Hide it from this listener as well. If the backend lacks
                     # suppress_event, the physical key may still reach Windows.
                     return False
