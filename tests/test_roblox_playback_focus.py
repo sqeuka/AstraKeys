@@ -116,3 +116,39 @@ def test_standard_keyboard_mode_refuses_to_start_if_roblox_did_not_receive_focus
     monkeypatch.setattr(AstraKeys, "activate_roblox_window", lambda: False)
 
     assert AstraKeys.RobloxPianoBot._prepare_roblox_keyboard_target(bot) is False
+
+
+def test_playback_target_waits_for_asynchronous_foreground_change_and_binds(monkeypatch):
+    import AstraKeys
+
+    target = 123
+    foreground_values = iter([456, 456, target])
+    windows = SimpleNamespace(
+        find_roblox_window=lambda: target,
+        get_foreground_window=lambda: next(foreground_values),
+    )
+    bound = []
+    bot = _bot()
+    bot.keyboard.bind_target = lambda handle: bound.append(handle) or True
+    monkeypatch.setattr(AstraKeys, "WINDOWS_BACKEND", windows)
+    monkeypatch.setattr(AstraKeys, "activate_roblox_window", lambda: True)
+    monkeypatch.setattr(AstraKeys.time, "sleep", lambda _seconds: None)
+
+    assert AstraKeys.RobloxPianoBot._prepare_roblox_keyboard_target(bot) is True
+    assert bound == [target]
+
+
+def test_playback_start_fails_when_target_binding_is_rejected(monkeypatch):
+    import AstraKeys
+
+    target = 123
+    windows = SimpleNamespace(
+        find_roblox_window=lambda: target,
+        get_foreground_window=lambda: target,
+    )
+    bot = _bot()
+    bot.keyboard.bind_target = lambda _handle: False
+    monkeypatch.setattr(AstraKeys, "WINDOWS_BACKEND", windows)
+    monkeypatch.setattr(AstraKeys, "activate_roblox_window", lambda: True)
+
+    assert AstraKeys.RobloxPianoBot._prepare_roblox_keyboard_target(bot) is False
