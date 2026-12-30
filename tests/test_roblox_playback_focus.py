@@ -61,9 +61,10 @@ def test_playback_target_is_rejected_when_roblox_window_is_missing(monkeypatch):
     assert AstraKeys.RobloxPianoBot._prepare_roblox_keyboard_target(_bot()) is False
 
 
-def test_normal_keyboard_mode_does_not_require_a_roblox_window():
+def test_normal_keyboard_mode_does_not_require_a_roblox_window(monkeypatch):
     import AstraKeys
 
+    monkeypatch.setattr(AstraKeys.platform, "system", lambda: "Linux")
     bot = SimpleNamespace(
         keyboard=SimpleNamespace(requires_target_window=False)
     )
