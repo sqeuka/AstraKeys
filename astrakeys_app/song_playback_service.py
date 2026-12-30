@@ -108,7 +108,8 @@ class SongPlaybackService:
 
         if should_stop():
             return
-        time.sleep(0.5)
+        # Start dispatching immediately; focus/target validation happens before
+        # the worker is launched, so an arbitrary half-second sleep is harmful.
         current_chord = None
         current_note_delays = {}
         current_chord_ctrl = False
