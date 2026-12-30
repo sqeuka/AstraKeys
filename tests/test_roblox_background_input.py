@@ -353,3 +353,125 @@ def test_legacy_postmessage_transport_does_not_claim_background_support():
     controller, _windows = make_controller()
 
     assert controller.supports_background_target is False
+
+
+def test_targeted_press_error_propagates_to_playback_service():
+    from threading import RLock
+    from types import SimpleNamespace
+
+    import AstraKeys
+
+    class FailingKeyboard:
+        def __init__(self):
+            self.events = []
+
+        def press(self, key):
+            self.events.append(("press", key))
+            if key == "q":
+                raise RobloxInputTargetError("Roblox focus was lost")
+
+        def release(self, key):
+            self.events.append(("release", key))
+
+    keyboard = FailingKeyboard()
+    host = SimpleNamespace(
+        _ctrl_active=False,
+        lock=RLock(),
+        active_keys={},
+        _active_midi_notes={},
+        audio_enabled=False,
+        audio_player=None,
+        midi_out_enabled=False,
+        midi_service=SimpleNamespace(available=False),
+        midi_port=None,
+        keyboard=keyboard,
+        keyboard_backend=SimpleNamespace(
+            key=SimpleNamespace(shift="shift", ctrl_l="ctrl_l", ctrl="ctrl")
+        ),
+    )
+
+    with pytest.raises(RobloxInputTargetError, match="focus was lost"):
+        AstraKeys.RobloxPianoBot._press_key_direct(host, "q")
+
+
+def test_targeted_ctrl_failure_releases_modifier_and_does_not_send_unmodified_note():
+    from threading import RLock
+    from types import SimpleNamespace
+
+    import AstraKeys
+
+    class FailingKeyboard:
+        def __init__(self):
+            self.events = []
+
+        def press(self, key):
+            self.events.append(("press", key))
+            if key == "q":
+                raise RobloxInputTargetError("Roblox focus was lost")
+
+        def release(self, key):
+            self.events.append(("release", key))
+
+    keyboard = FailingKeyboard()
+    host = SimpleNamespace(
+        _ctrl_active=False,
+        _song_state_lock=RLock(),
+        keyboard=keyboard,
+        keyboard_backend=SimpleNamespace(
+            key=SimpleNamespace(shift="shift", ctrl_l="ctrl_l", ctrl="ctrl")
+        ),
+        mode=1,
+    )
+    host._release_ctrl = lambda: AstraKeys.RobloxPianoBot._release_ctrl(host)
+
+    with pytest.raises(RobloxInputTargetError, match="focus was lost"):
+        AstraKeys.RobloxPianoBot._press_chord_groups(
+            host, [], ["q"], pedal_bound=False
+        )
+
+    assert ("press", "q") in keyboard.events
+    assert ("release", "ctrl_l") in keyboard.events
+    assert host._ctrl_active is False
+
+
+def test_targeted_shift_failure_does_not_press_shifted_note():
+    from threading import RLock
+    from types import SimpleNamespace
+
+    import AstraKeys
+
+    class FailingKeyboard:
+        def __init__(self):
+            self.events = []
+
+        def press(self, key):
+            self.events.append(("press", key))
+            if key == "shift":
+                raise RobloxInputTargetError("Roblox focus was lost")
+
+        def release(self, key):
+            self.events.append(("release", key))
+
+    keyboard = FailingKeyboard()
+    host = SimpleNamespace(
+        _ctrl_active=False,
+        lock=RLock(),
+        active_keys={},
+        _active_midi_notes={},
+        audio_enabled=False,
+        audio_player=None,
+        midi_out_enabled=False,
+        midi_service=SimpleNamespace(available=False),
+        midi_port=None,
+        keyboard=keyboard,
+        keyboard_backend=SimpleNamespace(key=SimpleNamespace(shift="shift")),
+        _mistake_lock=RLock(),
+        _mistake_key_map={},
+        _mistake_key_ref_counts={},
+    )
+
+    with pytest.raises(RobloxInputTargetError, match="focus was lost"):
+        AstraKeys.RobloxPianoBot._press_chord(host, ["!"])
+
+    assert ("press", "shift") in keyboard.events
+    assert ("press", "1") not in keyboard.events
