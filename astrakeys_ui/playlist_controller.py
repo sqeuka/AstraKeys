@@ -428,6 +428,15 @@ class PlaylistController(QtCore.QObject):
             # Switching the selected row while playing continues from the new
             # track's beginning; idle selection remains idle.
             if not select_song(row, continue_playback=was_active):
+                # If the previous Timed Notes worker is still stopping, keep
+                # the visible selection consistent with the song still owned
+                # by the transport.
+                if hasattr(host, "song_list"):
+                    signals_were_blocked = host.song_list.blockSignals(True)
+                    try:
+                        host.song_list.setCurrentRow(host.bot.song_index)
+                    finally:
+                        host.song_list.blockSignals(signals_were_blocked)
                 return
         else:
             # Compatibility for minimal test doubles and legacy integrations.
