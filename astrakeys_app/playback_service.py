@@ -20,6 +20,7 @@ from astrakeys_core.playback import (
 from astrakeys_platform.precision_wait import PrecisionWaiter
 
 logger = logging.getLogger("AstraKeys.playback")
+PEDAL_POLL_INTERVAL_SECONDS = 0.002
 
 
 def _same_event_group(first, candidate, *, pedal_mode: bool) -> bool:
@@ -304,7 +305,7 @@ class TimedPlaybackService:
                     # the wait immediately and rebuilds from this same event.
                     if paused_or_frozen or must_wait:
                         wait_started = time.perf_counter()
-                        time.sleep(0.01)
+                        time.sleep(PEDAL_POLL_INTERVAL_SECONDS)
                         waited = max(0.0, time.perf_counter() - wait_started)
                         if target is not None:
                             host.playback_elapsed += waited
@@ -460,7 +461,7 @@ class TimedPlaybackService:
                             )
                         ):
                             break
-                        time.sleep(0.01)
+                        time.sleep(PEDAL_POLL_INTERVAL_SECONDS)
 
                     if restarted:
                         continue
