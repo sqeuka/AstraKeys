@@ -22,10 +22,15 @@ class RobloxInputTargetError(RuntimeError):
 
 
 class RobloxBackgroundKeyboardController:
-    """Post key-down/up messages only to the discovered Roblox Player window."""
+    """Legacy HWND-message transport, not a supported Roblox background-input path.
+
+    Roblox experiences may ignore posted window messages and documented input
+    events are focus-bound. This class is retained only for compatibility and
+    must never be advertised as a working background playback implementation.
+    """
 
     requires_target_window = True
-    supports_background_target = True
+    supports_background_target = False
 
     WM_KEYDOWN = 0x0100
     WM_KEYUP = 0x0101
