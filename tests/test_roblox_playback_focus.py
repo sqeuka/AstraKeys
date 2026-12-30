@@ -69,3 +69,49 @@ def test_normal_keyboard_mode_does_not_require_a_roblox_window():
     )
 
     assert AstraKeys.RobloxPianoBot._prepare_roblox_keyboard_target(bot) is True
+
+
+
+def test_standard_keyboard_mode_activates_and_verifies_roblox_focus(monkeypatch):
+    import AstraKeys
+
+    target = 123
+    windows = SimpleNamespace(
+        find_roblox_window=lambda: target,
+        get_foreground_window=lambda: target,
+    )
+    activated = []
+    bot = SimpleNamespace(
+        keyboard=SimpleNamespace(requires_target_window=False),
+        _preview_active=False,
+    )
+    monkeypatch.setattr(AstraKeys.platform, "system", lambda: "Windows")
+    monkeypatch.setattr(AstraKeys, "WINDOWS_BACKEND", windows)
+    monkeypatch.setattr(
+        AstraKeys,
+        "activate_roblox_window",
+        lambda: activated.append(target) or True,
+    )
+
+    assert AstraKeys.RobloxPianoBot._prepare_roblox_keyboard_target(bot) is True
+    assert activated == [target]
+
+
+def test_standard_keyboard_mode_refuses_to_start_if_roblox_did_not_receive_focus(
+    monkeypatch,
+):
+    import AstraKeys
+
+    windows = SimpleNamespace(
+        find_roblox_window=lambda: 123,
+        get_foreground_window=lambda: 456,
+    )
+    bot = SimpleNamespace(
+        keyboard=SimpleNamespace(requires_target_window=False),
+        _preview_active=False,
+    )
+    monkeypatch.setattr(AstraKeys.platform, "system", lambda: "Windows")
+    monkeypatch.setattr(AstraKeys, "WINDOWS_BACKEND", windows)
+    monkeypatch.setattr(AstraKeys, "activate_roblox_window", lambda: False)
+
+    assert AstraKeys.RobloxPianoBot._prepare_roblox_keyboard_target(bot) is False
