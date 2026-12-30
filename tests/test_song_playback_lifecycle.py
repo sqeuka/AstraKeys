@@ -32,6 +32,7 @@ class FakeHost:
         self._current_chord_ctrl = False
         self.mode = 0
         self._force_release_all = False
+        self._song_generation = 0
         self.restart_request = False
         self.skip_request = 0
         self.press_result = {"q": {"delay": 0}}
@@ -368,3 +369,37 @@ def test_switching_from_auto_to_pedal_during_random_note_start_retries_same_note
 
     assert attempts == [(("q",), False), (("q",), True)]
     assert any(call[0] == "wait_pedal" for call in host.calls)
+
+
+
+def test_switching_song_releases_old_chord_and_resumes_from_new_track(monkeypatch):
+    stop_event = _event()
+    host = FakeHost(song="q", stop_event=stop_event)
+    host.auto_play_no_pedal = True
+    host.hold_star = False
+    host.stop_on_wait_until = True
+    first_press = True
+
+    def switch_track_on_first_press(no_ctrl, with_ctrl, *, pedal_bound, cancel_fn=None):
+        nonlocal first_press
+        host.calls.append(("press", tuple(no_ctrl), tuple(with_ctrl), pedal_bound))
+        if first_press:
+            first_press = False
+            host.song = "w"
+            host.note_index = 0
+            host._song_generation += 1
+        return {key: {"delay": 0} for key in (*no_ctrl, *with_ctrl)}
+
+    host._press_chord_groups = switch_track_on_first_press
+    monkeypatch.setattr(playback, "no_pedal_timing", lambda _bpm, _speed: (0.01, 0.001))
+
+    playback.SongPlaybackService.run(host, stop_event=stop_event)
+
+    presses = [call for call in host.calls if call[0] == "press"]
+    released = [call for call in host.calls if call[0] == "release_chord"]
+    assert presses == [
+        ("press", ("q",), (), False),
+        ("press", ("w",), (), False),
+    ]
+    assert released[0][1] == ("q",)
+    assert released[1][1] == ("w",)
