@@ -13,6 +13,7 @@ AstraKeys v1.5.4 — desktop music studio and Roblox piano player
 
 import os
 import sys
+from contextlib import nullcontext
 import time
 import threading
 import re
@@ -1185,7 +1186,7 @@ class RobloxPianoBot(QtCore.QObject):
             # Serialize the final pedal-generation check and the physical key
             # press against the listener's pedal-up handler. This closes the
             # last small race between checking the pedal and sending a key.
-            with self._song_state_lock:
+            with getattr(self, "_song_state_lock", nullcontext()):
                 if should_cancel():
                     self._release_ctrl()
                     return active_delays
@@ -1286,7 +1287,7 @@ class RobloxPianoBot(QtCore.QObject):
         # Song selection and output dispatch share this lock. The generation
         # check is therefore linearized with replacing the playlist item: once
         # selection completes, no key from the previous song can start.
-        with self._song_state_lock:
+        with getattr(self, "_song_state_lock", nullcontext()):
             if callable(cancel_fn) and cancel_fn():
                 return {}
             if pedal_bound:
@@ -1645,7 +1646,7 @@ class RobloxPianoBot(QtCore.QObject):
                 return False
 
         self._log_play_end()
-        with self._song_state_lock, self.lock:
+        with getattr(self, "_song_state_lock", nullcontext()), self.lock:
             # Stop the old text transport and publish the generation change
             # before replacing song data. The worker checks both values and
             # therefore cannot process a half-switched playlist state.
@@ -1682,7 +1683,7 @@ class RobloxPianoBot(QtCore.QObject):
                 else:
                     logger.warning("Selected timed song contains no valid events.")
             else:
-                with self._song_state_lock:
+                with getattr(self, "_song_state_lock", nullcontext()):
                     self.playing = True
 
         self._gui_update()
