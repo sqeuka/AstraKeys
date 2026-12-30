@@ -247,16 +247,22 @@ class KeyboardInputRouter:
                 return False
 
             if key_down:
-                character = normalize_keyboard_char(
+                # A configured pedal is a physical key, not a shifted text
+                # character. Match by its base VK so holding Shift cannot turn
+                # the pedal into a piano note or make the watchdog miss it.
+                character = next(
+                    (
+                        candidate
+                        for candidate in self.get_pedal_keys()
+                        if self._windows_virtual_key_for_character(candidate)
+                        == virtual_key
+                    ),
                     None,
-                    virtual_key,
-                    shift_pressed=("shift" in self._pressed),
-                    windows=True,
                 )
-                if character is None or character not in set(self.get_pedal_keys()):
+                if character is None:
                     return False
                 # Preserve the existing hotkey precedence for overlapping bindings.
-                if self._matched_hotkey(character.lower()) is not None:
+                if self._matched_hotkey(str(character).lower()) is not None:
                     return False
                 # Avoid enumerating all Windows windows for every ordinary
                 # keystroke. Check focus/playback only for a configured pedal key.
