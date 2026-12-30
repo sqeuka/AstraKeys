@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Keep recording previews focus-safe: do not activate or steal focus from Roblox, and return a failed result when the playback worker cannot start.
+- Propagate targeted Roblox keyboard failures to the playback engine instead of swallowing them as successful note presses; stop and release held notes when focus is lost.
+- Release temporary Shift/Ctrl modifiers in guaranteed cleanup paths when a chord dispatch fails, avoiding unmodified or shifted phantom notes.
+- Mark the legacy HWND PostMessage controller as unsupported for background playback; do not present its unreliable messages as a working Roblox input mode.
 - Keep the text-playback pedal wait active until the actual pedal-up edge; a held pedal is not a cancellation signal, and a fast release/repress cycle is detected by its generation change.
 - Serialize playlist replacement with final key dispatch so an old chord cannot start after a new track selection completes; clear stale Freeze, Restart, Skip and force-release state on track change.
 - Stop the active text or Timed Notes worker when a different playlist song is selected; release the old chord, reset the transport cursor and resume from the selected song's beginning when playback was active.
