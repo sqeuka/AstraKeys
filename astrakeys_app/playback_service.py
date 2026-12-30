@@ -84,7 +84,6 @@ def _dispatch_ordered_key_group(host, events) -> None:
     """Batch adjacent notes with the same modifier without changing event order."""
     current_ctrl = None
     current_keys = []
-    seen_keys = set()
 
     def flush() -> None:
         if current_ctrl is None or not current_keys:
@@ -98,14 +97,12 @@ def _dispatch_ordered_key_group(host, events) -> None:
     for event in events:
         event_ctrl = bool(event.ctrl)
         for key in event.key:
-            if key in seen_keys:
-                continue
-            seen_keys.add(key)
             if current_ctrl is not None and event_ctrl != current_ctrl:
                 flush()
                 current_keys.clear()
             current_ctrl = event_ctrl
-            current_keys.append(key)
+            if key not in current_keys:
+                current_keys.append(key)
     flush()
 
 
