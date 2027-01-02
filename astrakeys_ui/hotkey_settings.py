@@ -7,6 +7,8 @@ from typing import Any, ClassVar
 
 from PyQt6 import QtCore, QtWidgets
 
+from astrakeys_platform.hotkeys import hotkey_identity
+
 
 class HotkeySettingsDialog(QtWidgets.QDialog):
     """Capture key combinations and edit the bot's hotkey mapping."""
@@ -94,6 +96,10 @@ class HotkeySettingsDialog(QtWidgets.QDialog):
             self.table.setCellWidget(row_index, 2, change_button)
 
         layout.addWidget(self.table)
+        self.feedback_label = QtWidgets.QLabel("")
+        self.feedback_label.setWordWrap(True)
+        self.feedback_label.setObjectName("hotkey_feedback")
+        layout.addWidget(self.feedback_label)
         controls = QtWidgets.QHBoxLayout()
         reset_button = self._button_factory(self._translate("hotkeys.reset"))
         reset_button.clicked.connect(self._reset)
@@ -118,7 +124,26 @@ class HotkeySettingsDialog(QtWidgets.QDialog):
 
     def _start_capture(self, action: str, row: int) -> None:
         self._capturing = (action, row)
+        self.feedback_label.setText(self._translate("hotkeys.press"))
         self.grabKeyboard()
+
+    def _conflicting_action(self, action: str, combo: str) -> str | None:
+        identity = hotkey_identity(combo)
+        if identity is None:
+            return None
+        labels = dict(self.ACTIONS)
+        for other_action, current in self.bot.hotkeys.items():
+            if other_action == action or hotkey_identity(current) != identity:
+                continue
+            return labels.get(other_action, str(other_action))
+        return None
+
+    def _show_conflict(self, action: str, combo: str) -> None:
+        self.feedback_label.setText(
+            self._translate("hotkeys.conflict").format(
+                action=self._conflicting_action(action, combo) or action
+            )
+        )
 
     def keyPressEvent(self, event) -> None:
         if self._capturing is None:
@@ -160,18 +185,48 @@ class HotkeySettingsDialog(QtWidgets.QDialog):
         if name:
             combo = "+".join(parts + [name]) if parts else name
             action, row = self._capturing
+            if self._conflicting_action(action, combo) is not None:
+                self._show_conflict(action, combo)
+                return
             self.bot.hotkeys[action] = combo
             self.table.item(row, 1).setText(combo)
             self._capturing = None
+            self.feedback_label.clear()
             self.releaseKeyboard()
 
     def _reset(self) -> None:
         self.bot.hotkeys = dict(self._default_hotkeys)
+        self.feedback_label.clear()
         for row_index, (action, _label) in enumerate(self.ACTIONS):
             self.table.item(row_index, 1).setText(
                 self.bot.hotkeys.get(action, "")
             )
 
     def accept(self) -> None:
+        conflict = self._find_conflict()
+        if conflict is not None:
+            first_action, _second_action, _combo = conflict
+            labels = dict(self.ACTIONS)
+            self.feedback_label.setText(
+                self._translate("hotkeys.conflict").format(
+                    action=labels.get(first_action, first_action)
+                )
+            )
+            self.releaseKeyboard()
+            self._capturing = None
+            return
         self._save_callback(self.bot.hotkeys)
         super().accept()
+
+    def _find_conflict(self) -> tuple[str, str, str] | None:
+        seen: dict[tuple[frozenset[str], str], tuple[str, str]] = {}
+        for action, _label in self.ACTIONS:
+            combo = self.bot.hotkeys.get(action, "")
+            identity = hotkey_identity(combo)
+            if identity is None:
+                continue
+            if identity in seen:
+                first_action, _first_combo = seen[identity]
+                return first_action, action, str(combo)
+            seen[identity] = (action, str(combo))
+        return None
