@@ -139,3 +139,36 @@ def test_conflict_detection_ignores_unknown_tokens_the_runtime_ignores(tmp_path)
 
     assert store.save(shortcuts) is False
     assert not (tmp_path / "hotkeys.json").exists()
+
+
+
+def test_load_ignores_non_string_binding_and_keeps_its_default(tmp_path):
+    path = tmp_path / "hotkeys.json"
+    path.write_text(
+        json.dumps(
+            {
+                "toggle_play": 123,
+                "restart": None,
+                "next_song": "ctrl+n",
+            }
+        ),
+        encoding="utf-8",
+    )
+    store = HotkeyStore(path, DEFAULTS)
+
+    assert store.load() == {
+        "toggle_play": "f1",
+        "restart": "f2",
+        "next_song": "ctrl+n",
+    }
+
+
+def test_save_rejects_non_string_bindings(tmp_path):
+    store = HotkeyStore(tmp_path / "hotkeys.json", DEFAULTS)
+
+    try:
+        store.save({"toggle_play": None})
+    except TypeError:
+        pass
+    else:
+        raise AssertionError("non-string hotkey bindings must be rejected")
