@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Preserve synthetic Ctrl ownership when a key-up fails, stop playback instead of silently forgetting a potentially held modifier, and retry cleanup through the normal Stop/shutdown path.
+
 - Add a dense Timed Notes regression test proving no-pedal playback follows recorded timestamps at the selected speed without inserting BPM intervals.
 
 - Anchor no-pedal BPM playback to planned note-start deadlines to prevent cumulative tempo drift from per-note UI and dispatch overhead.
