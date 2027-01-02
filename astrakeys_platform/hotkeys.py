@@ -13,6 +13,33 @@ from astrakeys_core.recordings import atomic_write_json
 logger = logging.getLogger("AstraKeys.hotkeys")
 
 
+def hotkey_identity(value: object) -> tuple[frozenset[str], str] | None:
+    """Return a case/order-independent identity for a configured shortcut."""
+    if not isinstance(value, str) or not value.strip():
+        return None
+    parts = [part.strip().lower() for part in value.split("+")]
+    if not parts or any(not part for part in parts):
+        return None
+    return frozenset(parts[:-1]), parts[-1]
+
+
+def find_hotkey_conflict(
+    shortcuts: Mapping[str, Any],
+) -> tuple[str, str, str] | None:
+    """Return (first action, conflicting action, combo) for duplicate bindings."""
+    seen: dict[tuple[frozenset[str], str], tuple[str, str]] = {}
+    for action, value in shortcuts.items():
+        identity = hotkey_identity(value)
+        if identity is None:
+            continue
+        previous = seen.get(identity)
+        if previous is not None:
+            first_action, _original_combo = previous
+            return first_action, str(action), str(value)
+        seen[identity] = (str(action), str(value))
+    return None
+
+
 class HotkeyStore:
     """Load only supported shortcut names and save mappings atomically."""
 
@@ -37,6 +64,17 @@ class HotkeyStore:
                 for key, value in data.items()
                 if key in self.defaults
             )
+            conflict = find_hotkey_conflict(result)
+            if conflict is not None:
+                first_action, second_action, combo = conflict
+                logger.warning(
+                    "Duplicate shortcut %r is assigned to %s and %s; "
+                    "restoring default hotkeys",
+                    combo,
+                    first_action,
+                    second_action,
+                )
+                return dict(self.defaults)
         except FileNotFoundError:
             pass
         except (OSError, TypeError, ValueError) as exc:
@@ -47,6 +85,15 @@ class HotkeyStore:
         """Atomically persist the given shortcut mapping."""
         if not isinstance(shortcuts, Mapping):
             raise TypeError("Hotkey settings must be a mapping.")
+        conflict = find_hotkey_conflict(shortcuts)
+        if conflict is not None:
+            logger.error(
+                "Refusing to save duplicate shortcut %r assigned to %s and %s",
+                conflict[2],
+                conflict[0],
+                conflict[1],
+            )
+            return False
         try:
             atomic_write_json(self.path, dict(shortcuts))
             return True
