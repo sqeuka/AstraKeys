@@ -139,7 +139,15 @@ class KeyboardInputRouter:
         for action, combo in hotkeys.items():
             if not isinstance(combo, str) or not combo.strip():
                 continue
-            combo_parts = combo.lower().split("+")
+            # Keep runtime parsing identical to HotkeyStore.hotkey_identity:
+            # whitespace and repeated separators must not change dispatch.
+            combo_parts = [
+                part.strip().lower()
+                for part in combo.split("+")
+                if part.strip()
+            ]
+            if not combo_parts:
+                continue
             main = combo_parts[-1]
             required = {
                 "ctrl": "ctrl" in combo_parts,
