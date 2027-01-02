@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Prevent playlist backup snapshots from overwriting one another when created within the same second; stage backup files and publish them atomically.
+- Detect duplicate hotkey assignments independent of case and modifier order, reject conflicting captures/saves, and restore safe defaults for conflicting persisted settings.
+
 - Treat MIDI note-off failures as playback-output failures; keep note references active until the driver accepts the release, and retain failed pitches from partial all-notes-off operations for retry.
 - Keep application note state active when a keyboard key-up fails; retry MIDI-wide and controller-owned key releases during global cleanup rather than silently clearing them.
 - Treat a failed synthetic Shift key-up as a fatal playback-output error; retry the tracked modifier during global cleanup rather than silently continuing with Shift held.
