@@ -124,7 +124,6 @@ class PlaylistController(QtCore.QObject):
             dialog.close()
             self._bulk_import_dialog = None
 
-        original_playlist = list(host.bot.playlist)
         valid_playlist = [
             (str(name or "Song"), content)
             for name, content in original_playlist
