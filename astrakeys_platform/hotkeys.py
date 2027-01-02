@@ -69,10 +69,20 @@ class HotkeyStore:
                 data = json.load(source)
             if not isinstance(data, dict):
                 raise TypeError("Hotkey settings must contain a JSON object.")
+            invalid_values = [
+                key
+                for key, value in data.items()
+                if key in self.defaults and not isinstance(value, str)
+            ]
+            if invalid_values:
+                logger.warning(
+                    "Ignoring non-string saved hotkey values for %s",
+                    ", ".join(sorted(str(key) for key in invalid_values)),
+                )
             result.update(
                 (key, value)
                 for key, value in data.items()
-                if key in self.defaults
+                if key in self.defaults and isinstance(value, str)
             )
             conflict = find_hotkey_conflict(result)
             if conflict is not None:
@@ -95,6 +105,8 @@ class HotkeyStore:
         """Atomically persist the given shortcut mapping."""
         if not isinstance(shortcuts, Mapping):
             raise TypeError("Hotkey settings must be a mapping.")
+        if any(not isinstance(value, str) for value in shortcuts.values()):
+            raise TypeError("Every hotkey binding must be a string.")
         conflict = find_hotkey_conflict(shortcuts)
         if conflict is not None:
             logger.error(
