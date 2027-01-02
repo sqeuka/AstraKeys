@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Guarantee timed playback key-release and transport cleanup even when closing the native precision timer fails; log the timer error without skipping final release.
+
 - Treat MIDI note-off failures as playback-output failures; keep note references active until the driver accepts the release, and retain failed pitches from partial all-notes-off operations for retry.
 - Keep application note state active when a keyboard key-up fails; retry MIDI-wide and controller-owned key releases during global cleanup rather than silently clearing them.
 - Treat a failed synthetic Shift key-up as a fatal playback-output error; retry the tracked modifier during global cleanup rather than silently continuing with Shift held.
