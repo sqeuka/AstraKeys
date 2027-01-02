@@ -24,7 +24,13 @@ def hotkey_identity(value: object) -> tuple[frozenset[str], str] | None:
     parts = [part for part in parts if part]
     if not parts:
         return None
-    return frozenset(parts[:-1]), parts[-1]
+    # The runtime recognizes only these three modifiers and ignores unknown
+    # intermediate tokens. Normalize identities the same way so adding an
+    # unsupported token cannot disguise a duplicate binding.
+    modifiers = frozenset(
+        part for part in parts[:-1] if part in {"ctrl", "alt", "shift"}
+    )
+    return modifiers, parts[-1]
 
 
 def find_hotkey_conflict(
