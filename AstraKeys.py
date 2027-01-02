@@ -105,6 +105,7 @@ from astrakeys_platform.audio import AUDIO_AVAILABLE as HAS_AUDIO, AudioNotePlay
 from astrakeys_core.converter import convert_notes
 from astrakeys_core.playlist_library import (
     filter_playlist_indices,
+    normalize_playlist_entries,
 )
 from astrakeys_core.build_config import BUILD_FLAVOR as _BUILD_FLAVOR
 from astrakeys_platform.paths import AppPaths
@@ -3039,7 +3040,7 @@ class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
         if not 0 <= index < len(self.bot.playlist):
             return
         _name, content = self.bot.playlist[index]
-        dialog = SongNotesEditorDialog(content, self)
+        dialog = SongNotesEditorDialog(content, self, translate=tr)
         dialog.seek_requested.connect(
             lambda offset: self._seek_song_note(index, offset)
         )
@@ -3074,16 +3075,29 @@ class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
     def _save_edited_song(self, index, updated, start_offset=0):
         if not 0 <= index < len(self.bot.playlist):
             return
+
+        name, old_content = self.bot.playlist[index]
+        is_current = index == self.bot.song_index
+        previous_playback_state = (
+            self.bot.song,
+            self.bot.note_index,
+            self.bot.playback_start_index,
+            self.bot.progress,
+            self.bot.frozen_note_index,
+        ) if is_current else None
+
+        # Stop output before changing the current event stream. A failed disk
+        # save must restore its logical cursor without resuming held keys.
         self.bot.playing = False
         if self.bot.is_playback:
             self.bot.stop_playback()
         self.bot.release_all()
-        name, old_content = self.bot.playlist[index]
+
         self.bot.playlist[index] = (name, updated)
         item = self.song_list.item(index)
         if item is not None:
             item.setData(QtCore.Qt.ItemDataRole.UserRole, updated)
-        if index == self.bot.song_index:
+        if is_current:
             self.bot.song = updated
             self.bot.note_index = max(0, min(int(start_offset), len(updated)))
             self.bot.playback_start_index = self._timed_playback_event_index(
@@ -3094,24 +3108,40 @@ class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
             )
             self.bot.frozen_note_index = self.bot.note_index
             self.bot._reset_ctrl_state()
-        if not self._save_playlist_silent():
+
+        try:
+            saved = bool(self._save_playlist_silent())
+        except Exception:
+            logger.exception("Could not save edited playlist entry")
+            saved = False
+
+        if not saved:
             self.bot.playlist[index] = (name, old_content)
             if item is not None:
                 item.setData(QtCore.Qt.ItemDataRole.UserRole, old_content)
-            if index == self.bot.song_index:
-                self.bot.song = old_content
-                self.bot.note_index = 0
-                self.bot.progress = 0
-                self.bot.frozen_note_index = 0
+            if is_current and previous_playback_state is not None:
+                (
+                    self.bot.song,
+                    self.bot.note_index,
+                    self.bot.playback_start_index,
+                    self.bot.progress,
+                    self.bot.frozen_note_index,
+                ) = previous_playback_state
+                self.bot._reset_ctrl_state()
             QtWidgets.QMessageBox.warning(
                 self, tr("ui.error"), tr("playlist.save_failed")
             )
             self.refresh()
-            return
+            return False
+
         self._song_display_cache = None
         self._song_display_last_pos = -1
         self.refresh()
+        if hasattr(self, "trainer_panel"):
+            self.trainer_panel.refresh_songs()
         self.status_label.setText(tr("player.notes_saved"))
+        return True
+
 
     def toggle_recording(self):
         if self.bot.is_recording:
@@ -3194,11 +3224,11 @@ class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
 
     def _add_converted_song(self, content, suggested_name):
         sanitized = self.bot.sanitize_song(content)
-        if not sanitized.strip():
+        if not isinstance(sanitized, str) or not sanitized.strip():
             QtWidgets.QMessageBox.warning(
                 self, tr('ui.error'), tr('recording.empty')
             )
-            return
+            return False
 
         base_name = (suggested_name or "MIDI").strip() or "MIDI"
         existing = {name.casefold() for name, _song in self.bot.playlist}
@@ -3208,23 +3238,22 @@ class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
             name = f"{base_name} ({suffix})"
             suffix += 1
 
-        self.bot.playlist.append((name, sanitized))
-        self.bot.song_index = len(self.bot.playlist) - 1
-        self.bot.song_name = name
-        self.bot.song = sanitized
-        self.bot.note_index = 0
-        self.bot.frozen_note_index = 0
-        self.bot.progress = 0
-        self.bot._reset_ctrl_state()
-        self.bot._apply_song_profile()
+        candidate = [*self.bot.playlist, (name, sanitized)]
+        if not self.playlist_controller._commit_playlist(candidate):
+            QtWidgets.QMessageBox.warning(
+                self, tr('ui.error'), tr('playlist.save_failed')
+            )
+            return False
+
+        self.playlist_controller._on_song_selected(len(candidate) - 1)
         self._song_display_cache = None
         self._song_display_last_pos = -1
         self.refresh_list()
         self.trainer_panel.refresh_songs()
-        self._save_playlist_silent()
         self.song_input.clear()
         self.refresh()
         self.status_label.setText(tr('converter.added', name=name))
+        return True
 
     def _apply_profile_to_ui(self):
         try:
@@ -3429,11 +3458,10 @@ class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
         try:
             data = self.playlist_store.load()
             if data is not None:
-                self.bot.playlist = [
-                    (str(d.get('name') or 'Song').strip() or 'Song',
-                        self.bot.sanitize_song(d.get('content') or d.get('song', '')))
-                    for d in data
-                ]
+                self.bot.playlist = normalize_playlist_entries(
+                    data,
+                    self.bot.sanitize_song,
+                )
             self._load_bundled_catalog()
             self.bot.song_index = 0
             if self.bot.playlist:
