@@ -76,6 +76,9 @@
 
 ### 🚧 Unreleased
 
+- Make the Python MIDI writer round half-ticks exactly like the Rust writer, preserving identical note timing across native and fallback builds.
+- Reject non-boolean conversion flags and validate conversion options before opening a MIDI file.
+
 - Treat MIDI note-off failures as playback-output failures; keep note references active until the driver accepts the release, and retain failed pitches from partial all-notes-off operations for retry.
 - Keep application note state active when a keyboard key-up fails; retry MIDI-wide and controller-owned key releases during global cleanup rather than silently clearing them.
 - Treat a failed synthetic Shift key-up as a fatal playback-output error; retry the tracked modifier during global cleanup rather than silently continuing with Shift held.
