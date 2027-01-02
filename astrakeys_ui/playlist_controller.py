@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable
 
 from PyQt6 import QtCore, QtWidgets
@@ -10,6 +11,8 @@ from astrakeys_core.playlist_library import (
     allocate_unique_song_name,
     filter_playlist_indices,
 )
+
+logger = logging.getLogger("AstraKeys.playlist")
 
 
 class PlaylistController(QtCore.QObject):
@@ -168,10 +171,7 @@ class PlaylistController(QtCore.QObject):
         errors = list(errors or [])
         if additions:
             candidate_playlist = valid_playlist + additions
-            host.bot.playlist = candidate_playlist
-            if not host._save_playlist_silent():
-                host.bot.playlist = original_playlist
-                host.refresh_list()
+            if not self._commit_playlist(candidate_playlist):
                 QtWidgets.QMessageBox.warning(
                     host,
                     self.translate("ui.error"),
@@ -237,8 +237,9 @@ class PlaylistController(QtCore.QObject):
             self.translate("songs.name_label"),
             text=default,
         )
-        if not ok or not name.strip():
-            name = default
+        if not ok:
+            return
+        name = name.strip() or default
 
         result = host.playlist_service.add_song(host.bot.playlist, name, text)
         if result.reason == "empty":
@@ -391,7 +392,8 @@ class PlaylistController(QtCore.QObject):
         host.bot.playlist = list(candidate)
         try:
             saved = bool(host._save_playlist_silent())
-        except (OSError, RuntimeError, TypeError, ValueError):
+        except Exception:
+            logger.exception("Could not persist candidate playlist; restoring previous model")
             saved = False
         if saved:
             return True
