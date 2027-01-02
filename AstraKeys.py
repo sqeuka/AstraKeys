@@ -1468,7 +1468,15 @@ class RobloxPianoBot(QtCore.QObject):
             self._active_midi_notes.pop(key, None)
 
     def release_all(self):
-        self._reset_ctrl_state()
+        try:
+            self._reset_ctrl_state()
+        except PlaybackOutputError:
+            logger.exception("Could not release synthetic Ctrl; retrying once")
+            try:
+                self._release_ctrl()
+            except PlaybackOutputError:
+                # Keep _ctrl_active set so a later stop/shutdown can retry.
+                logger.exception("Synthetic Ctrl remained held after cleanup retry")
         if self._shift_active:
             try:
                 self._release_shift()
@@ -1647,16 +1655,12 @@ class RobloxPianoBot(QtCore.QObject):
         Ctrl, все обычные ноты, все MIDI-ноты, все голоса audio.
         Вызывается из listener-потока в момент отпускания педали.
         """
-        if self._ctrl_active and self.keyboard:
-            try:
-                self.keyboard.release(self.keyboard_backend.key.ctrl_l)
-            except Exception:
-                pass
-            try:
-                self.keyboard.release(self.keyboard_backend.key.ctrl)
-            except Exception:
-                pass
-        self._ctrl_active = False
+        try:
+            self._release_ctrl()
+        except PlaybackOutputError:
+            # Do not clear ownership on failure. The later Stop/shutdown path
+            # can retry the exact Ctrl key-down that AstraKeys created.
+            logger.exception("Could not release synthetic Ctrl on pedal-up")
         with self._mistake_lock:
             for source_key in self._mistake_key_map:
                 self._mistake_stale_releases[source_key] = (
@@ -1799,19 +1803,33 @@ class RobloxPianoBot(QtCore.QObject):
 
     def _release_ctrl(self):
         """
-        Отпускает Ctrl ТОЛЬКО если мы его сами нажимали (_ctrl_active == True).
-        Не трогает Ctrl, если это была обычная нота — чтобы не слать
-        фантомные keyup-события, которые рвут состояние модификаторов в ОС.
+        Release only the Ctrl key-down owned by AstraKeys. Keep ownership when
+        the output backend fails so playback shutdown can retry the same key-up.
         """
-        if self._ctrl_active and self.keyboard:
-            try:
-                self.keyboard.release(self.keyboard_backend.key.ctrl_l)
-            except Exception:
-                pass
-            try:
-                self.keyboard.release(self.keyboard_backend.key.ctrl)
-            except Exception:
-                pass
+        if not self._ctrl_active:
+            return
+        if not self.keyboard:
+            raise PlaybackOutputError(
+                "Synthetic Ctrl is still marked active, but keyboard output is unavailable."
+            )
+        ctrl_key = getattr(
+            getattr(self.keyboard_backend, "key", None), "ctrl_l", None
+        )
+        if ctrl_key is None:
+            raise PlaybackOutputError(
+                "Synthetic Ctrl is still marked active, but the backend has no left Ctrl key."
+            )
+        try:
+            # Every AstraKeys Ctrl down is sent with ctrl_l; pair only that exact
+            # key-up. Sending a second generic Ctrl key-up can disturb physical
+            # modifier state and is not a valid recovery strategy.
+            self.keyboard.release(ctrl_key)
+        except PlaybackOutputError:
+            raise
+        except Exception as exc:
+            raise PlaybackOutputError(
+                f"Could not release synthetic Ctrl: {exc}"
+            ) from exc
         self._ctrl_active = False
 
     def _reset_ctrl_state(self):
