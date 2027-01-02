@@ -392,7 +392,7 @@ class PlaylistController(QtCore.QObject):
         host.bot.playlist = list(candidate)
         try:
             saved = bool(host._save_playlist_silent())
-        except Exception:  # noqa: BLE001 - persistence adapters may raise unexpected errors
+        except Exception:
             logger.exception("Could not persist candidate playlist; restoring previous model")
             saved = False
         if saved:
