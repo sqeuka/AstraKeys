@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Preserve synthetic Ctrl ownership when a key-up fails, stop playback instead of silently forgetting a potentially held modifier, and retry cleanup through the normal Stop/shutdown path.
+- Preserve synthetic Ctrl ownership when a key-up fails; retry via the controller's held-key ledger on pedal-up and Stop/shutdown, clearing bot state only after the controller confirms successful release.
 
 - Add a dense Timed Notes regression test proving no-pedal playback follows recorded timestamps at the selected speed without inserting BPM intervals.
 
