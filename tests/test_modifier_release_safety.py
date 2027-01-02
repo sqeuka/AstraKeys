@@ -56,7 +56,7 @@ def test_ctrl_release_success_clears_ownership_and_sends_one_matching_keyup():
 
 def test_ctrl_release_without_owned_key_is_a_noop():
     keyboard = FakeKeyboard()
-    host, ctrl_l = _ctrl_host(keyboard)
+    host, _ctrl_l = _ctrl_host(keyboard)
     host._ctrl_active = False
 
     BotGUI._release_ctrl(host)
