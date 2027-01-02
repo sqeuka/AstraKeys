@@ -32,12 +32,11 @@ class PlaylistBackupStore:
             return None
 
         # Microseconds avoid the common same-second overwrite case. Explicit
-        # timestamps remain stable for callers/tests, with suffixes providing
-        # collision safety when more than one snapshot shares that timestamp.
+        # timestamps remain stable for callers/tests. Atomic no-overwrite
+        # publication below also protects concurrent backup calls.
         stamp = timestamp or datetime.now().strftime("%Y%m%d_%H%M%S_%f")
         try:
             self.backup_dir.mkdir(parents=True, exist_ok=True)
-            destination = self._available_destination(stamp)
         except OSError as exc:
             logger.error(
                 "Could not prepare playlist backup in %s: %s",
@@ -48,8 +47,8 @@ class PlaylistBackupStore:
 
         temporary_path: Path | None = None
         try:
-            # Stage the snapshot in the destination directory, then publish it
-            # with one rename so readers never observe a partially copied JSON.
+            # Stage a complete snapshot in the destination directory. A hard
+            # link publishes the finished file only if its name is still free.
             with tempfile.NamedTemporaryFile(
                 mode="wb",
                 prefix=".playlist-backup-",
@@ -59,8 +58,16 @@ class PlaylistBackupStore:
             ) as handle:
                 temporary_path = Path(handle.name)
             shutil.copy2(source, temporary_path)
-            os.replace(temporary_path, destination)
-            temporary_path = None
+            destination = self._publish_without_overwrite(temporary_path, stamp)
+            try:
+                temporary_path.unlink()
+                temporary_path = None
+            except OSError as exc:
+                logger.warning(
+                    "Could not remove staged playlist backup %s: %s",
+                    temporary_path,
+                    exc,
+                )
         except OSError as exc:
             logger.error("Could not back up playlist %s: %s", source, exc)
             return None
@@ -99,15 +106,19 @@ class PlaylistBackupStore:
 
         return destination
 
-    def _available_destination(self, timestamp: str) -> Path:
-        """Return a non-existing backup path, suffixing repeated timestamps."""
-        base = self.backup_dir / f"playlist_{timestamp}.json"
-        if not base.exists():
-            return base
+    def _publish_without_overwrite(self, staged_path: Path, timestamp: str) -> Path:
+        """Atomically publish a complete snapshot under a unique timestamp name.
 
-        suffix = 1
-        while True:
-            candidate = self.backup_dir / f"playlist_{timestamp}_{suffix:03d}.json"
-            if not candidate.exists():
-                return candidate
-            suffix += 1
+        os.link() either creates the new directory entry or fails if another
+        writer has already claimed it. The retry loop removes the
+        check-then-replace race without exposing a partial JSON file.
+        """
+        for suffix in range(1_000_000):
+            suffix_text = "" if suffix == 0 else f"_{suffix:03d}"
+            candidate = self.backup_dir / f"playlist_{timestamp}{suffix_text}.json"
+            try:
+                os.link(staged_path, candidate)
+            except FileExistsError:
+                continue
+            return candidate
+        raise OSError("Could not allocate a unique playlist backup name.")
