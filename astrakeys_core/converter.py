@@ -76,6 +76,11 @@ def read_midi(
     use its dependency-free Python fallback. Python owns channel filtering,
     FIFO pairing, sustain behavior and the stable note tuple format.
     """
+    if not isinstance(include_drums, bool):
+        raise TypeError("include_drums must be a boolean")
+    if not isinstance(respect_sustain, bool):
+        raise TypeError("respect_sustain must be a boolean")
+
     midi_path = Path(path)
     try:
         native_events, file_end_time = parse_midi_file(midi_path)
@@ -331,6 +336,11 @@ class ConversionOptions:
     respect_sustain: bool = False
 
     def validate(self) -> None:
+        boolean_fields = ("rests", "include_drums", "respect_sustain")
+        for field in boolean_fields:
+            if not isinstance(getattr(self, field), bool):
+                raise TypeError(f"{field} must be a boolean.")
+
         float_fields = (
             ("bpm", "BPM"),
             ("chord_window_ms", "Окно аккорда"),
@@ -606,6 +616,7 @@ def convert_midi_file(
 ) -> ConversionResult:
     """Read and convert a MIDI/KAR file."""
     options = options or ConversionOptions()
+    options.validate()
     notes = read_midi(
         path,
         include_drums=options.include_drums,
