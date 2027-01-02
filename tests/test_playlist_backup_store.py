@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
+
 from astrakeys_platform.backups import PlaylistBackupStore
 
 
@@ -112,12 +115,58 @@ def test_backup_store_keeps_previous_snapshot_when_atomic_publish_fails(
     existing.write_text('{"songs": ["previous"]}', encoding="utf-8")
     source.write_text('{"songs": ["replacement"]}', encoding="utf-8")
 
-    def fail_replace(*_args, **_kwargs):
+    def fail_link(*_args, **_kwargs):
         raise OSError("simulated target lock")
 
-    monkeypatch.setattr(backups_module.os, "replace", fail_replace)
+    monkeypatch.setattr(backups_module.os, "link", fail_link)
 
     assert store.backup(source, timestamp="20261228_153000") is None
     assert existing.read_text(encoding="utf-8") == '{"songs": ["previous"]}'
     assert not list(backup_dir.glob("playlist_20261228_153000_*.json"))
     assert not list(backup_dir.glob(".playlist-backup-*.tmp"))
+
+
+
+def test_backup_store_publishes_unique_names_for_concurrent_same_timestamp_calls(
+    tmp_path,
+    monkeypatch,
+):
+    import astrakeys_platform.backups as backups_module
+
+    backup_dir = tmp_path / "backups"
+    store = PlaylistBackupStore(backup_dir)
+    first_source = tmp_path / "first.json"
+    second_source = tmp_path / "second.json"
+    first_source.write_text('{"songs": ["first"]}', encoding="utf-8")
+    second_source.write_text('{"songs": ["second"]}', encoding="utf-8")
+
+    original_copy = backups_module.shutil.copy2
+    both_staged = Barrier(2)
+
+    def synchronized_copy(source, destination):
+        result = original_copy(source, destination)
+        both_staged.wait(timeout=5)
+        return result
+
+    monkeypatch.setattr(backups_module.shutil, "copy2", synchronized_copy)
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        first_future = executor.submit(
+            store.backup, first_source, timestamp="20270102_120000"
+        )
+        second_future = executor.submit(
+            store.backup, second_source, timestamp="20270102_120000"
+        )
+        first = first_future.result(timeout=10)
+        second = second_future.result(timeout=10)
+
+    assert first is not None
+    assert second is not None
+    assert first != second
+    assert {
+        first.read_text(encoding="utf-8"),
+        second.read_text(encoding="utf-8"),
+    } == {
+        '{"songs": ["first"]}',
+        '{"songs": ["second"]}',
+    }
