@@ -102,3 +102,27 @@ def test_save_rejects_duplicate_shortcuts_with_different_modifier_order(tmp_path
 
     assert store.save(shortcuts) is False
     assert not path.exists()
+
+
+
+def test_conflict_detection_normalizes_whitespace_and_repeated_separators(tmp_path):
+    store = HotkeyStore(tmp_path / "hotkeys.json", DEFAULTS)
+    shortcuts = {
+        "toggle_play": "Ctrl + + Shift + F2",
+        "restart": "shift+ctrl+f2",
+        "next_song": "f8",
+    }
+
+    assert store.save(shortcuts) is False
+    assert not (tmp_path / "hotkeys.json").exists()
+
+
+def test_blank_shortcut_remains_available_as_a_disabled_binding(tmp_path):
+    path = tmp_path / "hotkeys.json"
+    path.write_text(
+        json.dumps({"toggle_play": "", "restart": "f2"}),
+        encoding="utf-8",
+    )
+    store = HotkeyStore(path, DEFAULTS)
+
+    assert store.load()["toggle_play"] == ""
