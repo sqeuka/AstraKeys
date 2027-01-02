@@ -76,6 +76,21 @@
 
 ### 🚧 Unreleased
 
+- Preserve synthetic Ctrl ownership when a key-up fails; retry via the controller's held-key ledger on pedal-up and Stop/shutdown, clearing bot state only after the controller confirms successful release.
+
+- Add a dense Timed Notes regression test proving no-pedal playback follows recorded timestamps at the selected speed without inserting BPM intervals.
+
+- Anchor no-pedal BPM playback to planned note-start deadlines to prevent cumulative tempo drift from per-note UI and dispatch overhead.
+- Prevent playlist backup snapshots from overwriting one another when created within the same second; stage backup files and publish them atomically.
+- Detect duplicate hotkey assignments independent of case and modifier order, reject conflicting captures/saves, and restore safe defaults for conflicting persisted settings.
+- Cancelled Add Song dialogs now leave the draft and playlist untouched; invalid saved playlist rows are skipped instead of aborting the entire load.
+- Make bulk imports roll back the playlist for unexpected storage exceptions, and commit converted MIDI songs before changing the active track.
+- Flush the note-list debounce before saving edits, preserve selected-note tracking while notes are inserted, detect timed notation entered in the editor, and reject marker-only timed songs.
+- Restore the previous current-song cursor and progress when saving an edited song fails; pass the application translator into the notes editor.
+- Make the Python MIDI writer round half-ticks exactly like the Rust writer, preserving identical note timing across native and fallback builds.
+- Reject non-boolean conversion flags and validate conversion options before opening a MIDI file.
+- Guarantee timed playback key-release and transport cleanup even when closing the native precision timer fails; log the timer error without skipping final release.
+
 - Treat MIDI note-off failures as playback-output failures; keep note references active until the driver accepts the release, and retain failed pitches from partial all-notes-off operations for retry.
 - Keep application note state active when a keyboard key-up fails; retry MIDI-wide and controller-owned key releases during global cleanup rather than silently clearing them.
 - Treat a failed synthetic Shift key-up as a fatal playback-output error; retry the tracked modifier during global cleanup rather than silently continuing with Shift held.

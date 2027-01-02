@@ -463,3 +463,96 @@ def test_timed_chord_does_not_send_unmodified_notes_when_ctrl_press_fails():
     assert host.pressed == []
     assert events == [("press", "ctrl"), ("release", "ctrl")]
     assert host._ctrl_active is False
+
+
+def test_timed_playback_releases_keys_when_precision_waiter_close_fails(
+    monkeypatch,
+    caplog,
+):
+    from astrakeys_app import playback_service
+
+    class BrokenCloseWaiter:
+        def wait_until(self, *_args, **_kwargs):
+            return True
+
+        def close(self):
+            raise OSError("simulated CloseHandle failure")
+
+    monkeypatch.setattr(
+        playback_service,
+        "PrecisionWaiter",
+        BrokenCloseWaiter,
+    )
+    host = FakePlaybackHost()
+
+    TimedPlaybackService.run(host)
+
+    assert host.pressed == ["q"]
+    assert host.released == ["q"]
+    assert host.active_keys == set()
+    assert host.release_all_calls == 1
+    assert host.is_playback is False
+    assert host.playback_paused is False
+    assert host._preview_active is False
+    assert host.gui_updates == 1
+    assert "Could not close the timed playback precision waiter" in caplog.text
+
+def test_no_pedal_timed_stream_follows_dense_recorded_deadlines_without_bpm_gaps(
+    monkeypatch,
+):
+    from astrakeys_app import playback_service
+    from astrakeys_core.notes import parse_timed_note_text
+
+    host = FakePlaybackHost()
+    host.auto_play_no_pedal = True
+    host.speed = 2.0
+    host.bpm = 60
+    host.playback_events = parse_timed_note_text(
+        "q {0g press} q {400g release} "
+        "w {410g press} w {800g release} "
+        "e {820g press} e {1200g release}"
+    )
+    assert [event["time"] for event in host.playback_events] == [
+        0.0, 0.04, 0.041, 0.08, 0.082, 0.12
+    ]
+    clock = {"now": 100.0}
+    deadlines = []
+    sleep_calls = []
+
+    class RecordingWaiter:
+        def wait_until(self, deadline, *, cancel_fn=None):
+            deadlines.append(float(deadline))
+            if cancel_fn is not None and cancel_fn():
+                return False
+            clock["now"] = max(clock["now"], float(deadline))
+            return True
+
+        def close(self):
+            return True
+
+    monkeypatch.setattr(
+        playback_service, "PrecisionWaiter", RecordingWaiter
+    )
+    monkeypatch.setattr(
+        playback_service.time, "perf_counter", lambda: clock["now"]
+    )
+    monkeypatch.setattr(
+        playback_service.time, "sleep", lambda seconds: sleep_calls.append(seconds)
+    )
+
+    TimedPlaybackService.run(host)
+
+    # Timed recordings use only recorded timestamps and speed. A 60 BPM
+    # setting must not insert the ordinary one-second note interval.
+    assert [round(deadline - 100.0, 6) for deadline in deadlines] == [
+        0.0,
+        0.020,
+        0.0205,
+        0.040,
+        0.041,
+        0.060,
+    ]
+    assert host.pressed == ["q", "w", "e"]
+    assert host.released == ["q", "w", "e"]
+    assert sleep_calls == []
+    assert host.is_playback is False

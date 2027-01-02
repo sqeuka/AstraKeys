@@ -72,3 +72,103 @@ def test_save_rejects_non_mapping_values(tmp_path):
         pass
     else:
         raise AssertionError("non-mapping hotkey settings must be rejected")
+
+
+def test_load_falls_back_to_defaults_when_shortcuts_collide_case_insensitively(tmp_path):
+    path = tmp_path / "hotkeys.json"
+    path.write_text(
+        json.dumps(
+            {
+                "toggle_play": "CTRL+F2",
+                "restart": "ctrl+f2",
+                "next_song": "f8",
+            }
+        ),
+        encoding="utf-8",
+    )
+    store = HotkeyStore(path, DEFAULTS)
+
+    assert store.load() == DEFAULTS
+
+
+def test_save_rejects_duplicate_shortcuts_with_different_modifier_order(tmp_path):
+    path = tmp_path / "hotkeys.json"
+    store = HotkeyStore(path, DEFAULTS)
+    shortcuts = {
+        "toggle_play": "ctrl+shift+f2",
+        "restart": "shift+CTRL+F2",
+        "next_song": "f8",
+    }
+
+    assert store.save(shortcuts) is False
+    assert not path.exists()
+
+
+
+def test_conflict_detection_normalizes_whitespace_and_repeated_separators(tmp_path):
+    store = HotkeyStore(tmp_path / "hotkeys.json", DEFAULTS)
+    shortcuts = {
+        "toggle_play": "Ctrl + + Shift + F2",
+        "restart": "shift+ctrl+f2",
+        "next_song": "f8",
+    }
+
+    assert store.save(shortcuts) is False
+    assert not (tmp_path / "hotkeys.json").exists()
+
+
+def test_blank_shortcut_remains_available_as_a_disabled_binding(tmp_path):
+    path = tmp_path / "hotkeys.json"
+    path.write_text(
+        json.dumps({"toggle_play": "", "restart": "f2"}),
+        encoding="utf-8",
+    )
+    store = HotkeyStore(path, DEFAULTS)
+
+    assert store.load()["toggle_play"] == ""
+
+
+
+def test_conflict_detection_ignores_unknown_tokens_the_runtime_ignores(tmp_path):
+    store = HotkeyStore(tmp_path / "hotkeys.json", DEFAULTS)
+    shortcuts = {
+        "toggle_play": "ctrl+f2",
+        "restart": "ctrl+unsupported+f2",
+        "next_song": "f8",
+    }
+
+    assert store.save(shortcuts) is False
+    assert not (tmp_path / "hotkeys.json").exists()
+
+
+
+def test_load_ignores_non_string_binding_and_keeps_its_default(tmp_path):
+    path = tmp_path / "hotkeys.json"
+    path.write_text(
+        json.dumps(
+            {
+                "toggle_play": 123,
+                "restart": None,
+                "next_song": "ctrl+n",
+            }
+        ),
+        encoding="utf-8",
+    )
+    store = HotkeyStore(path, DEFAULTS)
+
+    assert store.load() == {
+        "toggle_play": "f1",
+        "restart": "f2",
+        "next_song": "ctrl+n",
+    }
+
+
+def test_save_rejects_non_string_bindings(tmp_path):
+    store = HotkeyStore(tmp_path / "hotkeys.json", DEFAULTS)
+
+    try:
+        store.save({"toggle_play": None})
+    except TypeError:
+        pass
+    else:
+        raise AssertionError("non-string hotkey bindings must be rejected")
