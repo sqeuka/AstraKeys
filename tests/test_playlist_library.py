@@ -13,6 +13,7 @@ from astrakeys_core.playlist_library import (
     load_bundled_playlist,
     load_playlist_sources,
     merge_bundled_songs,
+    normalize_playlist_entries,
     song_fingerprint,
 )
 
@@ -186,3 +187,48 @@ def test_zip_import_rejects_excessive_archive_entry_count(tmp_path, monkeypatch)
 
     assert songs == []
     assert any("слишком много элементов" in error.lower() for error in errors)
+
+def test_normalize_saved_playlist_entries_skips_invalid_rows_and_keeps_legacy_song_field():
+    seen = []
+
+    def sanitize(content):
+        seen.append(content)
+        if content == "raise":
+            raise ValueError("invalid notes")
+        if content == "empty-after-sanitize":
+            return ""
+        return content.strip()
+
+    entries = [
+        {"name": "Valid", "content": "q w e"},
+        {"name": "Legacy", "song": "a s d"},
+        {"name": "Broken type", "content": 42, "song": None},
+        {"name": "Broken list", "content": ["q", "w"]},
+        {"name": "Invalid notes", "content": "raise"},
+        {"name": "Sanitized empty", "content": "empty-after-sanitize"},
+        {"name": ["not", "a", "title"], "content": "z x c"},
+        "not-an-object",
+        {"name": "Content fallback", "content": None, "song": "u i o"},
+    ]
+
+    assert normalize_playlist_entries(entries, sanitize) == [
+        ("Valid", "q w e"),
+        ("Legacy", "a s d"),
+        ("Song", "z x c"),
+        ("Content fallback", "u i o"),
+    ]
+    assert seen == [
+        "q w e",
+        "a s d",
+        "raise",
+        "empty-after-sanitize",
+        "z x c",
+        "u i o",
+    ]
+
+
+def test_normalize_saved_playlist_entries_requires_a_sanitizer():
+    import pytest
+
+    with pytest.raises(TypeError, match="sanitize"):
+        normalize_playlist_entries([], None)
