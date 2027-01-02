@@ -1542,6 +1542,12 @@ class RobloxPianoBot(QtCore.QObject):
                     logger.exception(
                         "The keyboard controller still owns keys after cleanup retry"
                     )
+                else:
+                    # The controller confirms that every synthetic key-up has
+                    # succeeded, so the bot-level Ctrl ownership is now clear.
+                    self._ctrl_active = False
+            else:
+                self._ctrl_active = False
 
     def play_chord(self, chord):
         if not chord:
@@ -1688,6 +1694,19 @@ class RobloxPianoBot(QtCore.QObject):
                 self.midi_service.all_notes_off()
             except Exception:
                 pass
+
+        # Pedal-up is an emergency release boundary. Retry any key-ups that
+        # failed above through the controller's authoritative held-key ledger.
+        controller_release_all = getattr(self.keyboard, "release_all", None)
+        if callable(controller_release_all):
+            try:
+                controller_release_all()
+            except PlaybackOutputError:
+                logger.exception(
+                    "Keyboard controller could not finish emergency pedal-up cleanup"
+                )
+            else:
+                self._ctrl_active = False
 
     def _pedal_watchdog(self, stop_event=None):
         """Watch for a missed physical pedal release on Windows."""
