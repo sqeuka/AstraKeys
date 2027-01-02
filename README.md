@@ -76,6 +76,9 @@
 
 ### 🚧 Unreleased
 
+- Flush the note-list debounce before saving edits, preserve selected-note tracking while notes are inserted, detect timed notation entered in the editor, and reject marker-only timed songs.
+- Restore the previous current-song cursor and progress when saving an edited song fails; pass the application translator into the notes editor.
+
 - Treat MIDI note-off failures as playback-output failures; keep note references active until the driver accepts the release, and retain failed pitches from partial all-notes-off operations for retry.
 - Keep application note state active when a keyboard key-up fails; retry MIDI-wide and controller-owned key releases during global cleanup rather than silently clearing them.
 - Treat a failed synthetic Shift key-up as a fatal playback-output error; retry the tracked modifier during global cleanup rather than silently continuing with Shift held.
