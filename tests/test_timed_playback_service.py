@@ -463,3 +463,36 @@ def test_timed_chord_does_not_send_unmodified_notes_when_ctrl_press_fails():
     assert host.pressed == []
     assert events == [("press", "ctrl"), ("release", "ctrl")]
     assert host._ctrl_active is False
+
+
+def test_timed_playback_releases_keys_when_precision_waiter_close_fails(
+    monkeypatch,
+    caplog,
+):
+    from astrakeys_app import playback_service
+
+    class BrokenCloseWaiter:
+        def wait_until(self, *_args, **_kwargs):
+            return True
+
+        def close(self):
+            raise OSError("simulated CloseHandle failure")
+
+    monkeypatch.setattr(
+        playback_service,
+        "PrecisionWaiter",
+        BrokenCloseWaiter,
+    )
+    host = FakePlaybackHost()
+
+    TimedPlaybackService.run(host)
+
+    assert host.pressed == ["q"]
+    assert host.released == ["q"]
+    assert host.active_keys == set()
+    assert host.release_all_calls == 1
+    assert host.is_playback is False
+    assert host.playback_paused is False
+    assert host._preview_active is False
+    assert host.gui_updates == 1
+    assert "Could not close the timed playback precision waiter" in caplog.text
