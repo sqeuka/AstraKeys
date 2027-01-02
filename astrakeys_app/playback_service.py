@@ -496,5 +496,11 @@ class TimedPlaybackService:
         except Exception:
             logger.exception("Timed playback worker failed while sending a key event")
         finally:
-            waiter.close()
-            finish_playback()
+            # Timer handle cleanup is best-effort: a CloseHandle failure must
+            # never prevent the transport from releasing its pressed keys.
+            try:
+                waiter.close()
+            except Exception:
+                logger.exception("Could not close the timed playback precision waiter")
+            finally:
+                finish_playback()
