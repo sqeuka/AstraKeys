@@ -17,8 +17,12 @@ def hotkey_identity(value: object) -> tuple[frozenset[str], str] | None:
     """Return a case/order-independent identity for a configured shortcut."""
     if not isinstance(value, str) or not value.strip():
         return None
+    # Runtime dispatch ignores empty tokens and treats surrounding whitespace
+    # as insignificant. Mirror that behavior here so malformed separators
+    # cannot bypass duplicate detection.
     parts = [part.strip().lower() for part in value.split("+")]
-    if not parts or any(not part for part in parts):
+    parts = [part for part in parts if part]
+    if not parts:
         return None
     return frozenset(parts[:-1]), parts[-1]
 
