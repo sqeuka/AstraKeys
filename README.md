@@ -76,6 +76,8 @@
 
 ### 🚧 Unreleased
 
+- Add a dense Timed Notes regression test proving no-pedal playback follows recorded timestamps at the selected speed without inserting BPM intervals.
+
 - Anchor no-pedal BPM playback to planned note-start deadlines to prevent cumulative tempo drift from per-note UI and dispatch overhead.
 - Prevent playlist backup snapshots from overwriting one another when created within the same second; stage backup files and publish them atomically.
 - Detect duplicate hotkey assignments independent of case and modifier order, reject conflicting captures/saves, and restore safe defaults for conflicting persisted settings.
