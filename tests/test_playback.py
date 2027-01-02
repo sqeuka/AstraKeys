@@ -461,13 +461,16 @@ def test_timed_schedule_uses_the_native_result_without_changing_event_metadata(
 
     captured = {}
 
-    def fake_native(events, *, speed, limit_seconds):
+    def fake_native(
+        events, *, speed, limit_seconds, include_event_indices=False
+    ):
         captured["events"] = list(events)
         captured["speed"] = speed
         captured["limit_seconds"] = limit_seconds
+        captured["include_event_indices"] = include_event_indices
         return [
-            (0.0, "w", "press", True),
-            (0.25, "q", "release", False),
+            (1, 0.0, "w", "press", True),
+            (0, 0.25, "q", "release", False),
         ]
 
     monkeypatch.setattr(playback, "_native_schedule_timed_events", fake_native)
@@ -487,12 +490,57 @@ def test_timed_schedule_uses_the_native_result_without_changing_event_metadata(
         ],
         "speed": 2.0,
         "limit_seconds": 3.0,
+        "include_event_indices": True,
     }
     assert [
-        (event.deadline_seconds, event.key, event.action, event.ctrl)
+        (
+            event.deadline_seconds,
+            event.key,
+            event.action,
+            event.ctrl,
+            event.source_index,
+        )
         for event in scheduled
     ] == [
-        (0.0, "w", "press", True),
-        (0.25, "q", "release", False),
+        (0.0, "w", "press", True, 1),
+        (0.25, "q", "release", False, 0),
     ]
 
+
+
+
+def test_pedal_schedule_keeps_original_event_indexes_after_discarding_note_off():
+    events = [
+        {"time": 0.0, "key": "q", "action": "press"},
+        {"time": 0.1, "key": "q", "action": "release"},
+        {"time": 0.2, "key": "w", "action": "press"},
+        {"time": 0.3, "key": "w", "action": "release"},
+    ]
+
+    scheduled = build_pedal_playback_schedule(events)
+
+    assert [(event.key, event.action, event.source_index) for event in scheduled] == [
+        ("q", "press", 0),
+        ("w", "press", 2),
+    ]
+
+
+def test_python_timed_schedule_keeps_original_indexes_after_seek(monkeypatch):
+    from astrakeys_core import playback
+
+    monkeypatch.setattr(
+        playback, "_native_schedule_timed_events", lambda *_args, **_kwargs: None
+    )
+    scheduled = build_timed_playback_schedule(
+        [
+            {"time": 0.0, "key": "q", "action": "press"},
+            {"time": 0.1, "key": "q", "action": "release"},
+            {"time": 0.2, "key": "w", "action": "press"},
+        ],
+        start_index=1,
+    )
+
+    assert [(event.key, event.action, event.source_index) for event in scheduled] == [
+        ("q", "release", 1),
+        ("w", "press", 2),
+    ]

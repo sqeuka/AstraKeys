@@ -21,6 +21,7 @@ from astrakeys_core.notes import (
     previous_note_position,
 )
 from astrakeys_core.playback import no_pedal_timing
+from astrakeys_platform.keyboard import PlaybackOutputError
 
 logger = logging.getLogger("AstraKeys.song_playback")
 
@@ -50,6 +51,7 @@ class SongPlaybackHost(Protocol):
     _current_chord_ctrl: bool
     mode: int
     _force_release_all: bool
+    _song_generation: int
 
     def _consume_restart_request(self) -> bool: ...
     def _consume_skip_request(self) -> int: ...
@@ -74,8 +76,13 @@ class SongPlaybackHost(Protocol):
         *,
         pedal_bound: bool,
         cancel_fn: Callable[[], bool] | None = None,
+        expected_pedal_generation: int | None = None,
     ) -> dict[str, Any]: ...
-    def _wait_pedal_release(self, timeout: float = 10.0) -> None: ...
+    def _wait_pedal_release(
+        self,
+        timeout: float | None = None,
+        cancel_fn: Callable[[], bool] | None = None,
+    ) -> None: ...
     def _wait_until(
         self, deadline: float, cancelled: Callable[[], bool]
     ) -> None: ...
@@ -102,11 +109,41 @@ class SongPlaybackService:
 
         if should_stop():
             return
-        time.sleep(0.5)
+        # Start dispatching immediately; focus/target validation happens before
+        # the worker is launched, so an arbitrary half-second sleep is harmful.
         current_chord = None
         current_note_delays = {}
+        current_chord_ctrl = False
+        song_generation = int(getattr(host, "_song_generation", 0) or 0)
+
+        def song_changed() -> bool:
+            return int(getattr(host, "_song_generation", 0) or 0) != song_generation
+
+        def sync_song_change() -> bool:
+            nonlocal song_generation, current_chord, current_note_delays
+            nonlocal current_chord_ctrl
+            latest_generation = int(getattr(host, "_song_generation", 0) or 0)
+            if latest_generation == song_generation:
+                return False
+            # Selection invalidates the previous chord even when the pedal is
+            # still held. Release using the old chord's captured modifier state;
+            # UI profile reset may already have changed host._current_chord_ctrl.
+            if current_chord:
+                host._release_active_chord(
+                    current_chord, ctrl=current_chord_ctrl
+                )
+            current_chord = None
+            current_note_delays = {}
+            current_chord_ctrl = False
+            host._release_ctrl()
+            host._force_release_all = False
+            song_generation = latest_generation
+            return True
+
         while not should_stop():
             try:
+                if sync_song_change():
+                    continue
                 if host.song.startswith(TIMED_MARKER):
                     time.sleep(0.1)
                     continue
@@ -114,7 +151,7 @@ class SongPlaybackService:
                 if host.is_playback:
                     if current_chord:
                         host._release_active_chord(
-                            current_chord, ctrl=host._current_chord_ctrl
+                            current_chord, ctrl=current_chord_ctrl
                         )
                         current_chord = None
                         current_note_delays = {}
@@ -128,7 +165,7 @@ class SongPlaybackService:
                     host.progress = 0
                     if current_chord:
                         host._release_active_chord(
-                            current_chord, ctrl=host._current_chord_ctrl
+                            current_chord, ctrl=current_chord_ctrl
                         )
                         current_chord = None
                         current_note_delays = {}
@@ -140,7 +177,7 @@ class SongPlaybackService:
                 if not host.playing:
                     if current_chord:
                         host._release_active_chord(
-                            current_chord, ctrl=host._current_chord_ctrl
+                            current_chord, ctrl=current_chord_ctrl
                         )
                         current_chord = None
                         current_note_delays = {}
@@ -152,7 +189,7 @@ class SongPlaybackService:
                     host.progress = 100
                     if current_chord:
                         host._release_active_chord(
-                            current_chord, ctrl=host._current_chord_ctrl
+                            current_chord, ctrl=current_chord_ctrl
                         )
                         current_chord = None
                         current_note_delays = {}
@@ -229,16 +266,25 @@ class SongPlaybackService:
                     host._frozen_loop(chord, no_ctrl, with_ctrl)
                     continue
 
-                pedal_was_down = bool(host.hold_star)
+                chord_auto_play_no_pedal = bool(host.auto_play_no_pedal)
+                chord_randomized_no_pedal = (
+                    chord_auto_play_no_pedal and host.mode == 2
+                )
+                # The selected mode is authoritative. A physically held pedal
+                # does not turn automatic playback back into pedal mode.
+                pedal_was_down = (
+                    bool(host.hold_star) if not chord_auto_play_no_pedal else False
+                )
                 pedal_generation = host._pedal_generation
                 no_pedal_deadline = None
                 no_pedal_tap_seconds = None
-                if host.auto_play_no_pedal and not pedal_was_down:
+                if chord_auto_play_no_pedal:
                     beat_interval, no_pedal_tap_seconds = no_pedal_timing(
                         host.bpm, host.speed
                     )
                     no_pedal_deadline = time.perf_counter() + beat_interval
                 host._current_chord_ctrl = bool(with_ctrl)
+                current_chord_ctrl = bool(with_ctrl)
                 if host.mode != 2:
                     host._record_event(chord, "press", ctrl=bool(with_ctrl))
 
@@ -246,15 +292,47 @@ class SongPlaybackService:
                     no_ctrl,
                     with_ctrl,
                     pedal_bound=pedal_was_down,
-                    cancel_fn=lambda: (
+                    expected_pedal_generation=(
+                        pedal_generation if pedal_was_down else None
+                    ),
+                    cancel_fn=lambda auto_mode=chord_auto_play_no_pedal: (
                         should_stop()
                         or not host.playing
                         or host.restart
                         or host.freeze_note
                         or host._force_release_all
+                        or song_changed()
+                        or bool(host.auto_play_no_pedal) != auto_mode
                     ),
                 )
                 if not current_note_delays:
+                    if sync_song_change():
+                        continue
+                    # If the pedal mode changed while a randomized chord was
+                    # waiting to start, keep the same note position and retry
+                    # it under the newly selected mode instead of skipping it.
+                    if (
+                        bool(host.auto_play_no_pedal) != chord_auto_play_no_pedal
+                    ):
+                        host._release_ctrl()
+                        host._force_release_all = False
+                        continue
+                    # A pedal-up racing the key dispatch means the current
+                    # note has not started yet. Keep its index and wait for
+                    # the next pedal-down instead of silently skipping it.
+                    if (
+                        not chord_auto_play_no_pedal
+                        and (
+                            not host.hold_star
+                            or host._pedal_generation != pedal_generation
+                        )
+                        and host.playing
+                        and not host.restart
+                        and not should_stop()
+                    ):
+                        host._release_ctrl()
+                        host._force_release_all = False
+                        continue
                     if host.freeze_note and host.playing and not host.restart:
                         host._frozen_loop(chord, no_ctrl, with_ctrl)
                         continue
@@ -266,10 +344,13 @@ class SongPlaybackService:
                     continue
 
                 current_chord = list(current_note_delays)
+                current_chord_ctrl = bool(with_ctrl)
+                if sync_song_change():
+                    continue
                 if host._force_release_all:
                     host._force_release_all = False
                     host._release_active_chord(
-                        current_chord, ctrl=host._current_chord_ctrl
+                        current_chord, ctrl=current_chord_ctrl
                     )
                     current_chord = None
                     current_note_delays = {}
@@ -279,20 +360,33 @@ class SongPlaybackService:
 
                 host._release_ctrl()
                 # Pedal-triggered note timing is independent of the no-pedal BPM timer.
-                def wait_cancelled(generation: int = pedal_generation) -> bool:
+                def wait_cancelled(
+                    generation: int = pedal_generation,
+                    auto_mode: bool = chord_auto_play_no_pedal,
+                ) -> bool:
                     return (
                         should_stop()
                         or (not host.playing) or host.restart
-                        or host.freeze_note or host.hold_star
+                        or host.freeze_note
                         or host._force_release_all
-                        or host._pedal_generation != generation
+                        or song_changed()
+                        or (
+                            not auto_mode
+                            and host._pedal_generation != generation
+                        )
+                        or bool(host.auto_play_no_pedal) != auto_mode
                     )
-                if host.hold_star and not (
-                    pedal_was_down and host._pedal_generation != pedal_generation
+                if (
+                    not chord_auto_play_no_pedal
+                    and host.hold_star
+                    and not (
+                        pedal_was_down
+                        and host._pedal_generation != pedal_generation
+                    )
                 ):
                     pedal_was_down = True
-                    host._wait_pedal_release(timeout=10.0)
-                elif host.auto_play_no_pedal and not pedal_was_down:
+                    host._wait_pedal_release(cancel_fn=wait_cancelled)
+                elif chord_auto_play_no_pedal:
                     if no_pedal_deadline is None:
                         beat_interval, no_pedal_tap_seconds = no_pedal_timing(
                             host.bpm, host.speed
@@ -307,52 +401,50 @@ class SongPlaybackService:
                     )
                     host._wait_until(tap_deadline, wait_cancelled)
 
-                    if host.hold_star:
-                        pedal_was_down = True
-                        host._wait_pedal_release(timeout=10.0)
-                    elif (
-                        host._pedal_generation != pedal_generation
-                        and host._pedal_released_at is not None
-                    ):
-                        pedal_was_down = True
-                    else:
-                        if current_chord:
-                            host._release_active_chord(
-                                current_chord, ctrl=host._current_chord_ctrl
-                            )
-                            current_chord = None
-                            current_note_delays = {}
+                    # In no-pedal mode the physical pedal is deliberately
+                    # ignored. It must not turn a BPM-timed song back into
+                    # pedal-controlled playback after the user disabled it.
+                    if current_chord:
+                        host._release_active_chord(
+                            current_chord, ctrl=current_chord_ctrl
+                        )
+                        current_chord = None
+                        current_note_delays = {}
 
-                        # Wait the remainder of the beat only after releasing
-                        # the note, so the tempo controls rhythm rather than hold.
-                        host._wait_until(no_pedal_deadline, wait_cancelled)
-                        if host.hold_star:
-                            pedal_was_down = True
-                            host._wait_pedal_release(timeout=10.0)
-                        elif (
-                            host._pedal_generation != pedal_generation
-                            and host._pedal_released_at is not None
-                        ):
-                            pedal_was_down = True
+                    # Wait the remainder of the beat only after releasing the
+                    # note, so tempo controls rhythm rather than key hold.
+                    host._wait_until(no_pedal_deadline, wait_cancelled)
+
+                if sync_song_change():
+                    continue
 
                 if host._force_release_all:
                     host._force_release_all = False
 
                 if current_chord:
-                    if host.mode == 2 and not pedal_was_down:
-                        # Randomized key-up offsets belong only to no-pedal mode.
-                        # With a pedal, pedal-up is the sole release authority.
+                    mode_changed_during_chord = (
+                        bool(host.auto_play_no_pedal)
+                        != chord_auto_play_no_pedal
+                    )
+                    if chord_randomized_no_pedal and not mode_changed_during_chord:
+                        # Randomized key-up offsets belong only to chords that
+                        # stayed in automatic/no-pedal mode for their lifetime.
                         host._release_chord_with_delays(
                             current_note_delays,
                             release_origin=time.perf_counter(),
                             cancel_fn=wait_cancelled,
                         )
                     else:
+                        # Pedal mode and live mode transitions release at once;
+                        # the physical pedal remains the hold authority only
+                        # while the selected mode has not changed.
                         host._release_active_chord(
-                            current_chord, ctrl=host._current_chord_ctrl
+                            current_chord, ctrl=current_chord_ctrl
                         )
                     current_chord = None
                     current_note_delays = {}
+                if sync_song_change():
+                    continue
                 # F6 нажали посреди аккорда: аккорд доиграл и отпустился,
                 # но позицию НЕ двигаем — входим в ручной режим.
                 if host.freeze_note and host.playing and not host.restart:
@@ -364,13 +456,75 @@ class SongPlaybackService:
                     host.progress = int(host.note_index * 100 / len(host.song))
                 host._gui_update()
 
-            except Exception as e:  # noqa: BLE001 - recover playback loop and release active keys
+            except PlaybackOutputError as exc:
+                # A failed key/MIDI/audio note-on is not a harmless transient
+                # state update. Continuing would advance or retry a song while
+                # telling the UI that notes were emitted successfully.
+                logger.error("Playback output failed; stopping transport: %s", exc)
+                host.playing = False
+                if current_chord:
+                    try:
+                        host._release_active_chord(
+                            current_chord, ctrl=current_chord_ctrl
+                        )
+                    except Exception:
+                        logger.exception(
+                            "Could not release active chord after output failure"
+                        )
+                    current_chord = None
+                    current_note_delays = {}
+                try:
+                    host.release_all()
+                except Exception:
+                    logger.exception("Could not release notes after output failure")
+                host._force_release_all = False
+                try:
+                    host._log_play_end()
+                    host._gui_update()
+                except Exception:
+                    logger.exception(
+                        "Could not refresh state after playback output failure"
+                    )
+                break
+            except Exception as e:  # noqa: BLE001 - recover non-output state errors
                 logger.error(f"Main loop error: {e}")
+                # A target-only output failure must stop playback rather than
+                # retrying forever against a closed/minimized Roblox window.
+                # This also prevents a later foreground app from receiving notes.
+                targeted_keyboard = getattr(host, "keyboard", None)
+                if getattr(targeted_keyboard, "requires_target_window", False):
+                    host.playing = False
+                    if current_chord:
+                        try:
+                            host._release_active_chord(
+                                current_chord, ctrl=current_chord_ctrl
+                            )
+                        except Exception:
+                            logger.exception(
+                                "Could not release active Roblox chord after target loss"
+                            )
+                        current_chord = None
+                        current_note_delays = {}
+                    try:
+                        host._release_ctrl()
+                    except Exception:
+                        logger.exception("Could not release modifiers after Roblox target loss")
+                    try:
+                        host.release_all()
+                    except Exception:
+                        logger.exception("Could not release notes after Roblox target loss")
+                    try:
+                        host._log_play_end()
+                        host._gui_update()
+                    except Exception:
+                        logger.exception("Could not refresh state after Roblox target loss")
+                    break
+
                 # Гарантированно отпускаем всё, чтобы не залип ни Ctrl, ни нота
                 if current_chord:
                     try:
                         host._release_active_chord(
-                            current_chord, ctrl=host._current_chord_ctrl
+                            current_chord, ctrl=current_chord_ctrl
                         )
                     except Exception:
                         logger.exception(
@@ -386,7 +540,7 @@ class SongPlaybackService:
         if current_chord:
             try:
                 host._release_active_chord(
-                    current_chord, ctrl=host._current_chord_ctrl
+                    current_chord, ctrl=current_chord_ctrl
                 )
             except Exception:
                 logger.exception("Could not release active chord during shutdown")

@@ -4,6 +4,8 @@ import logging
 import threading
 from typing import Any
 
+from .keyboard import PlaybackOutputError
+
 _DEFAULT = object()
 logger = logging.getLogger("AstraKeys.midi")
 
@@ -88,13 +90,22 @@ class MidiOutputService:
             return
         try:
             self._port.send_message([0x80, int(note), 0])
-        except Exception as exc:  # noqa: BLE001 - device can disappear during release
-            logger.debug("Could not release MIDI note %s: %s", note, exc)
+        except Exception as exc:
+            raise PlaybackOutputError(
+                f"Could not release MIDI note {note}: {exc}"
+            ) from exc
 
     def _close_locked(self) -> None:
         if self._port is not None:
             for note in tuple(self._note_counts):
-                self._send_note_off_locked(note)
+                try:
+                    self._send_note_off_locked(note)
+                except PlaybackOutputError:
+                    # Port replacement/close is final cleanup. We cannot retry
+                    # after closing this device, but must still close it.
+                    logger.exception(
+                        "Could not release MIDI note %s while closing port", note
+                    )
             try:
                 self._port.close_port()
             except Exception as exc:  # noqa: BLE001 - device can disappear during close
@@ -120,14 +131,31 @@ class MidiOutputService:
         velocity_number = max(1, min(127, velocity_number))
         with self._lock:
             if self._port is None:
-                return
+                raise PlaybackOutputError(
+                    "MIDI output is enabled, but no output port is open."
+                )
             count = self._note_counts.get(note_number, 0)
             if count == 0:
                 try:
                     self._port.send_message([0x90, note_number, velocity_number])
-                except Exception as exc:  # noqa: BLE001 - device can disappear during playback
-                    logger.debug("Could not send MIDI note %s: %s", note_number, exc)
-                    return
+                except Exception as exc:
+                    # A failed driver call may have sent the note-on partially.
+                    # Keep a provisional reference until a compensating note-off
+                    # succeeds, so a later global cleanup can retry it.
+                    self._note_counts[note_number] = 1
+                    try:
+                        self._send_note_off_locked(note_number)
+                    except PlaybackOutputError:
+                        logger.exception(
+                            "Could not compensate a partially sent MIDI note %s; "
+                            "keeping it active for cleanup retry",
+                            note_number,
+                        )
+                    else:
+                        self._note_counts.pop(note_number, None)
+                    raise PlaybackOutputError(
+                        f"Could not send MIDI note {note_number}: {exc}"
+                    ) from exc
             self._note_counts[note_number] = count + 1
 
     def note_off(self, note: int | None) -> None:
@@ -141,9 +169,13 @@ class MidiOutputService:
             return
         with self._lock:
             if self._port is None:
-                return
+                raise PlaybackOutputError(
+                    "Cannot release a MIDI note because no output port is open."
+                )
             count = self._note_counts.get(note_number, 0)
             if count <= 1:
+                # Preserve the held-note reference if key-up fails so a later
+                # all-notes-off/cleanup call can retry the same MIDI release.
                 self._send_note_off_locked(note_number)
                 self._note_counts.pop(note_number, None)
             else:
@@ -154,6 +186,17 @@ class MidiOutputService:
             if self._port is None:
                 self._note_counts.clear()
                 return
+            failures = []
             for note in tuple(self._note_counts):
-                self._send_note_off_locked(note)
-            self._note_counts.clear()
+                try:
+                    self._send_note_off_locked(note)
+                except PlaybackOutputError as exc:
+                    failures.append((note, exc))
+                else:
+                    self._note_counts.pop(note, None)
+            if failures:
+                note, error = failures[0]
+                raise PlaybackOutputError(
+                    f"Could not release {len(failures)} MIDI note(s); "
+                    f"the first failed note was {note}: {error}"
+                ) from error

@@ -32,6 +32,7 @@ class FakeHost:
         self._current_chord_ctrl = False
         self.mode = 0
         self._force_release_all = False
+        self._song_generation = 0
         self.restart_request = False
         self.skip_request = 0
         self.press_result = {"q": {"delay": 0}}
@@ -90,15 +91,26 @@ class FakeHost:
     def _record_event(self, chord, action, ctrl=False):
         self.calls.append(("record", tuple(chord), action, ctrl))
 
-    def _press_chord_groups(self, no_ctrl, with_ctrl, *, pedal_bound, cancel_fn=None):
+    def _press_chord_groups(
+        self, no_ctrl, with_ctrl, *, pedal_bound, cancel_fn=None,
+        expected_pedal_generation=None,
+    ):
         self.calls.append(("press", tuple(no_ctrl), tuple(with_ctrl), pedal_bound))
+        if (
+            pedal_bound
+            and expected_pedal_generation is not None
+            and expected_pedal_generation != self._pedal_generation
+        ):
+            return {}
         return self.press_result
 
-    def _wait_pedal_release(self, timeout=10.0):
+    def _wait_pedal_release(self, timeout=10.0, cancel_fn=None):
         self.calls.append(("wait_pedal", timeout))
         if self.stop_on_pedal_wait and self.stop_event is not None:
             self.stop_event.set()
-        self.hold_star = False
+        if cancel_fn is None or not cancel_fn():
+            self.hold_star = False
+            self._pedal_generation += 1
 
     def _wait_until(self, deadline, cancelled):
         self.calls.append(("wait_until", deadline, cancelled()))
@@ -287,3 +299,186 @@ def test_delayed_mode_pedal_release_ignores_randomized_key_up_timing(monkeypatch
     assert any(call[0] == "release_chord" for call in host.calls)
     assert not any(call[0] == "release_delays" for call in host.calls)
     assert not any(call[0] == "wait_until" for call in host.calls)
+
+
+
+def test_switching_from_pedal_to_auto_releases_current_chord_and_uses_bpm_for_next():
+    stop_event = _event()
+    host = FakeHost(song="q w", stop_event=stop_event)
+    host.auto_play_no_pedal = False
+    host.hold_star = True
+    original_press = host._press_chord_groups
+
+    def press_then_switch(
+        no_ctrl, with_ctrl, *, pedal_bound, cancel_fn=None,
+        expected_pedal_generation=None,
+    ):
+        host.press_result = {no_ctrl[0]: {"delay": 0}} if no_ctrl else {}
+        result = original_press(
+            no_ctrl, with_ctrl, pedal_bound=pedal_bound, cancel_fn=cancel_fn,
+            expected_pedal_generation=expected_pedal_generation,
+        )
+        if no_ctrl == ["q"]:
+            host.auto_play_no_pedal = True
+        return result
+
+    host._press_chord_groups = press_then_switch
+    host.stop_on_wait_until = True
+
+    playback.SongPlaybackService.run(host, stop_event=stop_event)
+
+    presses = [call for call in host.calls if call[0] == "press"]
+    assert presses[0] == ("press", ("q",), (), True)
+    assert presses[1] == ("press", ("w",), (), False)
+    assert sum(call[0] == "wait_pedal" for call in host.calls) == 1
+    assert any(call[0] == "wait_until" for call in host.calls)
+
+
+def test_automatic_mode_ignores_a_physically_held_pedal():
+    stop_event = _event()
+    host = FakeHost(song="q", stop_event=stop_event)
+    host.auto_play_no_pedal = True
+    host.hold_star = True
+    host.stop_on_wait_until = True
+
+    playback.SongPlaybackService.run(host, stop_event=stop_event)
+
+    presses = [call for call in host.calls if call[0] == "press"]
+    assert presses == [("press", ("q",), (), False)]
+    assert not any(call[0] == "wait_pedal" for call in host.calls)
+    assert any(call[0] == "wait_until" for call in host.calls)
+
+
+def test_switching_from_auto_to_pedal_during_random_note_start_retries_same_note(
+    monkeypatch,
+):
+    stop_event = _event()
+    host = FakeHost(song="q", stop_event=stop_event)
+    host.auto_play_no_pedal = True
+    host.hold_star = False
+    first_attempt = True
+    attempts = []
+
+    def press_chord(
+        no_ctrl, with_ctrl, *, pedal_bound, cancel_fn=None,
+        expected_pedal_generation=None,
+    ):
+        nonlocal first_attempt
+        attempts.append((tuple(no_ctrl), pedal_bound))
+        if first_attempt:
+            first_attempt = False
+            host.auto_play_no_pedal = False
+            return {}
+        host.press_result = {no_ctrl[0]: {"delay": 0}}
+        return host.press_result
+
+    host._press_chord_groups = press_chord
+
+    def pedal_down(_seconds):
+        host.hold_star = True
+        host._pedal_generation += 1
+
+    monkeypatch.setattr(playback.time, "sleep", pedal_down)
+    host.stop_on_pedal_wait = True
+
+    playback.SongPlaybackService.run(host, stop_event=stop_event)
+
+    assert attempts == [(("q",), False), (("q",), True)]
+    assert any(call[0] == "wait_pedal" for call in host.calls)
+
+
+
+def test_switching_song_releases_old_chord_and_resumes_from_new_track(monkeypatch):
+    stop_event = _event()
+    host = FakeHost(song="q", stop_event=stop_event)
+    host.auto_play_no_pedal = True
+    host.hold_star = False
+    host.stop_on_wait_until = True
+    first_press = True
+
+    def switch_track_on_first_press(
+        no_ctrl, with_ctrl, *, pedal_bound, cancel_fn=None,
+        expected_pedal_generation=None,
+    ):
+        nonlocal first_press
+        host.calls.append(("press", tuple(no_ctrl), tuple(with_ctrl), pedal_bound))
+        if first_press:
+            first_press = False
+            host.song = "w"
+            host.note_index = 0
+            host._song_generation += 1
+        return {key: {"delay": 0} for key in (*no_ctrl, *with_ctrl)}
+
+    host._press_chord_groups = switch_track_on_first_press
+    monkeypatch.setattr(playback, "no_pedal_timing", lambda _bpm, _speed: (0.01, 0.001))
+
+    playback.SongPlaybackService.run(host, stop_event=stop_event)
+
+    presses = [call for call in host.calls if call[0] == "press"]
+    released = [call for call in host.calls if call[0] == "release_chord"]
+    assert presses == [
+        ("press", ("q",), (), False),
+        ("press", ("w",), (), False),
+    ]
+    assert released[0][1] == ("q",)
+    assert released[1][1] == ("w",)
+
+
+
+def test_fast_pedal_release_and_repress_retries_the_same_note():
+    stop_event = _event()
+    host = FakeHost(song="q", stop_event=stop_event)
+    host.auto_play_no_pedal = False
+    host.hold_star = True
+    attempts = []
+
+    def press_with_pedal_edge(
+        no_ctrl, with_ctrl, *, pedal_bound, cancel_fn=None,
+        expected_pedal_generation=None,
+    ):
+        attempts.append(expected_pedal_generation)
+        if len(attempts) == 1:
+            # Simulate a complete pedal-up/down cycle between the service's
+            # initial read and the actual guarded key dispatch.
+            host._pedal_generation += 1
+            return {}
+        return {"q": {"delay": 0}}
+
+    host._press_chord_groups = press_with_pedal_edge
+    host.stop_on_pedal_wait = True
+
+    playback.SongPlaybackService.run(host, stop_event=stop_event)
+
+    assert attempts == [0, 1]
+    assert any(call[0] == "release_chord" for call in host.calls)
+    assert any(call[0] == "wait_pedal" for call in host.calls)
+
+
+def test_switch_to_pedal_releases_started_randomized_auto_chord_immediately(
+    monkeypatch,
+):
+    stop_event = _event()
+    host = FakeHost(song="q", stop_event=stop_event)
+    host.auto_play_no_pedal = True
+    host.hold_star = False
+    host.mode = 2
+    host.stop_on_wait_until = True
+
+    def press_then_switch(no_ctrl, with_ctrl, *, pedal_bound, cancel_fn=None,
+                          expected_pedal_generation=None):
+        host.press_result = {"q": {"delay": 0.02}}
+        result = host.press_result
+        host.auto_play_no_pedal = False
+        host.hold_star = True
+        host._pedal_generation += 1
+        return result
+
+    host._press_chord_groups = press_then_switch
+    monkeypatch.setattr(
+        playback, "no_pedal_timing", lambda _bpm, _speed: (0.01, 0.001)
+    )
+
+    playback.SongPlaybackService.run(host, stop_event=stop_event)
+
+    assert any(call[0] == "release_chord" for call in host.calls)
+    assert not any(call[0] == "release_delays" for call in host.calls)

@@ -33,6 +33,7 @@ class BuilderHost(QtWidgets.QWidget):
             is_playback=False,
             next_song=lambda: self.calls.append("next_song"),
             stop_playback=lambda: self.calls.append("stop_playback"),
+            stop_transport=lambda: self.calls.append("stop_transport"),
             toggle_playback_pause=lambda: self.calls.append("pause"),
         )
 
@@ -85,6 +86,9 @@ class BuilderHost(QtWidgets.QWidget):
 
     def _open_custom_theme(self):
         self.calls.append(("_open_custom_theme",))
+
+    def _apply_theme(self, theme_key):
+        self.calls.append(("_apply_theme", (theme_key,), {}))
 
     def set_main_section(self, section):
         self.calls.append(("section", section))
@@ -140,7 +144,7 @@ def test_build_main_window_constructs_all_sections_and_major_controls():
         == QtWidgets.QToolButton.ToolButtonPopupMode.InstantPopup
     )
     assert [action.text() for action in host.theme_btn.menu().actions()] == [
-        "titlebar.theme_tooltip", "titlebar.custom_theme"
+        "theme.gold", "theme.graphite", "theme.light"
     ]
     assert host.playlist_tabs.count() == 2
     assert host.shared_search_type.count() == 3
@@ -202,7 +206,103 @@ def test_home_cards_are_the_only_section_navigation():
     assert host.root_view_stack.currentWidget() is host.home_page
     assert host.findChild(QtWidgets.QLabel, "app_title").isHidden()
 
-    host.theme_menu_actions["cycle"].trigger()
-    assert host.calls[-1][0] == "_cycle_theme"
-    host.theme_menu_actions["custom"].trigger()
-    assert host.calls[-1][0] == "_open_custom_theme"
+    host.theme_menu_actions["graphite"].trigger()
+    assert host.calls[-1] == ("_apply_theme", ("graphite",), {})
+    host.theme_menu_actions["light"].trigger()
+    assert host.calls[-1] == ("_apply_theme", ("light",), {})
+
+
+def test_player_surface_hides_note_entry_until_requested_and_groups_extra_actions():
+    _app()
+    host = BuilderHost()
+
+    _build(host, flavor="full")
+
+    assert host.note_input_panel.isHidden()
+    assert host.roblox_only_checkbox.isHidden()
+    assert host.play_btn.text() == "▶ player.btn_play"
+    assert host.play_btn.minimumWidth() >= 180
+    assert host.target_status_label.objectName() == "target_status"
+    assert host.playlist_manage_btn.menu() is host.playlist_actions_menu
+    assert host.more_controls_btn.menu() is host.more_controls_menu
+    assert [action.text() for action in host.more_controls_menu.actions()] == [
+        "player.freeze_label",
+        "player.next_song_tooltip",
+        "player.next_mode_tooltip",
+        "player.record_tooltip",
+        "player.playback_tooltip",
+    ]
+
+    host.more_controls_menu.actions()[2].trigger()
+    assert host.calls[-1][0] == "next_mode"
+
+    host.note_input_toggle_btn.click()
+    assert not host.note_input_panel.isHidden()
+    host.note_input_toggle_btn.click()
+    assert host.note_input_panel.isHidden()
+
+
+def test_playlist_management_menu_runs_existing_actions_without_icon_grid():
+    _app()
+    host = BuilderHost()
+
+    _build(host, flavor="lite")
+
+    action_names = [action.text() for action in host.playlist_actions_menu.actions()]
+    assert action_names == [
+        "playlist.action_remove",
+        "playlist.action_rename",
+        "playlist.action_save",
+        "playlist.action_load",
+        "playlist.action_bulk",
+    ]
+    host.playlist_actions_menu.actions()[0].trigger()
+    assert host.calls[-1][0] == "remove_song"
+
+
+
+def test_trainer_exposes_one_primary_action_and_groups_secondary_tools():
+    _app()
+    host = BuilderHost()
+
+    _build(host, flavor="full")
+
+    assert host.trainer_record_btn.property("role") == "primary"
+    assert host.trainer_record_btn.minimumWidth() >= 180
+    assert host.trainer_more_btn.menu() is host.trainer_more_menu
+    assert [action.text() for action in host.trainer_more_menu.actions()] == [
+        "playlist.manage_recordings",
+        "playlist.history",
+        "playlist.overlay",
+        "playlist.hotkeys",
+    ]
+    assert all(
+        button.isHidden()
+        for button in (
+            host.manage_btn,
+            host.history_btn,
+            host.overlay_btn,
+            host.hotkeys_btn,
+        )
+    )
+
+    host.trainer_more_menu.actions()[0].trigger()
+    assert host.calls[-1][0] == "load_and_play"
+
+
+
+def test_roblox_only_output_toggle_is_visible_when_target_backend_exists():
+    _app()
+    host = BuilderHost()
+    target_backend = SimpleNamespace(available=True)
+    states = []
+    host.bot.roblox_keyboard = target_backend
+    host.bot.roblox_only_output = False
+    host.bot.set_roblox_only_output = states.append
+
+    _build(host, flavor="full")
+
+    assert not host.roblox_only_checkbox.isHidden()
+    assert host.roblox_only_checkbox.isChecked() is False
+    host.roblox_only_checkbox.click()
+    assert states == [True]

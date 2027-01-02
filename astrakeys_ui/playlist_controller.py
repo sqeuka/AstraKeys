@@ -317,6 +317,9 @@ class PlaylistController(QtCore.QObject):
             host.bot.song = ""
             host.bot.note_index = 0
             host.bot.playback_start_index = 0
+            notify_song_changed = getattr(host.bot, "_notify_song_changed", None)
+            if callable(notify_song_changed):
+                notify_song_changed()
             host.song_display.clear()
         elif removing_current:
             host.bot.playing = False
@@ -328,6 +331,9 @@ class PlaylistController(QtCore.QObject):
             host.bot.frozen_note_index = 0
             host.bot.playback_start_index = 0
             host.bot.progress = 0
+            notify_song_changed = getattr(host.bot, "_notify_song_changed", None)
+            if callable(notify_song_changed):
+                notify_song_changed()
             host.bot._reset_ctrl_state()
             host.bot._apply_song_profile()
 
@@ -416,20 +422,41 @@ class PlaylistController(QtCore.QObject):
             return
         if row == host.bot.song_index:
             return
-        host.bot._log_play_end()
-        if host.bot.is_playback:
-            host.bot.stop_playback()
-        host.bot.playing = False
-        host.bot.song_index = row
-        host.bot.song_name, host.bot.song = host.bot.playlist[row]
-        host.bot.note_index = 0
-        host.bot.frozen_note_index = 0
-        host.bot.progress = 0
-        host.bot.playback_start_index = 0
-        host.bot._reset_ctrl_state()
-        host.bot._apply_song_profile()
-        if host.bot.current_transpose != host.bot.initial_transpose:
-            host.bot._handle_transpose(host.bot.initial_transpose)
+        was_active = bool(host.bot.playing or host.bot.is_playback)
+        select_song = getattr(host.bot, "select_song", None)
+        if callable(select_song):
+            # Switching the selected row while playing continues from the new
+            # track's beginning; idle selection remains idle.
+            if not select_song(row, continue_playback=was_active):
+                # If the previous Timed Notes worker is still stopping, keep
+                # the visible selection consistent with the song still owned
+                # by the transport.
+                if hasattr(host, "song_list"):
+                    signals_were_blocked = host.song_list.blockSignals(True)
+                    try:
+                        host.song_list.setCurrentRow(host.bot.song_index)
+                    finally:
+                        host.song_list.blockSignals(signals_were_blocked)
+                return
+        else:
+            # Compatibility for minimal test doubles and legacy integrations.
+            host.bot._log_play_end()
+            if host.bot.is_playback:
+                host.bot.stop_playback()
+            host.bot.playing = False
+            host.bot.song_index = row
+            host.bot.song_name, host.bot.song = host.bot.playlist[row]
+            host.bot.note_index = 0
+            host.bot.frozen_note_index = 0
+            host.bot.progress = 0
+            host.bot.playback_start_index = 0
+            notify_song_changed = getattr(host.bot, "_notify_song_changed", None)
+            if callable(notify_song_changed):
+                notify_song_changed()
+            host.bot._reset_ctrl_state()
+            host.bot._apply_song_profile()
+            if host.bot.current_transpose != host.bot.initial_transpose:
+                host.bot._handle_transpose(host.bot.initial_transpose)
         host._apply_profile_to_ui()
 
 

@@ -15,9 +15,11 @@ class FakeController:
 class FakeListener:
     instances: ClassVar[list["FakeListener"]] = []
 
-    def __init__(self, *, on_press, on_release):
+    def __init__(self, *, on_press, on_release, **kwargs):
         self.on_press = on_press
         self.on_release = on_release
+        self.win32_event_filter = kwargs.get("win32_event_filter")
+        self.suppressed_events = 0
         self.joined = False
         self.stop_called = False
         self.__class__.instances.append(self)
@@ -33,6 +35,9 @@ class FakeListener:
 
     def stop(self):
         self.stop_called = True
+
+    def suppress_event(self):
+        self.suppressed_events += 1
 
 
 class FakeKeyboardModule:
@@ -156,3 +161,56 @@ def test_backend_can_stop_an_active_listener_from_another_thread():
     assert not worker.is_alive()
     assert BlockingListener.instances[0].stop_called
     assert backend.stop_listening() is False
+
+
+
+def test_windows_listener_suppresses_only_events_selected_by_router_filter():
+    FakeListener.instances.clear()
+    backend = PynputKeyboardBackend(
+        keyboard_module=FakeKeyboardModule,
+        platform_name="Windows",
+    )
+    filtered = []
+
+    assert backend.supports_selective_suppression
+    backend.listen(
+        on_press=lambda _key: None,
+        on_release=lambda _key: None,
+        win32_event_filter=lambda message, data: filtered.append((message, data)) or True,
+    )
+
+    listener = FakeListener.instances[-1]
+    assert listener.win32_event_filter is not None
+    result = listener.win32_event_filter(0x0100, {"vkCode": 0xBD})
+    assert result is False
+    assert listener.suppressed_events == 1
+    assert filtered == [(0x0100, {"vkCode": 0xBD})]
+
+
+
+def test_injected_keyboard_events_are_hidden_from_router_but_not_suppressed_system_wide():
+    FakeListener.instances.clear()
+    backend = PynputKeyboardBackend(
+        keyboard_module=FakeKeyboardModule,
+        platform_name="Windows",
+    )
+    backend.listen(
+        on_press=lambda _key: None,
+        on_release=lambda _key: None,
+        win32_event_filter=lambda _message, _data: False,
+    )
+
+    listener = FakeListener.instances[-1]
+    physical_pass = listener.win32_event_filter(
+        0x0100, SimpleNamespace(flags=0, vkCode=0x51)
+    )
+    injected_pass = listener.win32_event_filter(
+        0x0100, SimpleNamespace(flags=0x10, vkCode=0x51)
+    )
+
+    # True propagates a normal physical key to the listener callback.
+    # False hides an injected event from the callback while leaving it in
+    # the system input stream (unlike suppress_event).
+    assert physical_pass is True
+    assert injected_pass is False
+    assert listener.suppressed_events == 0

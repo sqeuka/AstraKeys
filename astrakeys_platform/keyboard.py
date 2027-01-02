@@ -5,6 +5,7 @@ throughout the playback engine. Platform-specific implementations can replace
 this adapter without changing note scheduling or recording logic.
 """
 
+import logging
 import os
 import platform
 from collections.abc import Callable, Mapping
@@ -17,7 +18,13 @@ from .keyboard_permissions import (
     load_macos_permission_probes,
 )
 
+logger = logging.getLogger("AstraKeys.keyboard")
+
 _DEFAULT_KEYBOARD_MODULE = object()
+
+
+class PlaybackOutputError(RuntimeError):
+    """Raised when an output device fails to emit a playback note."""
 
 
 class KeyboardBackend(Protocol):
@@ -34,6 +41,7 @@ class KeyboardBackend(Protocol):
         *,
         on_press: Callable[[Any], Any],
         on_release: Callable[[Any], Any],
+        win32_event_filter: Callable[[int, Any], bool] | None = None,
     ) -> bool: ...
 
     def permission_status(self) -> KeyboardPermissionReport: ...
@@ -102,6 +110,13 @@ class PynputKeyboardBackend:
         return self.key is not None and callable(self._listener_factory)
 
     @property
+    def supports_selective_suppression(self) -> bool:
+        return (
+            self._platform_name.casefold() in {"windows", "nt"}
+            and self.listener_available
+        )
+
+    @property
     def available(self) -> bool:
         return self.controller_available and self.listener_available
 
@@ -110,6 +125,7 @@ class PynputKeyboardBackend:
         *,
         on_press: Callable[[Any], Any],
         on_release: Callable[[Any], Any],
+        win32_event_filter: Callable[[int, Any], bool] | None = None,
     ) -> bool:
         """Run the global listener until it is stopped.
 
@@ -120,10 +136,44 @@ class PynputKeyboardBackend:
         if not self.listener_available:
             return False
 
-        listener = self._listener_factory(
-            on_press=on_press,
-            on_release=on_release,
-        )
+        listener_kwargs: dict[str, Any] = {
+            "on_press": on_press,
+            "on_release": on_release,
+        }
+        listener_ref: dict[str, Any] = {}
+        if callable(win32_event_filter) and self.supports_selective_suppression:
+            def filter_windows_event(message: int, data: Any) -> bool:
+                should_suppress_system_wide = bool(
+                    win32_event_filter(message, data)
+                )
+                if should_suppress_system_wide:
+                    listener = listener_ref.get("listener")
+                    suppress = getattr(listener, "suppress_event", None)
+                    if callable(suppress):
+                        # Pynput raises its internal suppression signal here;
+                        # the low-level hook blocks the physical pedal key from
+                        # reaching Roblox or any other foreground application.
+                        suppress()
+                    else:
+                        logger.error(
+                            "The keyboard listener cannot suppress a configured pedal key."
+                        )
+                    # Hide it from this listener as well. If the backend lacks
+                    # suppress_event, the physical key may still reach Windows.
+                    return False
+
+                # Pynput dispatches Controller/SendInput events back to listeners
+                # in the same process. Hide those synthetic events from our
+                # physical-key router while allowing them through to Roblox.
+                flags = int(getattr(data, "flags", 0) or 0)
+                # False hides injected events from this listener but still
+                # forwards them to Windows/Roblox. Physical keys reach callbacks.
+                return not bool(flags & 0x12)  # LLKHF_LOWER_IL_INJECTED | LLKHF_INJECTED
+
+            listener_kwargs["win32_event_filter"] = filter_windows_event
+
+        listener = self._listener_factory(**listener_kwargs)
+        listener_ref["listener"] = listener
         with self._listener_lock:
             self._active_listener = listener
         try:

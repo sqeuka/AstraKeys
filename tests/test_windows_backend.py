@@ -14,7 +14,9 @@ class FakeWin32Gui:
             6: {"title": "Desktop", "visible": True, "minimized": False, "bounds": (0, 0, 100, 100), "class": "Progman"},
         }
         self.activated = []
+        self.posted = []
         self.foreground_result = True
+        self.foreground_handle = 1
 
     def EnumWindows(self, callback, extra):
         for handle in self.windows:
@@ -43,7 +45,15 @@ class FakeWin32Gui:
 
     def SetForegroundWindow(self, handle):
         self.activated.append(("focus", handle))
+        if self.foreground_result:
+            self.foreground_handle = handle
         return self.foreground_result
+
+    def GetForegroundWindow(self):
+        return self.foreground_handle
+
+    def PostMessage(self, handle, message, wparam, lparam):
+        self.posted.append((handle, message, wparam, lparam))
 
 
 class FakeUser32:
@@ -150,6 +160,23 @@ def test_physical_key_backend_maps_keys_and_detects_pressed_state():
     assert set(user32.calls).issubset(
         {0xBD, ord("A"), backend._VK_SHIFT, backend._VK_CONTROL, backend._VK_MENU}
     )
+
+
+
+def test_physical_pedal_poll_ignores_keyboard_modifiers():
+    user32 = FakeUser32(pressed={0xBD, 0x10})
+    backend = WindowsKeyStateBackend(user32=user32, platform_name="Windows")
+
+    # Character matching distinguishes '-' from shifted '_'.
+    assert backend.any_pressed({"-"}) is False
+    # The pedal watchdog matches the physical key regardless of Shift.
+    assert backend.any_physical_pressed({"-"}) is True
+
+    shifted_symbol = FakeUser32(pressed={ord("1")})
+    symbol_backend = WindowsKeyStateBackend(
+        user32=shifted_symbol, platform_name="Windows"
+    )
+    assert symbol_backend.any_physical_pressed({"!"}) is True
 
 
 def test_physical_key_backend_returns_false_when_no_configured_key_is_down():
@@ -309,3 +336,50 @@ def test_window_backend_reports_dwm_hresult_failure(monkeypatch):
     ) is False
     assert [item[1] for item in api.attributes] == [35, 36]
 
+
+
+
+def test_window_backend_posts_message_to_explicit_handle_without_activation():
+    gui = FakeWin32Gui()
+    backend = WindowsWindowBackend(
+        win32gui=gui,
+        win32con=SimpleNamespace(SW_RESTORE=9),
+        platform_name="Windows",
+    )
+
+    assert backend.post_message(1, 0x0100, 0x41, 1) is True
+    assert gui.posted == [(1, 0x0100, 0x41, 1)]
+    assert gui.activated == []
+
+
+def test_window_backend_rejects_invalid_handle_and_postmessage_errors():
+    gui = FakeWin32Gui()
+    backend = WindowsWindowBackend(
+        win32gui=gui,
+        win32con=SimpleNamespace(SW_RESTORE=9),
+        platform_name="Windows",
+    )
+
+    assert backend.post_message(999, 0x0100, 0x41, 1) is False
+    assert gui.posted == []
+
+    def fail_post(*_args):
+        raise OSError("window unavailable")
+
+    gui.PostMessage = fail_post
+    assert backend.post_message(1, 0x0100, 0x41, 1) is False
+    assert gui.activated == []
+
+
+
+def test_window_backend_reports_current_foreground_handle():
+    gui = FakeWin32Gui()
+    backend = WindowsWindowBackend(
+        win32gui=gui,
+        win32con=SimpleNamespace(SW_RESTORE=9),
+        platform_name="Windows",
+    )
+
+    assert backend.get_foreground_window() == 1
+    gui.foreground_handle = 2
+    assert backend.get_foreground_window() == 2

@@ -97,8 +97,23 @@ THEMES = {
         "#d0d0d0", "#ffffff", "#a8a8a8", "#0a0a0a", "#282828"),
 }
 
-BUILTIN_THEME_KEYS = tuple(THEMES)
-_BUILTIN_THEME_KEYS = frozenset(BUILTIN_THEME_KEYS)
+THEMES["graphite"] = _mk_theme(
+    "graphite", "theme.graphite", True,
+    "#11110f", "#191815", "#211f1a", "#2b2821", "#201e19",
+    "#f3ede2", "#b2a58f", "#786f60",
+    "#c49a63", "#dbb783", "#a77a45", "#17130e", "#40382d",
+)
+THEMES["light"] = _mk_theme(
+    "light", "theme.light", False,
+    "#f6f5f0", "#efeee7", "#ffffff", "#f1f3f1", "#ffffff",
+    "#263238", "#71808a", "#9aa8ad",
+    "#668f99", "#80aab0", "#4e7882", "#ffffff", "#dce5e3",
+)
+
+# Only these three palettes are presented in the simplified theme selector.
+# Older saved palettes remain readable for backwards-compatible preferences.
+BUILTIN_THEME_KEYS = ("gold", "graphite", "light")
+_BUILTIN_THEME_KEYS = frozenset(THEMES)
 
 _current_theme_key = "gold"
 
@@ -640,6 +655,26 @@ def build_qss(t):
         color: {t['text_dim']}; font-size: 8pt;
         font-family: 'Consolas', 'Courier New', monospace;
         background: transparent;
+    }}
+    QLabel#target_status {{
+        color: {t['text_muted']};
+        background: {t['bg_alt']};
+        border: 1px solid {t['border']};
+        border-radius: 8px;
+        padding: 6px 9px;
+        font-size: 8pt;
+        font-weight: 650;
+    }}
+    QLabel#target_status[targetState="ready"] {{
+        color: {t['success']};
+        border-color: {t['success']};
+        background: {t['accent_soft']};
+    }}
+    QLabel#target_status[targetState="missing"],
+    QLabel#target_status[targetState="minimized"],
+    QLabel#target_status[targetState="unavailable"] {{
+        color: {t['danger']};
+        border-color: {t['danger']};
     }}
     QTextEdit#song_display {{
         background: {t['input']};

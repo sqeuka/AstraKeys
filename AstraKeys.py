@@ -13,6 +13,7 @@ AstraKeys v1.5.4 — desktop music studio and Roblox piano player
 
 import os
 import sys
+from contextlib import nullcontext
 import time
 import threading
 import re
@@ -122,12 +123,20 @@ from astrakeys_platform.local_state import (
 from astrakeys_platform.backups import PlaylistBackupStore
 from astrakeys_platform.pedal import PedalStore
 from astrakeys_core.recording_session import RecordingSession
-from astrakeys_platform.keyboard import KeyboardBackend, PynputKeyboardBackend
+from astrakeys_platform.keyboard import (
+    KeyboardBackend,
+    PlaybackOutputError,
+    PynputKeyboardBackend,
+)
 from astrakeys_platform.keyboard_permissions import KeyboardPermissionReport
 from astrakeys_platform.midi import MidiOutputService
 from astrakeys_platform.recordings import RecordingIndexStore
 from astrakeys_platform.recording_files import RecordingFileStore
 from astrakeys_platform.windows import WindowsKeyStateBackend, WindowsWindowBackend
+from astrakeys_platform.roblox_input import (
+    RobloxFocusedKeyboardController,
+    RobloxInputTargetError,
+)
 from astrakeys_platform.windowing import create_window_backend
 from astrakeys_ui.hotkey_settings import HotkeySettingsDialog as _HotkeySettingsDialog
 from astrakeys_ui.play_history import PlayHistoryDialog as _PlayHistoryDialog
@@ -579,9 +588,32 @@ class RobloxPianoBot(QtCore.QObject):
         self.transport_controller = TransportController(self)
         self.settings_store = get_settings_store(SETTINGS_FILE)
         self.keyboard_backend = keyboard_backend or PynputKeyboardBackend()
-        self.keyboard = self.keyboard_backend.controller
-        # The GUI installs a queued Qt-signal callback while the trainer page is active.
+        # Roblox's game client may ignore background WM_KEY messages. The
+        # exclusive mode therefore uses normal keyboard input, but only while
+        # the verified Roblox Player HWND is the foreground window.
+        self.roblox_keyboard = (
+            RobloxFocusedKeyboardController(
+                WINDOWS_BACKEND,
+                self.keyboard_backend.controller,
+            )
+            if (
+                platform.system() == "Windows"
+                and keyboard_backend is None
+                and self.keyboard_backend.controller is not None
+            )
+            else None
+        )
+        # On Windows, default to the Roblox-bound controller so injected notes
+        # are never accidentally typed into whichever app happens to be focused.
+        self.roblox_only_output = self.roblox_keyboard is not None
+        self.keyboard = (
+            self.roblox_keyboard
+            if self.roblox_only_output
+            else self.keyboard_backend.controller
+        )
+        # GUI callbacks are installed after the Qt window is constructed.
         self.note_input_callback = None
+        self.hotkey_dispatch_callback = None
         permission_probe = getattr(self.keyboard_backend, "permission_status", None)
         self.keyboard_permission_report = (
             permission_probe()
@@ -612,6 +644,12 @@ class RobloxPianoBot(QtCore.QObject):
 
         self.song_index = 0
         self.song_name, self.song = self.playlist[self.song_index]
+        # Monotonic token used by the text playback worker to cancel an old
+        # chord immediately when a different playlist item becomes active.
+        self._song_generation = 0
+        # Serialize track replacement with the final key-dispatch step so an
+        # obsolete note cannot be emitted after a new playlist item is selected.
+        self._song_state_lock = threading.RLock()
         self.playing = False
         self.restart = False
         self.skip_notes = 0
@@ -663,12 +701,16 @@ class RobloxPianoBot(QtCore.QObject):
         self.audio_enabled = False
         self.audio_volume = 0.7
         self.auto_play_no_pedal = True
+        self._pedal_mode_generation = 0
         self.pedal_keys = set(DEFAULT_PEDAL_KEYS)
         self.pedal_store = PedalStore(PEDAL_FILE, DEFAULT_PEDAL_KEYS)
 
         # Ctrl-маркер '~'
         self._ctrl_pending = False
         self._ctrl_active = False
+        # Track only Shift injected by AstraKeys. Never release a user's
+        # physical Shift key unless this process successfully began holding it.
+        self._shift_active = False
         self._force_release_all = False
         self._active_midi_notes = {}       # key -> midi_note pressed (with ctrl offset)
         self._current_chord_ctrl = False   # ctrl flag of currently held chord
@@ -851,6 +893,17 @@ class RobloxPianoBot(QtCore.QObject):
         except Exception as e:
             logger.error(f"Save app settings error: {e}")
 
+    def set_play_with_pedal(self, enabled):
+        """Set pedal mode from the UI while keeping one source of truth."""
+        auto_play_no_pedal = not bool(enabled)
+        if auto_play_no_pedal == self.auto_play_no_pedal:
+            return False
+        self.auto_play_no_pedal = auto_play_no_pedal
+        self._pedal_mode_generation += 1
+        self.save_app_settings()
+        self._gui_update()
+        return True
+
     def load_pedal_settings(self):
         self.pedal_keys = self.pedal_store.load()
 
@@ -895,6 +948,19 @@ class RobloxPianoBot(QtCore.QObject):
     def set_gui_update_callback(self, cb):
         self.gui_update_callback = cb
 
+    def set_hotkey_dispatch_callback(self, callback):
+        """Install the GUI-thread dispatcher used by the global keyboard hook."""
+        self.hotkey_dispatch_callback = callback
+
+    def _queue_hotkey_action(self, matched_action):
+        """Hand global hotkeys to the GUI thread instead of mutating Qt state here."""
+        callback = self.hotkey_dispatch_callback
+        if callable(callback):
+            callback(str(matched_action))
+        else:
+            # Keep source-mode and headless tests usable before a GUI exists.
+            self._handle_hotkey_action(matched_action)
+
     def _gui_update(self):
         if self.gui_update_callback:
             self.gui_update_callback()
@@ -924,8 +990,15 @@ class RobloxPianoBot(QtCore.QObject):
                 while len(self._pedal_release_times) > 64:
                     oldest_generation = next(iter(self._pedal_release_times))
                     self._pedal_release_times.pop(oldest_generation, None)
-                # Immediate key-up is correct only in the no-delay mode.
-                if self.mode != 2:
+                # Immediate key-up is needed only while a playback engine
+                # owns the held chord. Stopping while the pedal is physically
+                # down still advances the generation, but must not leave a
+                # stale force-release flag for the next song.
+                if (
+                    not self.auto_play_no_pedal
+                    and self.mode != 2
+                    and (self.playing or self.is_playback)
+                ):
                     self._force_release_all = True
                     force_release = True
         if force_release:
@@ -972,6 +1045,8 @@ class RobloxPianoBot(QtCore.QObject):
                 time.sleep(press_hold)
                 self.keyboard.release(arrow)
                 time.sleep(gap)
+        except RobloxInputTargetError:
+            raise
         except Exception as e:
             logger.error(f"Transpose press error: {e}")
         self.current_transpose = target
@@ -1014,35 +1089,68 @@ class RobloxPianoBot(QtCore.QObject):
             if midi_note is not None:
                 self._active_midi_notes[key] = midi_note
             if self.audio_enabled and self.audio_player and midi_note is not None:
-                self.audio_player.note_on(midi_note)
+                try:
+                    self.audio_player.note_on(midi_note)
+                except Exception as exc:
+                    raise PlaybackOutputError(
+                        f"Audio note-on failed for {key!r}: {exc}"
+                    ) from exc
             if (self.midi_out_enabled and self.midi_service.available and self.midi_port
                     and midi_note is not None):
                 try:
                     self._midi_note_on(midi_note)
                     self.active_keys[key] = True
-                except Exception as e:
-                    logger.error(f"MIDI press error: {e}")
+                except Exception as exc:
+                    raise PlaybackOutputError(
+                        f"MIDI note-on failed for {key!r}: {exc}"
+                    ) from exc
                 return
             if not self.keyboard:
-                self.active_keys[key] = True
-                return
+                if (
+                    self.audio_enabled
+                    and self.audio_player
+                    and midi_note is not None
+                    and getattr(self.audio_player, "ok", True)
+                ):
+                    self.active_keys[key] = True
+                    return
+                raise PlaybackOutputError(
+                    "No keyboard output controller is available and no active "
+                    "audio or MIDI output can emit this note."
+                )
             base_key, needs_shift = get_keyboard_parts(key)
             if base_key is None:
                 return
             manage_shift = needs_shift and not raw
+            base_press_attempted = False
             try:
                 if manage_shift:
-                    self.keyboard.press(self.keyboard_backend.key.shift)
+                    self._press_shift()
+                # Only send a compensating key-up if this playback path actually
+                # attempted the corresponding key-down. A failed Shift press
+                # must not release a physical base key owned by the user.
+                base_press_attempted = True
                 self.keyboard.press(base_key)
                 self.active_keys[key] = True
-            except Exception as e:
-                logger.error(f"Press error: {e}")
+            except RobloxInputTargetError:
+                if base_press_attempted:
+                    try:
+                        self.keyboard.release(base_key)
+                    except Exception:
+                        logger.debug("Best-effort key cleanup failed for %s", key)
+                raise
+            except Exception as exc:
+                if base_press_attempted:
+                    try:
+                        self.keyboard.release(base_key)
+                    except Exception:
+                        logger.debug("Best-effort key cleanup failed for %s", key)
+                raise PlaybackOutputError(
+                    f"Keyboard press failed for {key!r}: {exc}"
+                ) from exc
             finally:
                 if manage_shift:
-                    try:
-                        self.keyboard.release(self.keyboard_backend.key.shift)
-                    except Exception:
-                        pass
+                    self._release_shift()
 
     def _press_chord(self, keys):
         """Press a group immediately, without artificial timing gaps."""
@@ -1059,16 +1167,12 @@ class RobloxPianoBot(QtCore.QObject):
             self._press_key_raw(key)
 
         if blacks and self.keyboard:
+            self._press_shift()
             try:
-                self.keyboard.press(self.keyboard_backend.key.shift)
-            except Exception as exc:
-                logger.error(f"Shift press error: {exc}")
-            for key in blacks:
-                self._press_key_raw(key)
-            try:
-                self.keyboard.release(self.keyboard_backend.key.shift)
-            except Exception:
-                pass
+                for key in blacks:
+                    self._press_key_raw(key)
+            finally:
+                self._release_shift()
         else:
             for key in blacks:
                 self._press_key_raw(key)
@@ -1150,31 +1254,50 @@ class RobloxPianoBot(QtCore.QObject):
             # Serialize the final pedal-generation check and the physical key
             # press against the listener's pedal-up handler. This closes the
             # last small race between checking the pedal and sending a key.
-            with self._pedal_state_lock:
-                if pedal_bound and (
-                    not self.hold_star
-                    or self._pedal_generation != pedal_generation
-                ):
-                    break
+            with getattr(self, "_song_state_lock", nullcontext()):
+                if should_cancel():
+                    self._release_ctrl()
+                    return active_delays
+                with self._pedal_state_lock:
+                    if pedal_bound and (
+                        not self.hold_star
+                        or self._pedal_generation != pedal_generation
+                    ):
+                        break
 
-                if needs_ctrl:
-                    if self.keyboard:
-                        try:
-                            self.keyboard.press(self.keyboard_backend.key.ctrl_l)
+                    if needs_ctrl:
+                        if self.keyboard:
+                            try:
+                                self.keyboard.press(self.keyboard_backend.key.ctrl_l)
+                                self._ctrl_active = True
+                            except RobloxInputTargetError:
+                                try:
+                                    self.keyboard.release(self.keyboard_backend.key.ctrl_l)
+                                except Exception:
+                                    logger.debug("Best-effort Ctrl cleanup failed")
+                                self._ctrl_active = False
+                                raise
+                            except Exception as exc:
+                                try:
+                                    self.keyboard.release(self.keyboard_backend.key.ctrl_l)
+                                except Exception:
+                                    logger.debug("Best-effort Ctrl cleanup failed")
+                                self._ctrl_active = False
+                                raise PlaybackOutputError(
+                                    f"Could not hold Ctrl for note {key!r}: {exc}"
+                                ) from exc
+                        else:
                             self._ctrl_active = True
-                        except Exception as exc:
-                            logger.error(f"Ctrl press error: {exc}")
-                            self._ctrl_active = False
                     else:
-                        self._ctrl_active = True
-                else:
-                    self._release_ctrl()
+                        self._release_ctrl()
 
-                self.press_key(key)
-                active_delays[key] = offset
-                self._record_event([key], "press", ctrl=needs_ctrl)
-                if needs_ctrl:
-                    self._release_ctrl()
+                    try:
+                        self.press_key(key)
+                        active_delays[key] = offset
+                        self._record_event([key], "press", ctrl=needs_ctrl)
+                    finally:
+                        if needs_ctrl:
+                            self._release_ctrl()
 
         self._release_ctrl()
         return active_delays
@@ -1212,31 +1335,75 @@ class RobloxPianoBot(QtCore.QObject):
                 self.release_key(key)
 
     def _press_chord_groups(
-        self, no_ctrl, with_ctrl, pedal_bound=None, cancel_fn=None
+        self, no_ctrl, with_ctrl, pedal_bound=None, cancel_fn=None,
+        expected_pedal_generation=None,
     ):
         """Press a chord and return {key: its individual x-second delay}."""
-        if self.mode == 2:
+        # Randomized key staggering is only meaningful for automatic playback.
+        # In pedal mode the physical pedal is the timing source: dispatch the
+        # entire chord immediately so a quick pedal-up cannot leave a partial
+        # chord behind.
+        if self.mode == 2 and not pedal_bound:
             return self._press_chord_with_delays(
                 no_ctrl, with_ctrl, pedal_bound=pedal_bound,
                 cancel_fn=cancel_fn,
             )
 
-        if no_ctrl:
-            self._press_chord(no_ctrl)
-        if with_ctrl:
-            if self.keyboard:
-                try:
-                    self.keyboard.press(self.keyboard_backend.key.ctrl_l)
+        def dispatch_chord():
+            if no_ctrl:
+                self._press_chord(no_ctrl)
+            if with_ctrl:
+                if self.keyboard:
+                    try:
+                        self.keyboard.press(self.keyboard_backend.key.ctrl_l)
+                        self._ctrl_active = True
+                        logger.info(f"CTRL↓ for '{''.join(with_ctrl)}'")
+                    except RobloxInputTargetError:
+                        try:
+                            self.keyboard.release(self.keyboard_backend.key.ctrl_l)
+                        except Exception:
+                            logger.debug("Best-effort Ctrl cleanup failed")
+                        self._ctrl_active = False
+                        raise
+                    except Exception as exc:
+                        try:
+                            self.keyboard.release(self.keyboard_backend.key.ctrl_l)
+                        except Exception:
+                            logger.debug("Best-effort Ctrl cleanup failed")
+                        self._ctrl_active = False
+                        raise PlaybackOutputError(
+                            f"Could not hold Ctrl for chord: {exc}"
+                        ) from exc
+                else:
                     self._ctrl_active = True
-                    logger.info(f"CTRL↓ for '{''.join(with_ctrl)}'")
-                except Exception as exc:
-                    logger.error(f"Ctrl press error: {exc}")
-                    self._ctrl_active = False
-            else:
-                self._ctrl_active = True
-            self._press_chord(with_ctrl)
-            self._release_ctrl()
-        return {key: 0.0 for key in [*no_ctrl, *with_ctrl]}
+                try:
+                    self._press_chord(with_ctrl)
+                finally:
+                    self._release_ctrl()
+            return {key: 0.0 for key in [*no_ctrl, *with_ctrl]}
+
+        # Song selection and output dispatch share this lock. The generation
+        # check is therefore linearized with replacing the playlist item: once
+        # selection completes, no key from the previous song can start.
+        with getattr(self, "_song_state_lock", nullcontext()):
+            if callable(cancel_fn) and cancel_fn():
+                return {}
+            if pedal_bound:
+                # The pedal edge handler and this dispatch share one lock. A
+                # stale pedal-down snapshot can never send a note after pedal-up.
+                with self._pedal_state_lock:
+                    if not self.hold_star:
+                        return {}
+                    if (
+                        expected_pedal_generation is not None
+                        and self._pedal_generation != expected_pedal_generation
+                    ):
+                        return {}
+                    if callable(cancel_fn) and cancel_fn():
+                        return {}
+                    return dispatch_chord()
+
+            return dispatch_chord()
 
     def release_key(self, key):
         if not key or not isinstance(key, str) or len(key) != 1:
@@ -1260,35 +1427,56 @@ class RobloxPianoBot(QtCore.QObject):
 
     def _release_key_direct(self, key):
         """Release one actual key after the mistake router has resolved it."""
-        midi_note = self._active_midi_notes.pop(key, key_to_midi(key))
+        midi_note = self._active_midi_notes.get(key, key_to_midi(key))
+        failures = []
+
         with self.lock:
+            # Release every enabled output path even if one backend fails. The
+            # note remains marked active until all required key-up events succeed.
             if self.audio_enabled and self.audio_player and midi_note is not None:
-                self.audio_player.note_off(midi_note)
-            if (self.midi_out_enabled and self.midi_service.available and self.midi_port
-                    and midi_note is not None):
+                try:
+                    self.audio_player.note_off(midi_note)
+                except Exception as exc:
+                    failures.append(("audio", exc))
+
+            if (
+                self.midi_out_enabled
+                and self.midi_service.available
+                and self.midi_port
+                and midi_note is not None
+            ):
                 try:
                     self._midi_note_off(midi_note)
-                    self.active_keys[key] = False
-                except Exception as e:
-                    logger.error(f"MIDI release error: {e}")
-                return
-            base_key, _ = get_keyboard_parts(key)
-            if base_key is None:
-                self.active_keys[key] = False
-                return
-            if not self.keyboard:
-                self.active_keys[key] = False
-                return
-            # A safe key-up is preferable to a potentially stuck note after
-            # an interrupted playback cycle.
-            try:
-                self.keyboard.release(base_key)
-            except Exception as e:
-                logger.error(f"Release error: {e}")
+                except Exception as exc:
+                    failures.append(("MIDI", exc))
+            else:
+                base_key, _ = get_keyboard_parts(key)
+                if base_key is not None and self.keyboard:
+                    try:
+                        self.keyboard.release(base_key)
+                    except Exception as exc:
+                        failures.append(("keyboard", exc))
+
+            if failures:
+                output_name, error = failures[0]
+                raise PlaybackOutputError(
+                    f"{output_name} note-off failed for {key!r}: {error}"
+                ) from error
+
             self.active_keys[key] = False
+            self._active_midi_notes.pop(key, None)
 
     def release_all(self):
         self._reset_ctrl_state()
+        if self._shift_active:
+            try:
+                self._release_shift()
+            except PlaybackOutputError:
+                logger.exception("Could not release synthetic Shift; retrying once")
+                try:
+                    self._release_shift()
+                except PlaybackOutputError:
+                    logger.exception("Synthetic Shift remained held after cleanup retry")
         with self._timers_lock:
             pending = list(self.pending_timers)
             self.pending_timers.clear()
@@ -1305,8 +1493,12 @@ class RobloxPianoBot(QtCore.QObject):
         if self.midi_out_enabled and self.midi_port:
             try:
                 self.midi_service.all_notes_off()
-            except Exception:
-                pass
+            except PlaybackOutputError:
+                logger.exception("Could not release all MIDI notes; retrying once")
+                try:
+                    self.midi_service.all_notes_off()
+                except PlaybackOutputError:
+                    logger.exception("MIDI notes remained held after cleanup retry")
         with self._mistake_lock:
             self._mistake_key_map.clear()
             self._mistake_key_ref_counts.clear()
@@ -1322,6 +1514,25 @@ class RobloxPianoBot(QtCore.QObject):
                             pass
             self.active_keys.clear()
             self._active_midi_notes.clear()
+
+        # The focused Roblox controller owns the authoritative set of
+        # injected key-down edges, including temporary Ctrl/Shift modifiers.
+        # Release any leftovers after the application-level note map is reset;
+        # failed key-ups remain tracked by the controller for a later retry.
+        controller_release_all = getattr(self.keyboard, "release_all", None)
+        if callable(controller_release_all):
+            try:
+                controller_release_all()
+            except PlaybackOutputError:
+                logger.exception(
+                    "The keyboard controller still owns keys after release_all; retrying once"
+                )
+                try:
+                    controller_release_all()
+                except PlaybackOutputError:
+                    logger.exception(
+                        "The keyboard controller still owns keys after cleanup retry"
+                    )
 
     def play_chord(self, chord):
         if not chord:
@@ -1347,12 +1558,21 @@ class RobloxPianoBot(QtCore.QObject):
             self._record_event(chord, "release", ctrl=ctrl)
             self.release_chord(chord)
 
-    def _wait_pedal_release(self, timeout=10.0):
-        """Wait for pedal-up; retain its exact edge timestamp for note release."""
-        started = time.perf_counter()
-        while (self.hold_star and self.playing
-                and not self.restart and not self.freeze_note):
-            if time.perf_counter() - started > timeout:
+    def _wait_pedal_release(self, timeout=None, cancel_fn=None):
+        """Wait for the physical pedal-up edge; an optional timeout is fail-safe only."""
+        started = time.perf_counter() if timeout is not None else None
+        while (
+            self.hold_star
+            and self.playing
+            and not self.restart
+            and not self.freeze_note
+            and not (callable(cancel_fn) and cancel_fn())
+        ):
+            if (
+                timeout is not None
+                and started is not None
+                and time.perf_counter() - started > timeout
+            ):
                 logger.warning(f"hold_star timeout ({timeout}s) — force release")
                 self._set_pedal_state(False)
                 break
@@ -1367,6 +1587,7 @@ class RobloxPianoBot(QtCore.QObject):
         stop / сменил песню.
         """
         _song = self.song
+        _song_generation = int(getattr(self, "_song_generation", 0) or 0)
         _idx = self.note_index
         _was_holding = False
         active_delays = {}
@@ -1374,14 +1595,24 @@ class RobloxPianoBot(QtCore.QObject):
                 and not self.restart and not self.is_playback
                 and self.skip_notes == 0
                 and self.song is _song
+                and int(getattr(self, "_song_generation", 0) or 0)
+                    == _song_generation
                 and self.note_index == _idx):
             if self.hold_star and not _was_holding:
                 press_generation = self._pedal_pressed_generation
                 if self.mode != 2:
                     self._record_event(chord, "press", ctrl=bool(with_ctrl))
                 active_delays = self._press_chord_groups(
-                    no_ctrl, with_ctrl, pedal_bound=True,
-                    cancel_fn=lambda: not self.playing or self.restart,
+                    no_ctrl,
+                    with_ctrl,
+                    pedal_bound=True,
+                    expected_pedal_generation=press_generation,
+                    cancel_fn=lambda generation=press_generation: (
+                        not self.playing
+                        or self.restart
+                        or not self.hold_star
+                        or self._pedal_generation != generation
+                    ),
                 )
                 # The pedal may have gone up while a delayed note was waiting.
                 # Finish that old cycle before reacting to a quick new press.
@@ -1462,24 +1693,108 @@ class RobloxPianoBot(QtCore.QObject):
         logger.info("pedal watchdog started")
         while stop_event is None or not stop_event.is_set():
             try:
-                if not self.playing:
-                    time.sleep(0.05)
+                # Timed Notes use is_playback instead of playing. Keep
+                # the physical state synchronized while either engine runs,
+                # and poll less frequently (but do not stop polling) at idle so
+                # a missed key-up cannot leave a stale pedal latch for next run.
+                active_playback = bool(self.playing or self.is_playback)
+                controller = getattr(self, "keyboard", None)
+                focus_check = getattr(controller, "is_target_focused", None)
+                if active_playback and callable(focus_check) and not focus_check():
+                    logger.warning(
+                        "Roblox lost foreground focus; stopping playback to avoid "
+                        "sending notes to another application."
+                    )
+                    self.stop_transport()
+                    time.sleep(0.01)
                     continue
 
-                any_down = monitor.any_pressed(self.pedal_keys)
+                physical_pedal_check = getattr(
+                    monitor, "any_physical_pressed", None
+                )
+                any_down = (
+                    physical_pedal_check(self.pedal_keys)
+                    if callable(physical_pedal_check)
+                    else monitor.any_pressed(self.pedal_keys)
+                )
                 if not any_down and self.hold_star:
                     logger.info("pedal watchdog: physical release detected")
                     self._set_pedal_state(False)
                 elif any_down and not self.hold_star:
                     self._set_pedal_state(True)
 
-                time.sleep(0.01)
+                time.sleep(0.01 if active_playback else 0.05)
             except Exception as exc:
                 logger.error("pedal watchdog loop error: %s", exc)
                 if stop_event is not None and stop_event.is_set():
                     break
                 time.sleep(0.1)
 
+
+    def _press_shift(self):
+        """Press and track only the synthetic Shift owned by AstraKeys."""
+        if not self.keyboard:
+            raise PlaybackOutputError(
+                "Cannot play a shifted note because keyboard output is unavailable."
+            )
+        shift_key = getattr(
+            getattr(self.keyboard_backend, "key", None), "shift", None
+        )
+        if shift_key is None:
+            raise PlaybackOutputError(
+                "The keyboard backend does not expose a Shift key."
+            )
+        if self._shift_active:
+            return
+
+        # Mark before the call: some drivers can raise after partially applying
+        # a key-down, so release_all must know that cleanup may be required.
+        self._shift_active = True
+        try:
+            self.keyboard.press(shift_key)
+        except PlaybackOutputError:
+            try:
+                self.keyboard.release(shift_key)
+            except Exception:
+                logger.debug("Best-effort Shift cleanup after press failure failed")
+            else:
+                self._shift_active = False
+            raise
+        except Exception as exc:
+            try:
+                self.keyboard.release(shift_key)
+            except Exception:
+                logger.debug("Best-effort Shift cleanup after press failure failed")
+            else:
+                self._shift_active = False
+            raise PlaybackOutputError(
+                f"Could not hold Shift for playback: {exc}"
+            ) from exc
+
+    def _release_shift(self):
+        """Release synthetic Shift or fail playback rather than leave it stuck."""
+        if not self._shift_active:
+            return
+        if not self.keyboard:
+            raise PlaybackOutputError(
+                "Synthetic Shift is still marked active, but keyboard output is unavailable."
+            )
+        shift_key = getattr(
+            getattr(self.keyboard_backend, "key", None), "shift", None
+        )
+        if shift_key is None:
+            raise PlaybackOutputError(
+                "Synthetic Shift is still marked active, but the backend has no Shift key."
+            )
+        try:
+            self.keyboard.release(shift_key)
+        except PlaybackOutputError:
+            raise
+        except Exception as exc:
+            raise PlaybackOutputError(
+                f"Could not release synthetic Shift: {exc}"
+            ) from exc
+        self._shift_active = False
 
     def _release_ctrl(self):
         """
@@ -1520,32 +1835,94 @@ class RobloxPianoBot(QtCore.QObject):
         self.play_history.append(entry)
         save_history(self.play_history)
 
-    def next_song(self):
-        n = len(self.playlist)
-        if n == 0:
-            return
-        with self.lock:
-            self._log_play_end()
-            old = self.song_index
-            found = False
-            for _ in range(n):
-                self.song_index = (self.song_index + 1) % n
-                if self.playlist[self.song_index][1]:
-                    self.song_name, self.song = self.playlist[self.song_index]
-                    self.note_index = 0
-                    self.frozen_note_index = 0
-                    self.progress = 0
-                    self._reset_ctrl_state()
-                    self._apply_song_profile()
-                    found = True
-                    break
-            if not found:
-                self.song_index = old
-                return
-        # Синхронизируем транспоз вне блокировки (может спать)
+    def _notify_song_changed(self):
+        """Invalidate any in-flight text chord from the previously selected song."""
+        self._song_generation = int(getattr(self, "_song_generation", 0)) + 1
+        return self._song_generation
+
+    def select_song(self, index, *, continue_playback=None):
+        """Select a playlist item and, when requested, continue from its beginning."""
+        try:
+            index = int(index)
+        except (TypeError, ValueError, OverflowError):
+            return False
+        if not 0 <= index < len(self.playlist):
+            return False
+        name, content = self.playlist[index]
+        if not isinstance(content, str) or not content.strip():
+            return False
+
+        was_text_playing = bool(self.playing)
+        was_timed_playing = bool(self.is_playback)
+        should_resume = (
+            was_text_playing or was_timed_playing
+            if continue_playback is None
+            else bool(continue_playback)
+        )
+        timed_worker_stopped = True
+        if was_timed_playing:
+            timed_worker_stopped = bool(self.stop_playback())
+            if not timed_worker_stopped:
+                logger.warning(
+                    "Song selection cancelled because the previous Timed Notes "
+                    "worker has not stopped; keeping the current song selected."
+                )
+                self._gui_update()
+                return False
+
+        self._log_play_end()
+        with getattr(self, "_song_state_lock", nullcontext()), self.lock:
+            # Stop the old text transport and publish the generation change
+            # before replacing song data. The worker checks both values and
+            # therefore cannot process a half-switched playlist state.
+            self.playing = False
+            self.freeze_note = False
+            self.restart = False
+            self.skip_notes = 0
+            self._force_release_all = False
+            self._notify_song_changed()
+            self.song_index = index
+            self.song_name = name
+            self.song = content
+            self.note_index = 0
+            self.frozen_note_index = 0
+            self.progress = 0
+            self.playback_start_index = 0
+            self._reset_ctrl_state()
+            self._apply_song_profile()
+
         if self.current_transpose != self.initial_transpose:
             self._handle_transpose(self.initial_transpose)
+
+        if should_resume and timed_worker_stopped:
+            if self.song.startswith(TIMED_MARKER):
+                events = parse_timed_note_text(self.song[len(TIMED_MARKER):])
+                if events:
+                    self.playback_events = events
+                    self._preview_active = False
+                    if not self.start_playback(start_index=0):
+                        logger.warning(
+                            "Selected timed song is ready but its previous playback "
+                            "worker has not exited yet; press Play to retry."
+                        )
+                else:
+                    logger.warning("Selected timed song contains no valid events.")
+            else:
+                with getattr(self, "_song_state_lock", nullcontext()):
+                    self.playing = True
+
         self._gui_update()
+        return True
+
+    def next_song(self):
+        count = len(self.playlist)
+        if count == 0:
+            return False
+        for offset in range(1, count + 1):
+            index = (self.song_index + offset) % count
+            if self.playlist[index][1]:
+                return self.select_song(index)
+        return False
 
     def _apply_song_profile(self):
         p = self.song_profiles.get(self.song_name)
@@ -1667,12 +2044,106 @@ class RobloxPianoBot(QtCore.QObject):
         if not self.load_recording(filepath):
             return False
         self._preview_active = True
-        self.start_playback(limit_seconds=seconds)
+        started = self.start_playback(limit_seconds=seconds)
+        if not started:
+            self._preview_active = False
+            return False
         return True
+
+    def _prepare_roblox_keyboard_target(self):
+        """Verify the Roblox target before playback without stealing focus for previews."""
+        controller = getattr(self, "keyboard", None)
+        requires_target = bool(
+            getattr(controller, "requires_target_window", False)
+        )
+        preview_active = bool(getattr(self, "_preview_active", False))
+
+        if preview_active:
+            # A preview must never pull the user away from another application.
+            # On Windows, still require Roblox to already own focus so normal
+            # SendInput cannot type into AstraKeys, a document, or another app.
+            if platform.system() != "Windows":
+                return (
+                    not requires_target
+                    or bool(getattr(controller, "target_available", False))
+                )
+
+            target_handle = WINDOWS_BACKEND.find_roblox_window()
+            if (
+                target_handle is None
+                or WINDOWS_BACKEND.get_foreground_window() != target_handle
+            ):
+                logger.warning(
+                    "Playback preview requires Roblox to already be focused; "
+                    "the preview will not activate or steal focus."
+                )
+                return False
+            if requires_target:
+                if not getattr(controller, "target_available", False):
+                    return False
+                bind_target = getattr(controller, "bind_target", None)
+                if callable(bind_target) and not bind_target(target_handle):
+                    logger.warning(
+                        "Playback preview blocked: Roblox target binding failed."
+                    )
+                    return False
+            return True
+
+        if getattr(controller, "supports_background_target", False):
+            return bool(getattr(controller, "target_available", False))
+
+        if not requires_target and platform.system() != "Windows":
+            return True
+
+        if requires_target and not getattr(controller, "target_available", False):
+            logger.warning(
+                "Roblox playback blocked: the Player window is missing or minimized."
+            )
+            return False
+
+        target_handle = WINDOWS_BACKEND.find_roblox_window()
+        if target_handle is None:
+            logger.warning("Roblox playback blocked: no Player window handle was found.")
+            return False
+
+        activate_roblox_window()
+        # SetForegroundWindow can succeed asynchronously. Avoid rejecting a
+        # valid F1/start request just because GetForegroundWindow was queried
+        # a few milliseconds too early.
+        deadline = time.perf_counter() + 0.25
+        while True:
+            if WINDOWS_BACKEND.get_foreground_window() == target_handle:
+                bind_target = getattr(controller, "bind_target", None)
+                if callable(bind_target) and not bind_target(target_handle):
+                    logger.warning("Roblox playback blocked: target binding failed.")
+                    return False
+                return True
+            if time.perf_counter() >= deadline:
+                break
+            time.sleep(0.005)
+
+        logger.warning(
+            "Roblox playback blocked: Windows did not activate the Player window."
+        )
+        return False
 
     def start_playback(self, limit_seconds=0, start_index=0):
         if self.is_playback or not self.playback_events:
-            return
+            return False
+        # Do not let ApplicationRuntime hand a new request to an old worker
+        # that is still unwinding from Stop / track switching.
+        previous_worker = self.playback_thread
+        if previous_worker is not None and previous_worker.is_alive():
+            previous_worker.join(0.5)
+            if previous_worker.is_alive():
+                logger.warning(
+                    "Timed playback start refused: previous worker is still stopping."
+                )
+                return False
+        if not self._prepare_roblox_keyboard_target():
+            logger.warning("Timed playback start blocked: Roblox is not focused.")
+            self._gui_update()
+            return False
         try:
             requested_start = int(start_index)
         except (TypeError, ValueError):
@@ -1686,8 +2157,6 @@ class RobloxPianoBot(QtCore.QObject):
         self.playback_elapsed = 0
         self.playback_limit = limit_seconds
         self.release_all()
-        if not self._preview_active:
-            activate_roblox_window()
         self.playback_thread = self.application_runtime.start_task(
             "timed-playback",
             self._playback_worker,
@@ -1696,21 +2165,33 @@ class RobloxPianoBot(QtCore.QObject):
             self.playback_stop = True
             self.is_playback = False
             self._preview_active = False
-            return
+            return False
         self._gui_update()
+        return True
 
     def stop_playback(self):
         worker = self.playback_thread
         if not self.is_playback and not (worker and worker.is_alive()):
-            return
+            return True
+        # Signal first, then join the current timed worker before any caller
+        # can replace playback_events or clear playback_stop for a new track.
         self.playback_stop = True
-        self.application_runtime.stop_task("timed-playback", timeout=0.5)
+        self.application_runtime.stop_task("timed-playback", timeout=2.0)
+        if worker is not None and worker.is_alive():
+            logger.error(
+                "Timed playback worker did not stop in time; refusing to reuse it."
+            )
+            self.release_all()
+            self._preview_active = False
+            self._gui_update()
+            return False
         self.is_playback = False
         self.release_all()
         self._preview_active = False
         self.playback_limit = 0
         self.playback_start_index = 0
         self._gui_update()
+        return True
 
     def toggle_playback_pause(self):
         if not self.is_playback:
@@ -1749,6 +2230,19 @@ class RobloxPianoBot(QtCore.QObject):
             SongPlaybackService.run(self, stop_event=stop_event)
 
     def toggle_play(self):
+        starting_playback = (
+            not self.is_playback
+            and (self.song.startswith(TIMED_MARKER) or not self.playing)
+        )
+        if (
+            starting_playback
+            and not self.song.startswith(TIMED_MARKER)
+            and not self._prepare_roblox_keyboard_target()
+        ):
+            logger.warning("Playback start blocked: Roblox Player is not focused.")
+            self._gui_update()
+            return
+
         if self.song.startswith(TIMED_MARKER):
             if self.is_playback:
                 # F1 is a pause/resume control for timed notes, not a restart.
@@ -1771,9 +2265,6 @@ class RobloxPianoBot(QtCore.QObject):
                 self.note_index = 0
                 self.progress = 0
         self.playing = not self.playing
-        if self.playing and not self.is_playback:
-            activate_roblox_window()
-
     def toggle_play_smart(self):
         """Backward-compatible entry point for legacy callers and plugins."""
         RobloxPianoBot.toggle_play(self)
@@ -1783,9 +2274,12 @@ class RobloxPianoBot(QtCore.QObject):
         self._log_play_end()
         self.playing = False
         self.freeze_note = False
-        self.hold_star = False
         self.stop_playback()
+        # Route the synthetic pedal-up through the same locked edge handler as
+        # physical input so generation-based waiters cannot retain stale state.
+        self._set_pedal_state(False)
         self.release_all()
+        self._force_release_all = False
 
     def request_restart(self):
         self._transport_state.request_restart()
@@ -1854,14 +2348,44 @@ class RobloxPianoBot(QtCore.QObject):
                 # The owning Qt window may already be closing.
                 self.note_input_callback = None
 
+    def set_roblox_only_output(self, enabled: bool) -> bool:
+        """Opt into HWND-targeted Roblox output without a global fallback."""
+        enabled = bool(enabled)
+        if enabled and self.roblox_keyboard is None:
+            return False
+        if enabled == self.roblox_only_output:
+            return True
+
+        # Release against the old controller before changing the output route.
+        self.release_all()
+        self.keyboard = (
+            self.roblox_keyboard if enabled else self.keyboard_backend.controller
+        )
+        self.roblox_only_output = enabled
+        self._gui_update()
+        return True
+
+    def _should_suppress_pedal_event(self):
+        """Block a pedal key only while it could become a Roblox/game note."""
+        if self.playing or self.is_playback:
+            return True
+        if platform.system() != "Windows":
+            return False
+        target = WINDOWS_BACKEND.find_roblox_window()
+        return bool(
+            target is not None
+            and WINDOWS_BACKEND.get_foreground_window() == target
+        )
+
     def listen_keys(self):
         router = KeyboardInputRouter(
             backend=self.keyboard_backend,
             get_hotkeys=lambda: self.hotkeys,
             get_pedal_keys=lambda: self.pedal_keys,
-            on_hotkey=self._handle_hotkey_action,
+            on_hotkey=self._queue_hotkey_action,
             on_pedal_state=self._set_pedal_state,
             on_note_event=self._handle_physical_note_event,
+            should_suppress_pedal=self._should_suppress_pedal_event,
         )
         router.run()
 
@@ -1973,6 +2497,7 @@ class SongNotesEditorDialog(_SongNotesEditorDialog):
 
 class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
     _update_requested = QtCore.pyqtSignal()
+    _hotkey_requested = QtCore.pyqtSignal(str)
     _training_note_event = QtCore.pyqtSignal(str, str, float, object)
 
 
@@ -2073,7 +2598,12 @@ class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
         )
 
         self._update_requested.connect(self.on_state_changed, QtCore.Qt.ConnectionType.QueuedConnection)
+        self._hotkey_requested.connect(
+            self._dispatch_queued_hotkey_action,
+            QtCore.Qt.ConnectionType.QueuedConnection,
+        )
         self.bot.set_gui_update_callback(self._update_requested.emit)
+        self.bot.set_hotkey_dispatch_callback(self._hotkey_requested.emit)
         self._bug_report_shortcut = QtGui.QShortcut(
             QtGui.QKeySequence("Ctrl+Shift+B"), self
         )
@@ -2145,6 +2675,10 @@ class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
         self.timer = QtCore.QTimer()
         self.timer.timeout.connect(self.refresh)
         self.timer.start(150)
+        self.target_status_timer = QtCore.QTimer(self)
+        self.target_status_timer.timeout.connect(self.refresh_target_status)
+        self.target_status_timer.start(1200)
+        self.refresh_target_status()
 
         self.draft_timer = QtCore.QTimer()
         self.draft_timer.timeout.connect(self._autosave_draft)
@@ -2378,6 +2912,7 @@ class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
         )
         if hasattr(self, 'overlay_window') and self.overlay_window:
             self.overlay_window.refresh_tooltips()
+        self.refresh_target_status()
         self.refresh()
 
     def _autosave_draft(self):
@@ -2698,7 +3233,7 @@ class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
             self._refresh_bpm_label(self.bot.bpm)
             self.speed_slider.blockSignals(True); self.speed_slider.setValue(int(self.bot.speed * 100)); self.speed_slider.blockSignals(False)
             self.speed_lbl.setText(f"{self.bot.speed:.2f}×")
-            self._update_pedal_bpm_visibility()
+            self._sync_pedal_mode_ui()
             self._update_mode_ui()
         except Exception:
             pass
@@ -2748,10 +3283,24 @@ class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
         self._debounce_save_settings()
 
     def _on_play_with_pedal_toggled(self, checked):
-        self.bot.auto_play_no_pedal = not bool(checked)
-        self._update_pedal_bpm_visibility()
-        self.bot.save_app_settings()
+        setter = getattr(self.bot, "set_play_with_pedal", None)
+        if callable(setter):
+            setter(bool(checked))
+        else:
+            self.bot.auto_play_no_pedal = not bool(checked)
+            self.bot.save_app_settings()
+        self._sync_pedal_mode_ui()
         self.refresh()
+
+    def _sync_pedal_mode_ui(self):
+        checkbox = getattr(self, "play_with_pedal_check", None)
+        if checkbox is not None:
+            previous_block_state = checkbox.blockSignals(True)
+            checkbox.setChecked(
+                not bool(getattr(self.bot, "auto_play_no_pedal", True))
+            )
+            checkbox.blockSignals(previous_block_state)
+        self._update_pedal_bpm_visibility()
 
     def _update_pedal_bpm_visibility(self):
         widget = getattr(self, "bpm_controls_widget", None)
@@ -2782,8 +3331,14 @@ class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
         self.bot.audio_enabled = e; self.bot.save_app_settings()
 
     def _on_auto_play_toggled(self, checked):
-        self.bot.auto_play_no_pedal = bool(checked)
-        self.bot.save_app_settings()
+        """Backward-compatible handler for the legacy inverse checkbox."""
+        setter = getattr(self.bot, "set_play_with_pedal", None)
+        if callable(setter):
+            setter(not bool(checked))
+        else:
+            self.bot.auto_play_no_pedal = bool(checked)
+            self.bot.save_app_settings()
+        self._sync_pedal_mode_ui()
         self.refresh()
 
     def _on_auto_update_toggled(self, checked):
@@ -2915,7 +3470,31 @@ class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
     def _rebuild_playlist_from_list(self):
         """Compatibility delegate to the dedicated playlist controller."""
         return self.playlist_controller._rebuild_playlist_from_list()
+    def refresh_target_status(self):
+        label = getattr(self, "target_status_label", None)
+        if label is None:
+            return
+        controller = getattr(self.bot, "keyboard", None)
+        if not getattr(controller, "requires_target_window", False):
+            label.hide()
+            return
+        status = getattr(controller, "target_status", "unavailable")
+        text_key = {
+            "ready": "player.target_ready",
+            "not_focused": "player.target_not_focused",
+            "missing": "player.target_missing",
+            "minimized": "player.target_minimized",
+            "unavailable": "player.target_unavailable",
+        }.get(status, "player.target_unavailable")
+        label.setText(tr(text_key))
+        label.setProperty("targetState", status)
+        label.setToolTip(tr("player.target_tooltip"))
+        label.show()
+        label.style().unpolish(label)
+        label.style().polish(label)
+
     def refresh(self):
+        self._sync_pedal_mode_ui()
         song_is_timed = bool(self.bot.song) and self.bot.song.startswith(TIMED_MARKER)
         if self.bot.is_recording: st = tr('status.recording')
         elif self.bot.is_playback and self.bot._preview_active: st = tr('status.preview')
@@ -2984,6 +3563,9 @@ class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
                 if self.bot.freeze_note else tr("player.freeze_label")
             )
         )
+        self.freeze_action.setChecked(bool(self.bot.freeze_note))
+        if hasattr(self, "record_action"):
+            self.record_action.setChecked(bool(self.bot.is_recording))
         self.playback_btn.setText("🎵 " + tr("player.btn_playback"))
         self.stop_btn.setText("■ " + tr("player.btn_stop_playback"))
         self.freeze_btn.setToolTip(tr("player.freeze_tooltip"))
@@ -2992,15 +3574,18 @@ class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
         self.freeze_btn.blockSignals(False)
         if bool(self.bot.is_recording) != self._last_recording:
             self._set_record_indicator(self.bot.is_recording)
-        if BUILD_FLAVOR == "lite":
-            self.rec_btn.hide()
-            self.playback_btn.hide()
-            self.stop_btn.hide()
-            self.pause_btn.hide()
-        elif self.bot.is_playback:
-            self.playback_btn.hide(); self.stop_btn.show(); self.pause_btn.show()
+        # Recording and history remain in the More menu; playback transport
+        # only shows controls that are meaningful in the current state.
+        self.rec_btn.hide()
+        self.playback_btn.hide()
+        if self.bot.playing or self.bot.is_playback:
+            self.stop_btn.show()
         else:
-            self.playback_btn.show(); self.stop_btn.hide(); self.pause_btn.hide()
+            self.stop_btn.hide()
+        if self.bot.is_playback:
+            self.pause_btn.show()
+        else:
+            self.pause_btn.hide()
         self._update_song_display()
         if self.overlay_window and self.overlay_window.isVisible():
             self.overlay_window.update_metadata(self.bot.song_name, self.bot.progress,
@@ -3029,6 +3614,10 @@ class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
     def _stop_record_pulse(self):
         """Compatibility wrapper for the non-animated recording indicator."""
         self._set_record_indicator(False)
+
+    def _dispatch_queued_hotkey_action(self, action):
+        """Execute a global hotkey on the Qt GUI thread."""
+        self.bot._handle_hotkey_action(action)
 
     def on_state_changed(self):
         self.refresh()
@@ -3131,6 +3720,7 @@ class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
     def closeEvent(self, event):
         try:
             self.bot.note_input_callback = None
+            self.bot.set_hotkey_dispatch_callback(None)
             self.trainer_panel.deactivate()
             self.bot._log_play_end()
             if self.bot.is_recording:

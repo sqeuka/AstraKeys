@@ -114,6 +114,17 @@ class WindowsWindowBackend:
             logger.debug("Could not activate native window %s: %s", handle, exc)
             return False
 
+    def get_foreground_window(self) -> int | None:
+        """Return the current foreground HWND, or None when unavailable."""
+        if not self.available:
+            return None
+        try:
+            handle = self._win32gui.GetForegroundWindow()
+            return int(handle) if handle else None
+        except Exception as exc:  # noqa: BLE001 - foreground may change during query
+            logger.debug("Could not read the foreground window: %s", exc)
+            return None
+
     def is_window(self, handle: int | None) -> bool:
         if not self.available or handle is None:
             return False
@@ -121,6 +132,26 @@ class WindowsWindowBackend:
             return bool(self._win32gui.IsWindow(handle))
         except Exception as exc:  # noqa: BLE001 - native handle may become invalid
             logger.debug("Could not validate native window %s: %s", handle, exc)
+            return False
+
+    def post_message(
+        self,
+        handle: int,
+        message: int,
+        wparam: int,
+        lparam: int,
+    ) -> bool:
+        """Post a native message to one explicit window without changing focus."""
+        if not self.available or not self.is_window(handle):
+            return False
+        try:
+            self._win32gui.PostMessage(
+                int(handle), int(message), int(wparam), int(lparam)
+            )
+            # PyWin32 commonly returns None on success and raises on failure.
+            return True
+        except Exception as exc:  # noqa: BLE001 - native window may reject the message
+            logger.debug("Could not post message to native window %s: %s", handle, exc)
             return False
 
     def resolve_window(
@@ -340,19 +371,36 @@ class WindowsKeyStateBackend:
             for flag, virtual_key in modifier_keys
         )
 
+    def _cache_key_mappings(self, keys: Iterable[str]) -> None:
+        current_keys = frozenset(str(key) for key in keys if isinstance(key, str))
+        if current_keys == self._cached_keys:
+            return
+        self._cached_vk = {}
+        for key in current_keys:
+            mapping = self._virtual_key(key)
+            if mapping is not None:
+                self._cached_vk[key] = mapping
+        self._cached_keys = current_keys
+
+    def any_physical_pressed(self, keys: Iterable[str]) -> bool:
+        """Detect configured physical keys regardless of Shift/Ctrl/Alt state.
+
+        This is intended for dedicated pedal keys: modifiers must not turn a
+        held physical pedal into a different character between hook and poll.
+        """
+        if not self.available:
+            return False
+        self._cache_key_mappings(keys)
+        return any(
+            self._is_key_down(virtual_key)
+            for virtual_key, _required_modifiers in self._cached_vk.values()
+        )
+
     def any_pressed(self, keys: Iterable[str]) -> bool:
         if not self.available:
             return False
 
-        current_keys = frozenset(str(key) for key in keys if isinstance(key, str))
-        if current_keys != self._cached_keys:
-            self._cached_vk = {}
-            for key in current_keys:
-                mapping = self._virtual_key(key)
-                if mapping is not None:
-                    self._cached_vk[key] = mapping
-            self._cached_keys = current_keys
-
+        self._cache_key_mappings(keys)
         for virtual_key, required_modifiers in self._cached_vk.values():
             if not self._modifiers_match(required_modifiers):
                 continue

@@ -24,7 +24,9 @@ _EXPORT_MODULES = {
     "create_window_backend": "windowing",
     "WindowsKeyStateBackend": "windows",
     "WindowState": "windows",
-    "WindowsWindowBackend": "windows"
+    "WindowsWindowBackend": "windows",
+    "RobloxBackgroundKeyboardController": "roblox_input",
+    "RobloxInputTargetError": "roblox_input"
 }
 
 __all__ = [
@@ -38,6 +40,8 @@ __all__ = [
     "PynputKeyboardBackend",
     "RecordingFileStore",
     "RecordingIndexStore",
+    "RobloxBackgroundKeyboardController",
+    "RobloxInputTargetError",
     "UnavailableWindowBackend",
     "WindowState",
     "WindowsKeyStateBackend",

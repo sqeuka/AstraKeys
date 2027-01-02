@@ -54,6 +54,31 @@ def key_event(char=None, name=None, vk=None):
     return SimpleNamespace(char=char, name=name, vk=vk)
 
 
+
+def test_keyboard_auto_repeat_does_not_repeat_hotkeys_or_note_presses():
+    backend, actions, pedals, notes = make_router(
+        hotkeys={"toggle_play": "f1"}
+    )
+
+    backend.on_press(key_event(name="f1", vk=0x70))
+    backend.on_press(key_event(name="f1", vk=0x70))
+    backend.on_press(key_event(name="f1", vk=0x70))
+    assert actions == ["toggle_play"]
+
+    backend.on_release(key_event(name="f1", vk=0x70))
+    backend.on_press(key_event(char="q", vk=0x51))
+    backend.on_press(key_event(char="q", vk=0x51))
+    backend.on_press(key_event(char="q", vk=0x51))
+    assert notes == [("q", "press", frozenset())]
+
+    backend.on_release(key_event(char="q", vk=0x51))
+    assert notes == [
+        ("q", "press", frozenset()),
+        ("q", "release", frozenset()),
+    ]
+    assert pedals == []
+
+
 def test_router_matches_hotkeys_with_exact_modifier_state():
     backend, actions, pedals, notes = make_router(
         hotkeys={"toggle_play": "ctrl+f1", "pause_playback": "f1"}
@@ -190,3 +215,80 @@ def test_router_captures_ctrl_and_shift_for_trainer_notes():
         ("J", "press", frozenset({"shift"})),
         ("J", "release", frozenset({"shift"})),
     ]
+
+
+
+def test_router_connects_selective_suppression_only_for_capable_windows_backend():
+    class SelectiveKeyboardBackend(FakeKeyboardBackend):
+        supports_selective_suppression = True
+
+        def listen(self, *, on_press, on_release, win32_event_filter=None):
+            self.on_press = on_press
+            self.on_release = on_release
+            self.win32_event_filter = win32_event_filter
+            return True
+
+    backend = SelectiveKeyboardBackend()
+    router = KeyboardInputRouter(
+        backend=backend,
+        get_hotkeys=dict,
+        get_pedal_keys=lambda: {"-"},
+        on_hotkey=lambda _action: None,
+        on_pedal_state=lambda _down: None,
+        on_note_event=lambda *_event: None,
+        platform_name="Windows",
+    )
+
+    assert router.run() is True
+    assert backend.win32_event_filter == router.win32_event_filter
+
+
+def test_router_does_not_pass_windows_suppression_filter_on_other_platforms():
+    backend = FakeKeyboardBackend()
+    router = KeyboardInputRouter(
+        backend=backend,
+        get_hotkeys=dict,
+        get_pedal_keys=lambda: {"-"},
+        on_hotkey=lambda _action: None,
+        on_pedal_state=lambda _down: None,
+        on_note_event=lambda *_event: None,
+        platform_name="Linux",
+    )
+
+    assert router.run() is True
+    assert not hasattr(backend, "win32_event_filter")
+
+
+def test_releasing_left_shift_keeps_right_shift_active_for_note_capture():
+    backend, actions, pedals, notes = make_router()
+
+    backend.on_press(backend.key.shift_l)
+    backend.on_press(backend.key.shift_r)
+    backend.on_release(backend.key.shift_l)
+    backend.on_press(key_event(char="J", vk=0x4A))
+    backend.on_release(key_event(char="J", vk=0x4A))
+    backend.on_release(backend.key.shift_r)
+
+    assert actions == []
+    assert pedals == []
+    assert notes == [
+        ("J", "press", frozenset({"shift"})),
+        ("J", "release", frozenset({"shift"})),
+    ]
+
+
+def test_releasing_left_ctrl_keeps_right_ctrl_active_for_hotkeys():
+    backend, actions, pedals, notes = make_router(
+        hotkeys={"record": "ctrl+q"}
+    )
+
+    backend.on_press(backend.key.ctrl_l)
+    backend.on_press(backend.key.ctrl_r)
+    backend.on_release(backend.key.ctrl_l)
+    backend.on_press(key_event(char="q", vk=0x51))
+    backend.on_release(key_event(char="q", vk=0x51))
+    backend.on_release(backend.key.ctrl_r)
+
+    assert actions == ["record"]
+    assert pedals == []
+    assert notes == []

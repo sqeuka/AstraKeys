@@ -61,7 +61,7 @@
 <!-- TODO: заменить на реальный GIF/MP4 (10–15 сек, <10 МБ) -->
 <img src="docs/screenshot_main.png" alt="AstraKeys main window preview" width="80%"/>
 
-<sub><i>Paste notes → press F1 → Roblox plays</i></sub>
+<sub><i>Open Roblox → choose a song → press Play</i></sub>
 
 </div>
 
@@ -73,6 +73,40 @@
 
 <!-- ASTRAKEYS:CHANGELOG:START -->
 <p><strong>Current version: <code>v1.6.0</code></strong> · <a href="CHANGELOG.md">Full changelog</a></p>
+
+### 🚧 Unreleased
+
+- Treat MIDI note-off failures as playback-output failures; keep note references active until the driver accepts the release, and retain failed pitches from partial all-notes-off operations for retry.
+- Keep application note state active when a keyboard key-up fails; retry MIDI-wide and controller-owned key releases during global cleanup rather than silently clearing them.
+- Treat a failed synthetic Shift key-up as a fatal playback-output error; retry the tracked modifier during global cleanup rather than silently continuing with Shift held.
+- Retain Roblox-focused controller key-down records when a key-up fails, and retry those exact key-ups during subsequent controller cleanup.
+- Make global release-all request cleanup of every controller-owned injected key, including temporary modifiers that are no longer in the active-note map.
+- Pin the Windows release compiler to Nuitka 4.4.4, the current stable hotfix line, instead of building with the older 4.4 release.
+- Track left and right Ctrl, Shift and Alt independently so releasing one side cannot clear a modifier that is still physically held on the other side.
+- Treat keyboard, MIDI and audio note-on failures as fatal playback-output errors; stop the transport and release active notes instead of continuing as if a note was emitted.
+- Abort Timed Notes chord dispatch when Ctrl cannot be held; never fall through and send the chord as unmodified notes.
+- Send best-effort key-up after a failed note or modifier press to prevent partial key-down failures from leaving stuck keys.
+- Recheck Roblox foreground focus after each key press and undo the press if focus changed during dispatch; stop rather than continuing into another app.
+- Keep recording previews focus-safe: do not activate or steal focus from Roblox, and return a failed result when the playback worker cannot start.
+- Propagate targeted Roblox keyboard failures to the playback engine instead of swallowing them as successful note presses; stop and release held notes when focus is lost.
+- Release temporary Shift/Ctrl modifiers in guaranteed cleanup paths when a chord dispatch fails, avoiding unmodified or shifted phantom notes.
+- Mark the legacy HWND PostMessage controller as unsupported for background playback; do not present its unreliable messages as a working Roblox input mode.
+- Keep the text-playback pedal wait active until the actual pedal-up edge; a held pedal is not a cancellation signal, and a fast release/repress cycle is detected by its generation change.
+- Serialize playlist replacement with final key dispatch so an old chord cannot start after a new track selection completes; clear stale Freeze, Restart, Skip and force-release state on track change.
+- Stop the active text or Timed Notes worker when a different playlist song is selected; release the old chord, reset the transport cursor and resume from the selected song's beginning when playback was active.
+- Keep pedal-driven chords atomic in randomized mode: the physical pedal is the timing authority, so random per-key start offsets no longer split a chord or leave partial notes when the pedal is released.
+- Remove the automatic ten-second key-release timer from pedal-driven text playback; pedal-up, Stop, song changes and mode changes now control release.
+- Reduce Timed Notes pedal-edge polling from 10 ms to 2 ms so physical pedal presses and releases are observed sooner without changing MIDI note timing.
+
+- Simplify the player screen: collapse note entry by default, group playlist management and secondary playback actions into menus, and make Play/Stop controls explicit.
+- Reduce the visible theme selector to three curated palettes: Original, Graphite and Light.
+- Add an opt-in Windows Roblox-only output mode that uses the normal keyboard input path only while the verified Roblox window is focused; playback stops rather than sending notes to another foreground app.
+- Suppress physical pedal-key events at the Windows keyboard hook so the pedal's own key cannot momentarily trigger a Roblox piano note; injected AstraKeys note events are exempt from the filter.
+- Stop text-song playback and release held notes immediately when the targeted Roblox window disappears, instead of retrying against the wrong foreground app.
+- Make pedal/automatic mode changes take effect during active text songs and Timed Notes; release the current chord safely and rebuild the remaining schedule from the next unplayed event.
+- Treat the selected mode as authoritative: a physically held pedal no longer overrides automatic BPM playback, and a pedal-up race cannot silently skip a note.
+- Keep the pedal state synchronized with physical input during both playback and idle, route Stop through the same pedal-edge handler, and synchronize the checkbox and BPM controls from one state.
+- Add regression tests for switching in both directions, randomized note starts, held-key cleanup, pedal watchdog recovery and Stop-state reset.
 
 ### v1.6.0
 
@@ -116,6 +150,7 @@
 - 🔎 VP Sheets: встроенный браузер *(Full)* или внешний браузер *(Lite)*
 - ➕ Импорт открытой композиции *(Full)* или нот из буфера обмена *(Lite)*
 - 🎹 Аккорды в Roblox-нотации
+- 🎯 Защищённый Windows-ввод: ноты отправляются только при активном окне Roblox; воспроизведение останавливается при потере фокуса. Фоновый ввод в Roblox не поддерживается.
 - 🎯 Два режима тайминга: детерминированное воспроизведение / рандомизированная humanization
 - 🎚️ Скорость **0.5× – 2.0×**
 - 🎼 Настройка **BPM** при игре без педали
@@ -140,7 +175,7 @@
 - 🎹 Playback **без педали** с настройкой BPM
 
 ### 🎨 Interface
-- 🌗 **10 тем** + кастом в Full
+- 🎨 **3 темы:** Original, Graphite и Light
 - 🌍 Локализация **RU / EN / UK**
 - 🪟 Плавающий overlay, который можно закрепить поверх выбранного приложения
 - 📊 История прослушиваний *(Full)*

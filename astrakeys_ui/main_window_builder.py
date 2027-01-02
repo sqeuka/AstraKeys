@@ -59,24 +59,16 @@ def build_main_window(
         ("tooltip", self.theme_btn)
     )
     theme_menu = QtWidgets.QMenu(self.theme_btn)
-    cycle_theme_action = theme_menu.addAction(translate("titlebar.theme_tooltip"))
-    cycle_theme_action.triggered.connect(
-        lambda _checked=False: self._cycle_theme()
-    )
-    custom_theme_action = theme_menu.addAction(translate("titlebar.custom_theme"))
-    custom_theme_action.triggered.connect(
-        lambda _checked=False: self._open_custom_theme()
-    )
-    self._i18n_widgets.setdefault("titlebar.theme_tooltip", []).append(
-        ("text", cycle_theme_action)
-    )
-    self._i18n_widgets.setdefault("titlebar.custom_theme", []).append(
-        ("text", custom_theme_action)
-    )
-    self.theme_menu_actions = {
-        "cycle": cycle_theme_action,
-        "custom": custom_theme_action,
-    }
+    self.theme_menu_actions = {}
+    for theme_key in ("gold", "graphite", "light"):
+        theme_action = theme_menu.addAction(translate(f"theme.{theme_key}"))
+        theme_action.triggered.connect(
+            lambda _checked=False, target=theme_key: self._apply_theme(target)
+        )
+        self._i18n_widgets.setdefault(f"theme.{theme_key}", []).append(
+            ("text", theme_action)
+        )
+        self.theme_menu_actions[theme_key] = theme_action
     self.theme_btn.setMenu(theme_menu)
     self.theme_btn.setPopupMode(
         QtWidgets.QToolButton.ToolButtonPopupMode.InstantPopup
@@ -328,34 +320,50 @@ def build_main_window(
     local_layout.addWidget(self.song_list, 1)
 
     actions = (
-        ("🗑", "playlist.remove_tooltip", "playlist.action_remove", self.remove_song),
-        ("✏", "playlist.rename_tooltip", "playlist.action_rename", self.rename_song),
-        ("💾", "playlist.save_tooltip", "playlist.action_save", self.save_playlist),
-        ("📂", "playlist.load_tooltip", "playlist.action_load", self.load_playlist_dialog),
-        ("📚", "playlist.bulk_import_tooltip", "playlist.action_bulk", self.import_songs_bulk),
+        ("playlist.action_remove", self.remove_song),
+        ("playlist.action_rename", self.rename_song),
+        ("playlist.action_save", self.save_playlist),
+        ("playlist.action_load", self.load_playlist_dialog),
+        ("playlist.action_bulk", self.import_songs_bulk),
     )
-    action_grid = QtWidgets.QGridLayout()
-    action_grid.setContentsMargins(0, 0, 0, 0)
-    action_grid.setHorizontalSpacing(4)
-    action_grid.setVerticalSpacing(4)
-    for index, (symbol, tip_key, label_key, callback) in enumerate(actions):
-        button = self._icon_btn(symbol, tip_key, size=34)
-        button.clicked.connect(callback)
-        if build_flavor == "lite":
-            button.setText(translate(label_key))
-            button.setFixedHeight(30)
-            self._i18n_widgets.setdefault(label_key, []).append(("text", button))
-        action_grid.addWidget(button, index // 3, index % 3)
+    self.playlist_actions_menu = QtWidgets.QMenu(local_page)
+    for label_key, callback in actions:
+        action = self.playlist_actions_menu.addAction(translate(label_key))
+        action.triggered.connect(
+            lambda _checked=False, handler=callback: handler()
+        )
+        self._i18n_widgets.setdefault(label_key, []).append(("text", action))
 
     self.publish_song_btn = self._icon_btn(
         "☁", "playlist.publish_tooltip", size=30
     )
+    self.publish_song_btn.setParent(local_page)
     self.publish_song_btn.clicked.connect(self.publish_selected_song)
+    self.publish_song_btn.hide()
     if build_flavor != "lite":
-        action_grid.addWidget(self.publish_song_btn, 2, 0, 1, 3)
-    else:
-        self.publish_song_btn.hide()
-    local_layout.addLayout(action_grid)
+        self.playlist_actions_menu.addSeparator()
+        publish_action = self.playlist_actions_menu.addAction(
+            translate("playlist.publish_tooltip")
+        )
+        publish_action.triggered.connect(self.publish_selected_song)
+        self._i18n_widgets.setdefault("playlist.publish_tooltip", []).append(
+            ("text", publish_action)
+        )
+
+    self.playlist_manage_btn = QtWidgets.QToolButton()
+    self.playlist_manage_btn.setText(translate("playlist.manage"))
+    self.playlist_manage_btn.setToolButtonStyle(
+        QtCore.Qt.ToolButtonStyle.ToolButtonTextOnly
+    )
+    self.playlist_manage_btn.setPopupMode(
+        QtWidgets.QToolButton.ToolButtonPopupMode.InstantPopup
+    )
+    self.playlist_manage_btn.setMenu(self.playlist_actions_menu)
+    self.playlist_manage_btn.setFixedHeight(32)
+    self._i18n_widgets.setdefault("playlist.manage", []).append(
+        ("text", self.playlist_manage_btn)
+    )
+    local_layout.addWidget(self.playlist_manage_btn)
 
     if build_flavor == "lite":
         lite_import_row = QtWidgets.QHBoxLayout()
@@ -470,23 +478,80 @@ def build_main_window(
     right.setSpacing(8)
     self._lbl("player.section", right, obj_name="section_label")
 
+    self.roblox_only_checkbox = self._tr_chk(
+        "player.roblox_only_mode", right
+    )
+    self.roblox_only_checkbox.setToolTip(
+        translate("player.roblox_only_tooltip")
+    )
+    self.roblox_only_checkbox.setChecked(
+        bool(getattr(self.bot, "roblox_only_output", False))
+    )
+    self._i18n_widgets.setdefault(
+        "player.roblox_only_tooltip", []
+    ).append(("tooltip", self.roblox_only_checkbox))
+    set_output_mode = getattr(self.bot, "set_roblox_only_output", None)
+    if callable(set_output_mode):
+        self.roblox_only_checkbox.toggled.connect(set_output_mode)
+    else:
+        self.roblox_only_checkbox.setEnabled(False)
+    self.roblox_only_checkbox.setVisible(
+        getattr(self.bot, "roblox_keyboard", None) is not None
+    )
+
+    self.target_status_label = QtWidgets.QLabel(
+        translate("player.target_checking")
+    )
+    self.target_status_label.setObjectName("target_status")
+    self.target_status_label.setWordWrap(True)
+    self.target_status_label.setToolTip(translate("player.target_tooltip"))
+    self.target_status_label.setMinimumHeight(30)
+    self._i18n_widgets.setdefault("player.target_checking", []).append(
+        ("text", self.target_status_label)
+    )
+    self._i18n_widgets.setdefault("player.target_tooltip", []).append(
+        ("tooltip", self.target_status_label)
+    )
+    right.addWidget(self.target_status_label)
+
+    self.note_input_toggle_btn = QtWidgets.QToolButton()
+    self.note_input_toggle_btn.setText(translate("player.add_notes_toggle"))
+    self.note_input_toggle_btn.setCheckable(True)
+    self.note_input_toggle_btn.setToolButtonStyle(
+        QtCore.Qt.ToolButtonStyle.ToolButtonTextOnly
+    )
+    self._i18n_widgets.setdefault("player.add_notes_toggle", []).append(
+        ("text", self.note_input_toggle_btn)
+    )
+    self.note_input_panel = QtWidgets.QWidget()
+    note_input_layout = QtWidgets.QVBoxLayout(self.note_input_panel)
+    note_input_layout.setContentsMargins(0, 0, 0, 0)
+    note_input_layout.setSpacing(6)
     self.song_input = QtWidgets.QTextEdit()
     self.song_input.setPlaceholderText(translate("player.input_placeholder"))
     self.song_input.setFixedHeight(64)
     self._i18n_widgets.setdefault(
         "player.input_placeholder", []
     ).append(("placeholder", self.song_input))
-    right.addWidget(self.song_input)
+    note_input_layout.addWidget(self.song_input)
 
-    self.create_song_btn = self._tr_btn("songs.add_to_playlist", right)
+    self.create_song_btn = self._tr_btn(
+        "songs.add_to_playlist", note_input_layout
+    )
     self.create_song_btn.setProperty("role", "primary")
     self.create_song_btn.setFixedHeight(32)
     self.create_song_btn.clicked.connect(self.add_song)
+    self.note_input_panel.hide()
+    self.note_input_toggle_btn.toggled.connect(
+        self.note_input_panel.setVisible
+    )
+    right.addWidget(self.note_input_toggle_btn)
+    right.addWidget(self.note_input_panel)
 
     self.song_display = QtWidgets.QTextEdit()
     self.song_display.setObjectName("song_display")
     self.song_display.setReadOnly(True)
-    self.song_display.setFixedHeight(76)
+    self.song_display.setFixedHeight(62)
     right.addWidget(self.song_display)
 
     notes_tools = QtWidgets.QHBoxLayout()
@@ -498,84 +563,24 @@ def build_main_window(
     notes_tools.addStretch()
     right.addLayout(notes_tools)
 
-    transport = QtWidgets.QGridLayout()
-    transport.setHorizontalSpacing(7)
-    transport.setVerticalSpacing(6)
+    transport = QtWidgets.QHBoxLayout()
+    transport.setSpacing(8)
 
-    self.play_btn = HoverButton("▶")
+    self.play_btn = HoverButton("▶ " + translate("player.btn_play"))
     self.play_btn.setProperty("role", "primary")
-    self.play_btn.setFixedHeight(38)
+    self.play_btn.setFixedHeight(46)
+    self.play_btn.setMinimumWidth(180)
     self.play_btn.setToolTip(translate("player.start_tooltip"))
+    self.play_btn.setAccessibleName(translate("player.btn_play"))
     self._i18n_widgets.setdefault(
         "player.start_tooltip", []
     ).append(("tooltip", self.play_btn))
     self.play_btn.clicked.connect(self.toggle_play)
-    transport.addWidget(self.play_btn, 0, 0)
+    transport.addWidget(self.play_btn, 1)
 
-    self.freeze_btn = HoverButton("❄ " + translate("player.freeze_label"))
-    self.freeze_btn.setProperty("role", "icon")
-    self.freeze_btn.setFixedHeight(36)
-    self.freeze_btn.setCheckable(True)
-    self.freeze_btn.setToolTip(translate("player.freeze_tooltip"))
-    self.freeze_btn.setStatusTip(translate("player.freeze_tooltip"))
-    self.freeze_btn.setAccessibleName(translate("player.freeze_tooltip"))
-    self.freeze_btn.toggled.connect(self._on_freeze_toggled)
-    transport.addWidget(self.freeze_btn, 0, 1)
-
-    self.rec_btn = QtWidgets.QPushButton("●")
-    self.rec_btn.setProperty("role", "icon")
-    self.rec_btn.setCheckable(True)
-    self.rec_btn.setProperty("recording", "false")
-    self.rec_btn.setFixedHeight(36)
-    self.rec_btn.setToolTip(translate("player.record_tooltip"))
-    self._i18n_widgets.setdefault(
-        "player.record_tooltip", []
-    ).append(("tooltip", self.rec_btn))
-    self.rec_btn.clicked.connect(self.toggle_recording)
-    transport.addWidget(self.rec_btn, 0, 2)
-
-    self.next_song_btn = self._icon_btn(
-        "⏭", "player.next_song_tooltip", size=34
-    )
-    self.next_song_btn.setAccessibleName(translate("player.next_song_tooltip"))
-    self.next_song_btn.setStatusTip(translate("player.next_song_tooltip"))
-    self.next_song_btn.clicked.connect(
-        lambda: (self.bot.next_song(), self.refresh())
-    )
-    transport.addWidget(self.next_song_btn, 0, 3)
-
-    self.playback_btn = HoverButton(
-        "🎵 " + translate("player.btn_playback")
-    )
-    self.playback_btn.setProperty("role", "icon")
-    self.playback_btn.setFixedHeight(32)
-    self.playback_btn.setToolTip(translate("player.playback_tooltip"))
-    self.playback_btn.setStatusTip(translate("player.playback_tooltip"))
-    self.playback_btn.setAccessibleName(translate("player.playback_tooltip"))
-    self._i18n_widgets.setdefault(
-        "player.playback_tooltip", []
-    ).append(("tooltip", self.playback_btn))
-    self.playback_btn.clicked.connect(self.load_and_play)
-    transport.addWidget(self.playback_btn, 1, 0, 1, 2)
-
-    self.stop_btn = HoverButton(
-        "■ " + translate("player.btn_stop_playback")
-    )
-    self.stop_btn.setProperty("role", "icon")
-    self.stop_btn.setFixedHeight(32)
-    self.stop_btn.setToolTip(translate("player.stop_playback_tooltip"))
-    self.stop_btn.setStatusTip(translate("player.stop_playback_tooltip"))
-    self.stop_btn.setAccessibleName(translate("player.stop_playback_tooltip"))
-    self._i18n_widgets.setdefault(
-        "player.stop_playback_tooltip", []
-    ).append(("tooltip", self.stop_btn))
-    self.stop_btn.clicked.connect(self.bot.stop_playback)
-    self.stop_btn.hide()
-    transport.addWidget(self.stop_btn, 1, 2)
-
-    self.pause_btn = HoverButton("⏸")
+    self.pause_btn = HoverButton("⏸ " + translate("player.btn_pause_playback"))
     self.pause_btn.setProperty("role", "icon")
-    self.pause_btn.setFixedHeight(32)
+    self.pause_btn.setFixedHeight(40)
     self.pause_btn.setToolTip(translate("player.pause_tooltip"))
     self.pause_btn.setStatusTip(translate("player.pause_tooltip"))
     self.pause_btn.setAccessibleName(translate("player.pause_tooltip"))
@@ -584,18 +589,113 @@ def build_main_window(
     ).append(("tooltip", self.pause_btn))
     self.pause_btn.clicked.connect(self.bot.toggle_playback_pause)
     self.pause_btn.hide()
-    transport.addWidget(self.pause_btn, 1, 3)
+    transport.addWidget(self.pause_btn)
+
+    self.stop_btn = HoverButton("■ " + translate("player.btn_stop_playback"))
+    self.stop_btn.setProperty("role", "danger")
+    self.stop_btn.setFixedHeight(40)
+    self.stop_btn.setToolTip(translate("player.stop_playback_tooltip"))
+    self.stop_btn.setStatusTip(translate("player.stop_playback_tooltip"))
+    self.stop_btn.setAccessibleName(translate("player.stop_playback_tooltip"))
+    self._i18n_widgets.setdefault(
+        "player.stop_playback_tooltip", []
+    ).append(("tooltip", self.stop_btn))
+    self.stop_btn.clicked.connect(self.bot.stop_transport)
+    self.stop_btn.hide()
+    transport.addWidget(self.stop_btn)
+
+    # Less-used controls remain available, but no longer compete with Play.
+    self.freeze_btn = HoverButton("❄ " + translate("player.freeze_label"))
+    self.freeze_btn.setProperty("role", "icon")
+    self.freeze_btn.setCheckable(True)
+    self.freeze_btn.setToolTip(translate("player.freeze_tooltip"))
+    self.freeze_btn.setStatusTip(translate("player.freeze_tooltip"))
+    self.freeze_btn.setAccessibleName(translate("player.freeze_tooltip"))
+    self.freeze_btn.toggled.connect(self._on_freeze_toggled)
+    self.freeze_btn.hide()
+
+    self.rec_btn = QtWidgets.QPushButton("●")
+    self.rec_btn.setCheckable(True)
+    self.rec_btn.setProperty("recording", "false")
+    self.rec_btn.setToolTip(translate("player.record_tooltip"))
+    self._i18n_widgets.setdefault(
+        "player.record_tooltip", []
+    ).append(("tooltip", self.rec_btn))
+    self.rec_btn.clicked.connect(self.toggle_recording)
+    self.rec_btn.hide()
+
+    self.next_song_btn = self._icon_btn(
+        "⏭", "player.next_song_tooltip", size=34
+    )
+    self.next_song_btn.clicked.connect(
+        lambda: (self.bot.next_song(), self.refresh())
+    )
+    self.next_song_btn.hide()
+
+    self.playback_btn = HoverButton("🎵 " + translate("player.btn_playback"))
+    self.playback_btn.setToolTip(translate("player.playback_tooltip"))
+    self._i18n_widgets.setdefault(
+        "player.playback_tooltip", []
+    ).append(("tooltip", self.playback_btn))
+    self.playback_btn.clicked.connect(self.load_and_play)
+    self.playback_btn.hide()
 
     self.next_mode_btn = self._icon_btn(
         "🔀", "player.next_mode_tooltip", size=32
     )
-    self.next_mode_btn.setAccessibleName(
-        translate("player.next_mode_tooltip")
-    )
-    self.next_mode_btn.setStatusTip(translate("player.next_mode_tooltip"))
     self.next_mode_btn.clicked.connect(self.next_mode)
     self.next_mode_btn.hide()
-    transport.addWidget(self.next_mode_btn, 0, 4)
+
+    self.more_controls_menu = QtWidgets.QMenu(right_content)
+    self.freeze_action = self.more_controls_menu.addAction(
+        translate("player.freeze_label")
+    )
+    self.freeze_action.setCheckable(True)
+    self.freeze_action.triggered.connect(
+        lambda _checked=False: self.freeze_btn.click()
+    )
+    self._i18n_widgets.setdefault("player.freeze_label", []).append(
+        ("text", self.freeze_action)
+    )
+    self.more_controls_menu.addAction(
+        translate("player.next_song_tooltip")
+    ).triggered.connect(lambda _checked=False: self.next_song_btn.click())
+    self._i18n_widgets.setdefault("player.next_song_tooltip", []).append(
+        ("text", self.more_controls_menu.actions()[-1])
+    )
+    self.more_controls_menu.addAction(
+        translate("player.next_mode_tooltip")
+    ).triggered.connect(lambda _checked=False: self.next_mode_btn.click())
+    self._i18n_widgets.setdefault("player.next_mode_tooltip", []).append(
+        ("text", self.more_controls_menu.actions()[-1])
+    )
+    if build_flavor != "lite":
+        self.record_action = self.more_controls_menu.addAction(
+            translate("player.record_tooltip")
+        )
+        self.record_action.setCheckable(True)
+        self.record_action.triggered.connect(
+            lambda _checked=False: self.rec_btn.click()
+        )
+        self._i18n_widgets.setdefault("player.record_tooltip", []).append(
+            ("text", self.record_action)
+        )
+        self.more_controls_menu.addAction(
+            translate("player.playback_tooltip")
+        ).triggered.connect(lambda _checked=False: self.playback_btn.click())
+        self._i18n_widgets.setdefault("player.playback_tooltip", []).append(
+            ("text", self.more_controls_menu.actions()[-1])
+        )
+    self.more_controls_btn = QtWidgets.QToolButton()
+    self.more_controls_btn.setText("⋯ " + translate("player.more_controls"))
+    self.more_controls_btn.setPopupMode(
+        QtWidgets.QToolButton.ToolButtonPopupMode.InstantPopup
+    )
+    self.more_controls_btn.setMenu(self.more_controls_menu)
+    self._i18n_widgets.setdefault("player.more_controls", []).append(
+        ("text", self.more_controls_btn)
+    )
+    transport.addWidget(self.more_controls_btn)
     right.addLayout(transport)
 
     settings_toggle_row = QtWidgets.QHBoxLayout()
@@ -639,15 +739,51 @@ def build_main_window(
 
     trainer_tools = QtWidgets.QHBoxLayout()
     self.trainer_record_btn = self._tr_btn("trainer.record", trainer_tools)
+    self.trainer_record_btn.setProperty("role", "primary")
+    self.trainer_record_btn.setMinimumWidth(180)
+    self.trainer_record_btn.setMinimumHeight(42)
     self.trainer_record_btn.clicked.connect(self.toggle_recording)
-    self.manage_btn = self._tr_btn("playlist.manage_recordings", trainer_tools)
+
+    self.manage_btn = self._tr_btn("playlist.manage_recordings")
+    self.manage_btn.setParent(trainer_page)
     self.manage_btn.clicked.connect(self.load_and_play)
-    self.history_btn = self._tr_btn("playlist.history", trainer_tools)
+    self.history_btn = self._tr_btn("playlist.history")
+    self.history_btn.setParent(trainer_page)
     self.history_btn.clicked.connect(self.open_history)
-    self.overlay_btn = self._tr_btn("playlist.overlay", trainer_tools)
+    self.overlay_btn = self._tr_btn("playlist.overlay")
+    self.overlay_btn.setParent(trainer_page)
     self.overlay_btn.clicked.connect(self.toggle_overlay)
-    self.hotkeys_btn = self._tr_btn("playlist.hotkeys", trainer_tools)
+    self.hotkeys_btn = self._tr_btn("playlist.hotkeys")
+    self.hotkeys_btn.setParent(trainer_page)
     self.hotkeys_btn.clicked.connect(self.open_hotkeys)
+    for secondary_button in (
+        self.manage_btn, self.history_btn, self.overlay_btn, self.hotkeys_btn
+    ):
+        secondary_button.hide()
+
+    self.trainer_more_menu = QtWidgets.QMenu(trainer_page)
+    for label_key, target_button in (
+        ("playlist.manage_recordings", self.manage_btn),
+        ("playlist.history", self.history_btn),
+        ("playlist.overlay", self.overlay_btn),
+        ("playlist.hotkeys", self.hotkeys_btn),
+    ):
+        action = self.trainer_more_menu.addAction(translate(label_key))
+        action.triggered.connect(
+            lambda _checked=False, button=target_button: button.click()
+        )
+        self._i18n_widgets.setdefault(label_key, []).append(("text", action))
+
+    self.trainer_more_btn = QtWidgets.QToolButton()
+    self.trainer_more_btn.setText("⋯ " + translate("trainer.more_tools"))
+    self.trainer_more_btn.setPopupMode(
+        QtWidgets.QToolButton.ToolButtonPopupMode.InstantPopup
+    )
+    self.trainer_more_btn.setMenu(self.trainer_more_menu)
+    self._i18n_widgets.setdefault("trainer.more_tools", []).append(
+        ("text", self.trainer_more_btn)
+    )
+    trainer_tools.addWidget(self.trainer_more_btn)
     trainer_layout.addLayout(trainer_tools)
     self.main_stack.addWidget(trainer_page)
 
