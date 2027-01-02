@@ -28,16 +28,15 @@ class FakeKeyboard:
 
 def _ctrl_host(keyboard):
     ctrl_l = object()
-    return (
-        SimpleNamespace(
-            _ctrl_active=True,
-            keyboard=keyboard,
-            keyboard_backend=SimpleNamespace(
-                key=SimpleNamespace(ctrl_l=ctrl_l)
-            ),
+    host = SimpleNamespace(
+        _ctrl_active=True,
+        keyboard=keyboard,
+        keyboard_backend=SimpleNamespace(
+            key=SimpleNamespace(ctrl_l=ctrl_l)
         ),
-        ctrl_l,
     )
+    host._release_ctrl = lambda: RobloxPianoBot._release_ctrl(host)
+    return host, ctrl_l
 
 
 def test_ctrl_release_failure_preserves_ownership_for_later_cleanup():
