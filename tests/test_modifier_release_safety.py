@@ -69,6 +69,7 @@ def test_pedal_up_controller_cleanup_clears_ctrl_ownership_after_retry():
     host, ctrl_l = _ctrl_host(keyboard)
     host._mistake_lock = RLock()
     host._mistake_key_map = {}
+    host._mistake_key_ref_counts = {}
     host._mistake_stale_releases = {}
     host.lock = RLock()
     host.active_keys = {}
@@ -94,6 +95,7 @@ def test_pedal_up_keeps_ctrl_ownership_when_controller_retry_fails():
     host, _ctrl_l = _ctrl_host(keyboard)
     host._mistake_lock = RLock()
     host._mistake_key_map = {}
+    host._mistake_key_ref_counts = {}
     host._mistake_stale_releases = {}
     host.lock = RLock()
     host.active_keys = {}
