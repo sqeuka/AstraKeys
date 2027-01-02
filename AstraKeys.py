@@ -105,6 +105,7 @@ from astrakeys_platform.audio import AUDIO_AVAILABLE as HAS_AUDIO, AudioNotePlay
 from astrakeys_core.converter import convert_notes
 from astrakeys_core.playlist_library import (
     filter_playlist_indices,
+    normalize_playlist_entries,
 )
 from astrakeys_core.build_config import BUILD_FLAVOR as _BUILD_FLAVOR
 from astrakeys_platform.paths import AppPaths
@@ -3194,11 +3195,11 @@ class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
 
     def _add_converted_song(self, content, suggested_name):
         sanitized = self.bot.sanitize_song(content)
-        if not sanitized.strip():
+        if not isinstance(sanitized, str) or not sanitized.strip():
             QtWidgets.QMessageBox.warning(
                 self, tr('ui.error'), tr('recording.empty')
             )
-            return
+            return False
 
         base_name = (suggested_name or "MIDI").strip() or "MIDI"
         existing = {name.casefold() for name, _song in self.bot.playlist}
@@ -3208,23 +3209,22 @@ class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
             name = f"{base_name} ({suffix})"
             suffix += 1
 
-        self.bot.playlist.append((name, sanitized))
-        self.bot.song_index = len(self.bot.playlist) - 1
-        self.bot.song_name = name
-        self.bot.song = sanitized
-        self.bot.note_index = 0
-        self.bot.frozen_note_index = 0
-        self.bot.progress = 0
-        self.bot._reset_ctrl_state()
-        self.bot._apply_song_profile()
+        candidate = [*self.bot.playlist, (name, sanitized)]
+        if not self.playlist_controller._commit_playlist(candidate):
+            QtWidgets.QMessageBox.warning(
+                self, tr('ui.error'), tr('playlist.save_failed')
+            )
+            return False
+
+        self.playlist_controller._on_song_selected(len(candidate) - 1)
         self._song_display_cache = None
         self._song_display_last_pos = -1
         self.refresh_list()
         self.trainer_panel.refresh_songs()
-        self._save_playlist_silent()
         self.song_input.clear()
         self.refresh()
         self.status_label.setText(tr('converter.added', name=name))
+        return True
 
     def _apply_profile_to_ui(self):
         try:
@@ -3429,11 +3429,10 @@ class BotGUI(UpdateControllerMixin, QtWidgets.QWidget):
         try:
             data = self.playlist_store.load()
             if data is not None:
-                self.bot.playlist = [
-                    (str(d.get('name') or 'Song').strip() or 'Song',
-                        self.bot.sanitize_song(d.get('content') or d.get('song', '')))
-                    for d in data
-                ]
+                self.bot.playlist = normalize_playlist_entries(
+                    data,
+                    self.bot.sanitize_song,
+                )
             self._load_bundled_catalog()
             self.bot.song_index = 0
             if self.bot.playlist:
