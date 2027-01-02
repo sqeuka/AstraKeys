@@ -126,3 +126,16 @@ def test_blank_shortcut_remains_available_as_a_disabled_binding(tmp_path):
     store = HotkeyStore(path, DEFAULTS)
 
     assert store.load()["toggle_play"] == ""
+
+
+
+def test_conflict_detection_ignores_unknown_tokens_the_runtime_ignores(tmp_path):
+    store = HotkeyStore(tmp_path / "hotkeys.json", DEFAULTS)
+    shortcuts = {
+        "toggle_play": "ctrl+f2",
+        "restart": "ctrl+unsupported+f2",
+        "next_song": "f8",
+    }
+
+    assert store.save(shortcuts) is False
+    assert not (tmp_path / "hotkeys.json").exists()
